@@ -3,7 +3,7 @@ package com.eza.spicyex.lyrics.processing;
 import com.eza.spicyex.lyrics.language.LyricsLocalRomanizer;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import com.eza.spicyex.lyrics.language.SoundWithholdPolicy;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 
 import android.content.Context;
 import android.os.Handler;
@@ -16,24 +16,15 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
-import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.lyrics.ai.AiCancelledException;
 import com.eza.spicyex.lyrics.ai.AiContract;
-import com.eza.spicyex.lyrics.ai.AiLiveMonitor;
-import com.eza.spicyex.lyrics.ai.AiRunOutcome;
-import com.eza.spicyex.lyrics.ai.AiRunMonitor;
-import com.eza.spicyex.lyrics.ai.AiRequestLiveState;
-import com.eza.spicyex.lyrics.ai.AiRuntimeFailureLog;
 import com.eza.spicyex.lyrics.ai.AiSettings;
-import com.eza.spicyex.lyrics.ai.AiSignal;
 import com.eza.spicyex.lyrics.ai.AiSoundOverlay;
 import com.eza.spicyex.lyrics.ai.AiSoundRun;
 import com.eza.spicyex.lyrics.ai.AiRows;
-import com.eza.spicyex.lyrics.ai.AiText;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 import com.eza.spicyex.lyrics.session.CanonicalRow;
 import com.eza.spicyex.lyrics.session.LayerAuthority;
 import com.eza.spicyex.lyrics.session.LayerFailure;
@@ -43,7 +34,7 @@ import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
 import com.eza.spicyex.lyrics.session.SoundArtifact;
 import com.eza.spicyex.lyrics.session.SoundEntry;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import okhttp3.OkHttpClient;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
@@ -69,17 +60,10 @@ public final class LyricsSoundLane {
     private final ExecutorService networkWorkers;
     /** AI gap-filling runs here, never on a reading thread. */
     private final ExecutorService aiExecutor;
-    /** Cancels the AI pass in flight, if one was started. */
-    private volatile AiSignal aiSignal;
-    private final Poster poster;
     /** Elapsed-realtime source for run metrics; injectable so JVM tests control time. */
     private final LongSupplier clock;
-    private final AiSettingsSource settingsSource;
     private final int processingVersion;
-    /** Retires earlier runs of this lane: only the newest sequence may publish. */
-    private final AtomicLong laneSequence = new AtomicLong();
-    /** Call tag of the run currently allowed to publish; empty when the lane is idle. */
-    private volatile String activeTag = "";
+    private final DerivedLaneRuntime runtime;
 
     public LyricsSoundLane(Context context, OkHttpClient http, ExecutorService laneExecutor,
                            ExecutorService networkWorkers, ExecutorService aiExecutor,
@@ -96,26 +80,17 @@ public final class LyricsSoundLane {
      */
     LyricsSoundLane(Context context, OkHttpClient http, ExecutorService laneExecutor,
                     ExecutorService networkWorkers, ExecutorService aiExecutor, int processingVersion,
-                    Poster poster, LongSupplier clock, AiSettingsSource settingsSource) {
+                    DerivedLaneRuntime.Poster poster, LongSupplier clock,
+                    DerivedLaneRuntime.AiSettingsSource settingsSource) {
         this.context = context;
         this.http = http;
         this.laneExecutor = laneExecutor;
         this.networkWorkers = networkWorkers;
         this.aiExecutor = aiExecutor == null ? networkWorkers : aiExecutor;
-        this.poster = poster;
         this.clock = clock;
-        this.settingsSource = settingsSource;
         this.processingVersion = processingVersion;
-    }
-
-    /** Dispatches a lane callback onto the owning surface. */
-    interface Poster {
-        void post(Runnable action);
-    }
-
-    /** Where the lane reads AI configuration from; one source per lane instance. */
-    interface AiSettingsSource {
-        AiSettings create(Context context);
+        this.runtime = new DerivedLaneRuntime(context, http, LayerKind.SOUND, TAG, AI_COMPONENT,
+                "ai reading", poster, settingsSource, GoogleEnhancer::cancelTagged);
     }
 
     /**
@@ -167,8 +142,7 @@ public final class LyricsSoundLane {
             }
         }
 
-        final DerivedLayerRun run = DerivedLayerRun.begin(context, LayerKind.SOUND, workerSnapshot, laneSequence);
-        retirePrevious(run);
+        final DerivedLayerRun run = runtime.beginAndRetire(workerSnapshot);
 
         // F7: every row the lane sets out to read. The final artifact is partial unless all of
         // these have an entry, so a failed batch cannot persist as complete and clear future
@@ -176,7 +150,7 @@ public final class LyricsSoundLane {
         final Set<String> requiredRowIds = requiredRowIdsOf(run, localWork, networkWork);
 
         if (localWork.isEmpty() && networkWork.isEmpty()) {
-            AiSettings settings = settingsSource.create(context);
+            AiSettings settings = runtime.readSettings();
             boolean aiConfigured = settings.soundLayerEnabled() && settings.isConfigured();
             if (aiConfigured) {
                 startAiGapFill(run, id, generation, snapshot, displayedSound, displayedSound, settings,
@@ -184,7 +158,7 @@ public final class LyricsSoundLane {
                         requiredRowIds, opts);
                 return true;
             }
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.SOUND, null, LayerFailure.NONE, "", 0));
             return false;
         }
@@ -226,7 +200,7 @@ public final class LyricsSoundLane {
             if (hasLocalOutput) {
                 // Show what is ready before the slower network pass. The partial artifact goes with
                 // it, so the session holds everything that is on screen.
-                post(run, id, generation, snapshot, currentGuard,
+                runtime.post(run, id, generation, snapshot, currentGuard,
                         () -> callback.rerender(LayerKind.SOUND, artifactOf(run, entries, true),
                                 "Local romanization ready"));
             }
@@ -298,7 +272,7 @@ public final class LyricsSoundLane {
             final List<GoogleEnhancer.BatchLine> batch = batches.get(b);
             networkWorkers.execute(() -> {
                 try {
-                    if (!run.isNewest() || !isCurrent(currentGuard, id, generation, snapshot)) return;
+                    if (!run.isNewest() || !DerivedLaneRuntime.isCurrent(currentGuard, id, generation, snapshot)) return;
                     LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.SOUND_PROVIDER_CALL);
                     java.util.Map<Integer, String> romanized = GoogleEnhancer.romanizeBatch(context, http,
                             processingVersion, id, language, batch, run.tag);
@@ -320,7 +294,7 @@ public final class LyricsSoundLane {
                 } finally {
                     int processed = done.incrementAndGet();
                     if (total > 1) {
-                        post(run, id, generation, snapshot, currentGuard,
+                        runtime.post(run, id, generation, snapshot, currentGuard,
                                 () -> callback.progress("Network romanization... " + processed + "/" + total));
                     }
                     if (remaining.decrementAndGet() == 0) {
@@ -436,10 +410,10 @@ public final class LyricsSoundLane {
                 clock.getAsLong() - startedAtMs);
         final SoundArtifact local = artifactOf(run, entries,
                 isPartialCoverage(entries, requiredRowIds));
-        AiSettings settings = settingsSource.create(context);
+        AiSettings settings = runtime.readSettings();
         boolean aiConfigured = settings.soundLayerEnabled() && settings.isConfigured();
         if (!aiConfigured) {
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.SOUND, local, LayerFailure.NONE,
                             "Enhanced " + changed + " reading fields", changed));
             return;
@@ -447,7 +421,7 @@ public final class LyricsSoundLane {
         // Keep deterministic/Google output visible while the model fills only its gaps. The final
         // completion below clears the processing state whether AI succeeds, reuses, or declines.
         if (local != null && !local.isEmpty()) {
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.rerender(LayerKind.SOUND, local,
                             "Reading baseline ready"));
         }
@@ -474,120 +448,60 @@ public final class LyricsSoundLane {
         // Use the same coverage policy before creating a paid-attempt state or scheduling AI.
         if (!AiRows.hasWork(AiRows.forSound(run.base, snapshot, baseline, orthography,
                 settings.soundUsesBaseline(), opts))) {
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.SOUND, fallback, LayerFailure.NONE,
                             "Reading complete", 0));
             return;
         }
-        final AiSignal signal = new AiSignal();
-        aiSignal = signal;
-        if (allowProviderRequest) {
-            AiRequestLiveState.begin(LayerKind.SOUND, run.canonicalDigest(), run.tag);
-            Diagnostics.event(AI_COMPONENT, "request_started",
-                    Diagnostics.context("provider", settings.providerId()));
-        }
-        final AiRunMonitor monitor = allowProviderRequest
-                ? new AiLiveMonitor(LayerKind.SOUND, run.canonicalDigest(), run.tag)
-                : null;
-        aiExecutor.execute(new Runnable() {
-            @Override public void run() {
-                AiSoundRun.Result result;
-                LayerFailure aiFailure = LayerFailure.NONE;
-                try {
-                    if (!run.accepts(currentGuard, id, generation, snapshot)) return;
-                    result = AiSoundRun.run(context, settings, run.base, snapshot, baseline,
-                            orthography, settings.soundUsesBaseline(), allowProviderRequest, signal,
-                            monitor, opts, explicitAiRequest,
-                            partial -> post(run, id, generation, snapshot, currentGuard, () -> {
-                                java.util.List<SoundEntry> partialComposed = AiSoundOverlay.compose(
-                                        fallback == null ? null : entriesOf(fallback),
-                                        entriesOf(partial));
-                                SoundArtifact overlay = new SoundArtifact(run.canonicalDigest(),
-                                        partial.configId, partial.provenance, partialComposed, true);
-                                callback.rerender(LayerKind.SOUND, overlay, "AI reading arriving");
-                            }));
-                    if (result != null && result.outcome != null
-                            && result.outcome.kind == AiRunOutcome.Kind.FAILED) {
-                        aiFailure = result.outcome.failure;
-                        AiRequestLiveState.fail(LayerKind.SOUND, run.canonicalDigest(), run.tag,
-                                result.outcome.failureToken, result.outcome.failure.httpStatus,
-                                result.outcome.failureDetail);
-                        recordAiOutcome("request_failed", "failed",
-                                result.outcome.failureToken,
-                                result.outcome.failure.httpStatus);
-                        XpLog.log(TAG + " ai reading outcome=failed token="
-                                + result.outcome.failureToken + " status="
-                                + result.outcome.failure.httpStatus + " rule="
-                                + result.outcome.failureDetail);
-                    } else if (result != null && result.outcome != null
-                            && (result.outcome.kind == AiRunOutcome.Kind.COMPLETED
-                            || result.outcome.kind == AiRunOutcome.Kind.REUSED)) {
-                        recordAiOutcome("request_settled",
-                                result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT),
-                                "", 0);
-                        XpLog.log(TAG + " ai reading outcome="
-                                + result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT)
-                                + " durable=" + result.outcome.durable);
-                    }
-                } catch (AiCancelledException cancelled) {
-                    AiRequestLiveState.cancel(LayerKind.SOUND, run.canonicalDigest(), run.tag);
-                    recordAiOutcome("request_settled", "cancelled", "", 0);
-                    return;
-                } catch (Throwable failure) {
-                    XpLog.log(TAG + " ai reading failed: "
-                            + AiRuntimeFailureLog.describe(failure));
-                    result = null;
-                    aiFailure = LayerFailure.ai(LayerFailure.Reason.UNAVAILABLE,
-                            "runtime_unavailable", 0);
-                    AiRequestLiveState.fail(LayerKind.SOUND, run.canonicalDigest(), run.tag,
-                            "runtime_unavailable", 0, failure.getClass().getSimpleName());
-                    recordAiOutcome("request_failed", "failed", "runtime_unavailable", 0);
-                }
-                AiRequestLiveState.complete(LayerKind.SOUND, run.canonicalDigest(), run.tag);
-                if (result == null || !result.hasArtifact()) {
-                    final LayerFailure finalFailure = aiFailure;
-                    post(run, id, generation, snapshot, currentGuard, new Runnable() {
-                        @Override public void run() {
-                            callback.complete(LayerKind.SOUND, fallback, finalFailure,
-                                    "AI reading unavailable", 0);
-                        }
-                    });
-                    return;
-                }
-                // Composed here rather than published alone: the overlay covers gaps only, and the
-                // rows the engines read must arrive in the same artifact that replaces theirs.
-                // Partiality is recomputed against the run's required rows, so gaps the model
-                // left behind stay retryable instead of persisting as complete.
-                final java.util.List<SoundEntry> composedEntries = AiSoundOverlay.compose(
-                        fallback == null ? null : entriesOf(fallback),
-                        entriesOf(result.artifact));
-                final SoundArtifact composed = new SoundArtifact(run.canonicalDigest(),
-                        run.configId(), result.artifact.provenance, composedEntries,
-                        isPartialCoverage(composedEntries, requiredRowIds));
-                final int filled = result.artifact.size();
-                post(run, id, generation, snapshot, currentGuard, new Runnable() {
-                    @Override public void run() {
-                        callback.complete(LayerKind.SOUND, composed, LayerFailure.NONE,
-                                "AI read " + filled + " lines", filled);
-                    }
-                });
+        final DerivedLaneRuntime.AiAttempt attempt =
+                runtime.beginAiAttempt(run, settings.providerId(), allowProviderRequest);
+        aiExecutor.execute(() -> {
+            AiSoundRun.Result result;
+            LayerFailure aiFailure = LayerFailure.NONE;
+            try {
+                if (!run.accepts(currentGuard, id, generation, snapshot)) return;
+                result = AiSoundRun.run(context, settings, run.base, snapshot, baseline,
+                        orthography, settings.soundUsesBaseline(), allowProviderRequest, attempt.signal,
+                        attempt.monitor, opts, explicitAiRequest,
+                        partial -> runtime.post(run, id, generation, snapshot, currentGuard, () -> {
+                            List<SoundEntry> partialComposed = AiSoundOverlay.compose(
+                                    fallback == null ? null : entriesOf(fallback),
+                                    entriesOf(partial));
+                            SoundArtifact overlay = new SoundArtifact(run.canonicalDigest(),
+                                    partial.configId, partial.provenance, partialComposed, true);
+                            callback.rerender(LayerKind.SOUND, overlay, "AI reading arriving");
+                        }));
+                aiFailure = runtime.settleAiOutcome(run, result == null ? null : result.outcome);
+            } catch (AiCancelledException cancelled) {
+                runtime.onAiCancelled(run);
+                return;
+            } catch (Throwable failure) {
+                result = null;
+                aiFailure = runtime.onAiRuntimeFailure(run, failure);
             }
+            runtime.completeAiLiveState(run);
+            if (result == null || !result.hasArtifact()) {
+                final LayerFailure finalFailure = aiFailure;
+                runtime.post(run, id, generation, snapshot, currentGuard,
+                        () -> callback.complete(LayerKind.SOUND, fallback, finalFailure,
+                                "AI reading unavailable", 0));
+                return;
+            }
+            // Composed here rather than published alone: the overlay covers gaps only, and the
+            // rows the engines read must arrive in the same artifact that replaces theirs.
+            // Partiality is recomputed against the run's required rows, so gaps the model
+            // left behind stay retryable instead of persisting as complete.
+            final List<SoundEntry> composedEntries = AiSoundOverlay.compose(
+                    fallback == null ? null : entriesOf(fallback),
+                    entriesOf(result.artifact));
+            final SoundArtifact composed = new SoundArtifact(run.canonicalDigest(),
+                    run.configId(), result.artifact.provenance, composedEntries,
+                    isPartialCoverage(composedEntries, requiredRowIds));
+            final int filled = result.artifact.size();
+            runtime.post(run, id, generation, snapshot, currentGuard,
+                    () -> callback.complete(LayerKind.SOUND, composed, LayerFailure.NONE,
+                            "AI read " + filled + " lines", filled));
         });
-    }
-
-    /**
-     * One allowlisted diagnostic event for the AI side of this lane.
-     *
-     * <p>Only context keys already on the capture filter are used — {@code provider}, {@code
-     * result}, {@code reason}, and {@code status} — so nothing here can silently drop. Tokens name
-     * the failure; no lyric text, payload, or URL travels with them.
-     */
-    private void recordAiOutcome(String operation, String result, String reason, int httpStatus) {
-        Diagnostics.event(AI_COMPONENT, operation, Diagnostics.context(
-                "provider", settingsSource.create(context).providerId(),
-                "result", result,
-                "reason", AiText.nz(reason),
-                "status", httpStatus > 0 ? String.valueOf(httpStatus) : ""));
     }
 
     private static List<SoundEntry> entriesOf(SoundArtifact artifact) {
@@ -614,8 +528,7 @@ public final class LyricsSoundLane {
         if (workerSnapshot == null || workerSnapshot.lines.isEmpty()) return;
         String fullText = LyricsDocumentProcessor.collectText(workerSnapshot);
         // A rapid mode cycle must not let an earlier pass land after a later one.
-        final DerivedLayerRun run = DerivedLayerRun.begin(context, LayerKind.SOUND, workerSnapshot, laneSequence);
-        retirePrevious(run);
+        final DerivedLayerRun run = runtime.beginAndRetire(workerSnapshot);
         laneExecutor.execute(() -> {
             AtomicInteger changed = new AtomicInteger();
             LyricsProcessingPatch patch = new LyricsProcessingPatch();
@@ -641,7 +554,7 @@ public final class LyricsSoundLane {
                 XpLog.log(TAG + " local mode reprocess failed: " + t.getClass().getSimpleName());
             }
             patch.changed = changed.get();
-            poster.post(() -> {
+            runtime.postRaw(() -> {
                 boolean current = run.isNewest()
                         && (currentGuard == null || currentGuard.isCurrent("", 0, snapshot));
                 if (current) {
@@ -654,37 +567,11 @@ public final class LyricsSoundLane {
         });
     }
 
-
     /**
      * Retires the current run and aborts its in-flight requests. Called on a track change, so a
      * skipped track stops costing requests instead of merely having its callbacks ignored.
      */
     public void cancelActive() {
-        AiSignal signal = aiSignal;
-        aiSignal = null;
-        if (signal != null) signal.abort("track_change");
-        laneSequence.incrementAndGet();
-        String retired = activeTag;
-        activeTag = "";
-        if (!retired.isEmpty()) GoogleEnhancer.cancelTagged(http, retired);
-    }
-
-    private void retirePrevious(DerivedLayerRun run) {
-        String retired = activeTag;
-        activeTag = run.tag;
-        if (!retired.isEmpty()) GoogleEnhancer.cancelTagged(http, retired);
-    }
-
-    private static boolean isCurrent(LyricsSecondaryProcessor.CurrentGuard guard, String id,
-                                     int generation, LyricsDocument snapshot) {
-        return guard == null || guard.isCurrent(id, generation, snapshot);
-    }
-
-    private void post(DerivedLayerRun run, String id, int generation, LyricsDocument snapshot,
-                      LyricsSecondaryProcessor.CurrentGuard guard, Runnable action) {
-        poster.post(() -> {
-            if (!run.accepts(guard, id, generation, snapshot)) return;
-            action.run();
-        });
+        runtime.cancelActive();
     }
 }

@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.catalog;
 
-import com.eza.spicyex.lyrics.catalog.CatalogSource.*;
+import com.eza.spicyex.lyrics.CatalogSource.*;
 import java.util.*;
 import org.junit.Test;
 import static org.junit.Assert.*;

@@ -18,13 +18,13 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.FrameStyleBatcher;
+import com.eza.spicyex.lyrics.render.FrameStyleBatcher;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.LyricsFrameRenderer;
-import com.eza.spicyex.lyrics.LyricsLineViewState;
-import com.eza.spicyex.lyrics.LyricsRenderConfig;
-import com.eza.spicyex.lyrics.LyricsRowViewFactory;
-import com.eza.spicyex.lyrics.LyricsTextFactory;
+import com.eza.spicyex.lyrics.render.LyricsFrameRenderer;
+import com.eza.spicyex.lyrics.render.LyricsLineViewState;
+import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.ui.Motion;
 import com.google.android.flexbox.FlexboxLayout;
@@ -140,7 +140,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
             if (!reused) {
                 source = decoded; companion = decodedCompanion;
                 dotTiming = interlude && !musicNote
-                        ? com.eza.spicyex.lyrics.LyricTimeline.createAppliedDotRow(decoded.startMs, decoded.endMs, false) : null;
+                        ? com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(decoded.startMs, decoded.endMs, false) : null;
                 pages = new ArrayList<>(); page = -1; planned = false; needsSync = true;
             }
         }
@@ -914,9 +914,9 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
 
     private void applyNativeTypeface(View view, boolean lineLevel) {
         if (view instanceof TextView) ((TextView) view).setTypeface(nativeTypeface);
-        if (view instanceof com.eza.spicyex.lyrics.SpicyAnimatedTextView) {
-            com.eza.spicyex.lyrics.SpicyAnimatedTextView text =
-                    (com.eza.spicyex.lyrics.SpicyAnimatedTextView) view;
+        if (view instanceof com.eza.spicyex.lyrics.render.SpicyAnimatedTextView) {
+            com.eza.spicyex.lyrics.render.SpicyAnimatedTextView text =
+                    (com.eza.spicyex.lyrics.render.SpicyAnimatedTextView) view;
             text.setSoftSweep(lineLevel);
         }
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
@@ -993,8 +993,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
 
     private boolean mainFits(View view, int width) {
         if (view.getMeasuredWidth() > width) return false;
-        if (view instanceof com.eza.spicyex.lyrics.GlowFlexbox
-                && ((com.eza.spicyex.lyrics.GlowFlexbox) view).sentenceVisualLineCount() > 3) return false;
+        if (view instanceof com.eza.spicyex.lyrics.render.GlowFlexbox
+                && ((com.eza.spicyex.lyrics.render.GlowFlexbox) view).sentenceVisualLineCount() > 3) return false;
         if (view instanceof TextView) {
             TextView text = (TextView) view;
             android.text.Layout layout = text.getLayout();
@@ -1025,7 +1025,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     static int sourceOffset(AppliedLine line, long position) {
         int count = line.text.codePointCount(0, line.text.length());
         if (count == 0) return 0;
-        float progress = com.eza.spicyex.lyrics.SentenceGradientPlanner.sourceProgress(line, position);
+        float progress = com.eza.spicyex.lyrics.render.SentenceGradientPlanner.sourceProgress(line, position);
         return line.text.offsetByCodePoints(0, Math.min(count - 1, (int) (count * progress)));
     }
 

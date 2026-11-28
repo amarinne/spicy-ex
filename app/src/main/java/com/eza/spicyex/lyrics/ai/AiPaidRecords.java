@@ -3,8 +3,6 @@ package com.eza.spicyex.lyrics.ai;
 import android.content.Context;
 
 import com.eza.spicyex.Diagnostics;
-import com.eza.spicyex.lyrics.session.AIPaidArtifactCache;
-import com.eza.spicyex.lyrics.session.PaidArtifactIdentity;
 
 /** One run's durable records, with deletion ownership retained from its first read. */
 public final class AiPaidRecords implements AiRecordStore {

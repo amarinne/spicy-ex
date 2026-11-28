@@ -1,5 +1,9 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
+
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -72,7 +76,7 @@ final class JapaneseRomajiProjectionRunner {
                             boundary.get("strength").getAsString(), null));
                 }
             }
-            SpicyJapaneseChineseProcessor.JapaneseReading reading =
+            JapaneseReading reading =
                     SpicyJapaneseChineseProcessor.debugJapaneseProjectionForTest(input, parts, boundaries);
             ArrayList<String> diagnostics = new ArrayList<>(new LinkedHashSet<>(reading.diagnostics));
             Collections.sort(diagnostics);

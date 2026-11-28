@@ -1,9 +1,11 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.SpicyOrgAttribution;
+import com.eza.spicyex.lyrics.render.SpicyOrgAttribution;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.util.*;
@@ -19,7 +21,7 @@ public class CatalogSingleSourceTest {
     @Test public void cachedWordSourceDoesNotChangeTheSelectedLineSource() {
         FakeAndroidContext context = new FakeAndroidContext();
         CatalogPolicy before = CatalogPolicy.read(context);
-        context.getSharedPreferences(com.eza.spicyex.SpotifyPlusConfig.PREFS_NAME, 0)
+        context.getSharedPreferences(com.eza.spicyex.settings.SpotifyPlusConfig.PREFS_NAME, 0)
                 .edit().putBoolean("lyrics_sync_upgrade", true).commit();
         assertEquals(before, CatalogPolicy.read(context));
         CatalogState state = state(false);

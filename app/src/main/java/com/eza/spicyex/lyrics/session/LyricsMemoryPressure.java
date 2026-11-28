@@ -4,10 +4,7 @@ import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.res.Configuration;
 
-import com.eza.spicyex.lyrics.language.LatinLanguageGate;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
-
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -72,18 +69,6 @@ public final class LyricsMemoryPressure {
     public static void dispatch(int level) {
         if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return;
         XpLog.log(TAG + " trim level=" + level);
-        try {
-            LatinLanguageGate.trimMemory();
-        } catch (Throwable ignored) {
-        }
-        try {
-            SpicyJapaneseChineseProcessor.trimMemory();
-        } catch (Throwable ignored) {
-        }
-        try {
-            com.eza.spicyex.lyrics.language.ProviderTextDetectionStore.trimMemory();
-        } catch (Throwable ignored) {
-        }
         for (Reclaimer reclaimer : RECLAIMERS) {
             try {
                 reclaimer.onTrimMemory(level);

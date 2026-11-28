@@ -27,7 +27,7 @@ final class TextBox {
         this.subColor = subColor;
         this.align = center ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL;
         this.face = face;
-        this.maxSize = LyricsShareCardController.MAX_TEXT;
+        this.maxSize = ShareCardCanvasRenderer.MAX_TEXT;
     }
 
     private TextBox(TextBox from, float left, float top, float height, Layout.Alignment align,
@@ -52,6 +52,6 @@ final class TextBox {
     }
 
     TextBox capped(float size) {
-        return new TextBox(this, left, top, height, align, Math.max(LyricsShareCardController.MIN_TEXT, size));
+        return new TextBox(this, left, top, height, align, Math.max(ShareCardCanvasRenderer.MIN_TEXT, size));
     }
 }

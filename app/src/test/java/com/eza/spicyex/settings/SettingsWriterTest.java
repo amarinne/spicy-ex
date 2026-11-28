@@ -13,8 +13,8 @@ import java.util.Map;
 
 /** Writer routing and background-style migration over an in-memory store. */
 public class SettingsWriterTest {
-    static final class FakeStore implements TypedStore {
-        final Map<String, Object> values = new HashMap<>();
+    public static final class FakeStore implements TypedStore {
+        public final Map<String, Object> values = new HashMap<>();
 
         @Override
         @SuppressWarnings("unchecked")

@@ -168,7 +168,7 @@ public final class AiGeminiProvider implements AiProvider {
         AiHttp.Result result = transport.postJsonStream(url, headers(key),
                 bodyOf(request, config), signal, AiContract.MAX_RESPONSE_BODY_BYTES, stream);
         if (!result.ok()) return AiProviderResult.failed(failureOf(result));
-        com.eza.spicyex.xposed.XpLog.log("[SpotifyPlusAiStream] provider=gemini streamed="
+        com.eza.spicyex.xposed.platform.XpLog.log("[SpotifyPlusAiStream] provider=gemini streamed="
                 + result.streamed + " " + stream.summary());
         if (result.streamed) return stream.result(result.bytes);
 

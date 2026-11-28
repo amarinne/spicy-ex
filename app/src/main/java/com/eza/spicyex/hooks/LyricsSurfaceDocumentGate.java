@@ -1,5 +1,7 @@
 package com.eza.spicyex.hooks;
 
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+
 /** Pure ordering gate for asynchronous surface document preparation and commit. */
 final class LyricsSurfaceDocumentGate {
     static final class Candidate {
@@ -47,9 +49,5 @@ final class LyricsSurfaceDocumentGate {
                 && candidate.lifecycle == lifecycle
                 && candidate.sequence == currentSequence
                 && candidate.trackId.equals(safe(currentTrackId));
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 }

@@ -5,7 +5,7 @@ import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.catalog.CatalogAdapters;
 import com.eza.spicyex.lyrics.catalog.CatalogCandidate;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;

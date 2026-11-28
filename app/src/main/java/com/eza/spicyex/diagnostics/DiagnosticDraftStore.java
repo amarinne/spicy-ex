@@ -1,5 +1,7 @@
 package com.eza.spicyex.diagnostics;
 
+
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticReportContract;
 import android.content.Context;
 import android.content.SharedPreferences;
 

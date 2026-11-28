@@ -1,9 +1,10 @@
 package com.eza.spicyex.lyrics.language;
 
-import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.processing.SpicyProcessing;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.AppliedLine;
+import com.eza.spicyex.lyrics.LyricUtils;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 /** Target-independent reading route. Han is a script, not a Chinese language declaration. */
 public final class ReadingLanguagePolicy {
@@ -21,7 +22,7 @@ public final class ReadingLanguagePolicy {
         if (ZhuyinResolver.contains(text)) return "zh";
         // Before detection, only explicit CJK metadata can route Han. A kana elsewhere in the
         // song is not sufficient; session context resolution is the only owner of that inference.
-        String hint = SpicyProcessing.toIso2(sourceHint);
+        String hint = LyricUtils.toIso2(sourceHint);
         if (SpicyTextDetection.hasCjkIdeograph(text)
                 && ("ja".equals(hint) || "zh".equals(hint))) return hint;
         return "";
@@ -29,7 +30,7 @@ public final class ReadingLanguagePolicy {
 
     /** Background vocals share a lead sourceLine for timing, but not its language evidence. */
     public static DetectionResult detectionFor(AppliedLine row) {
-        return row == null || row.bgLine || row.sourceLine == null ? null : row.sourceLine.detection;
+        return row == null ? null : row.effectiveDetection();
     }
 
     /** Explicit layout language; und blocks script fallback for unresolved Han. */

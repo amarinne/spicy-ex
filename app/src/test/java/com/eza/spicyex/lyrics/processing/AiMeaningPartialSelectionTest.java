@@ -1,7 +1,7 @@
 package com.eza.spicyex.lyrics.processing;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.ai.*;

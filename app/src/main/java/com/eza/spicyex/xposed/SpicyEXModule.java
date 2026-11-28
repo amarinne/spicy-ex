@@ -11,13 +11,17 @@ import androidx.annotation.NonNull;
 import com.eza.spicyex.BuildStamp;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.References;
-import com.eza.spicyex.SpotifyPlusConfig;
 import com.eza.spicyex.hooks.NativeSpicyLyricsHook;
 import com.eza.spicyex.lyrics.session.LyricsMemoryPressure;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.xposed.platform.SpotifySymbolResolver;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpPackage;
+import com.eza.spicyex.xposed.platform.XpRes;
 
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
-
 
 import java.io.File;
 import java.lang.ref.WeakReference;

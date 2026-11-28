@@ -1,7 +1,7 @@
 package com.eza.spicyex.settings.panel;
 
 import static org.junit.Assert.assertEquals;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source;
 import org.junit.Test;
 import java.util.Arrays;
 import java.util.List;

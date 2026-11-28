@@ -1,27 +1,28 @@
 package com.eza.spicyex.lyrics.processing;
-
-import com.eza.spicyex.lyrics.language.ProviderTextDetectionStore;
+import com.eza.spicyex.lyrics.cache.ProviderTextDetectionStore;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 
 import android.content.Context;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.CanonicalRow;
 import com.eza.spicyex.lyrics.session.Digests;
 import com.eza.spicyex.lyrics.session.LayerConfigIds;
 import com.eza.spicyex.lyrics.session.LyricsSourcePolicy;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
+import com.eza.spicyex.Settings;
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.BackgroundLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.LyricsRenderConfig;
+import com.eza.spicyex.lyrics.LyricsShellSettings;
+import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 import com.eza.spicyex.lyrics.SyllableSegment;
-import com.eza.spicyex.lyrics.TranslationConfig;
+import com.eza.spicyex.lyrics.ai.TranslationConfig;
+import com.eza.spicyex.settings.values.CyrillicMode;
 import com.eza.spicyex.lyrics.cache.LyricCaches;
 import com.eza.spicyex.lyrics.cache.ProcessedLyricsCache;
 
@@ -32,8 +33,8 @@ public final class LyricsDocumentProcessor {
 
     public static void finalizeParsedDocument(Context context, LyricsDocument doc, int processingVersion) {
         if (doc == null) return;
-        LyricTimeline.rebalanceStaticTimings(doc);
-        LyricTimeline.fillMissingEndTimes(doc);
+        ProviderTimingPolicy.rebalanceStaticTimings(doc);
+        ProviderTimingPolicy.fillMissingEndTimes(doc);
         applyProviderTranslations(context, doc);
         applyCachedGoogleEnhancements(context, doc, processingVersion);
         initProcessing(context, doc);
@@ -84,10 +85,16 @@ public final class LyricsDocumentProcessor {
     public static String currentSoundConfigId(Context context, LyricsDocument doc) {
         if (context == null) return soundConfigId(null, RomanizationOptions.DEFAULTS, "");
         SpotifyPlusConfig config = SpotifyPlusConfig.from(context);
-        LyricsRenderConfig render = LyricsRenderConfig.read(context, config);
+        LyricsShellSettings shell = new LyricsShellSettings(context, config);
+        String defaultChinese = shell.defaultChineseMode(config.get(Settings.CHINESE_MODE));
+        String currentKorean = shell.currentKoreanMode(config.get(Settings.KOREAN_ROMANIZATION));
+        String defaultCyrillic = shell.currentCyrillicMode(config.get(Settings.CYRILLIC_MODE));
+        if ("cycle".equals(defaultCyrillic) || defaultCyrillic.isEmpty()) {
+            defaultCyrillic = CyrillicMode.RUSSIAN.storedLabel();
+        }
         RomanizationOptions options = new RomanizationOptions(
-                render.defaultChineseMode, render.koreanMode, render.chineseTones,
-                render.defaultCyrillicMode, render.cyrillicKeepSigns).forDocument(doc);
+                defaultChinese, currentKorean, config.get(Settings.CHINESE_TONES),
+                defaultCyrillic, config.get(Settings.CYRILLIC_KEEP_SIGNS)).forDocument(doc);
         return soundConfigId(context, options,
                 effectiveSourceLanguage(TranslationConfig.read(config),
                         doc == null ? "" : doc.language));

@@ -30,7 +30,7 @@ final class LayoutProbeReport {
     static final int FOCUS_TOLERANCE_PX = 2;
     /** Sheet coverage strictly above this share of the target counts as covering it. The editor
      *  caps its panel against the same share, so the panel and this rule cannot drift. */
-    static final float SHEET_COVER_LIMIT = LyricsLayoutEditController.SHEET_TARGET_COVER_LIMIT;
+    static final float SHEET_COVER_LIMIT = LayoutEditGeometry.SHEET_TARGET_COVER_LIMIT;
     /** Share of the live top controls the options sheet may park on. The editor keeps its panel
      *  clear of them outright; this is the smoke detector for the case where it does not. */
     static final float CHROME_COVER_LIMIT = 0.5f;

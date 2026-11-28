@@ -25,10 +25,13 @@ public final class AiChunkExecution {
      * {@link AiChunkRecord.Status#COMPLETED_FALLBACK}, not complete.
      */
     public final List<String> fallbackRowIds;
+    /** Optional {@code Address:} commitment captured from this chunk for multi-chunk continuity. */
+    public final String committedAddress;
 
     private AiChunkExecution(boolean ok, List<AiResponseItem> items, AiChunkRecord record,
                              AiChunkFailure failure, long accountedTokens,
-                             List<String> fallbackRowIds, String cancelReason) {
+                             List<String> fallbackRowIds, String cancelReason,
+                             String committedAddress) {
         this.ok = ok;
         this.items = Collections.unmodifiableList(new ArrayList<>(
                 items == null ? Collections.<AiResponseItem>emptyList() : items));
@@ -38,25 +41,34 @@ public final class AiChunkExecution {
         this.cancelReason = cancelReason;
         this.fallbackRowIds = Collections.unmodifiableList(new ArrayList<>(
                 fallbackRowIds == null ? Collections.<String>emptyList() : fallbackRowIds));
+        this.committedAddress = AiText.nz(committedAddress);
     }
 
     static AiChunkExecution accepted(List<AiResponseItem> items, AiChunkRecord record,
                                      long accountedTokens) {
-        return accepted(items, record, accountedTokens, null);
+        return accepted(items, record, accountedTokens, null, "");
     }
 
     static AiChunkExecution accepted(List<AiResponseItem> items, AiChunkRecord record,
                                      long accountedTokens, List<String> fallbackRowIds) {
-        return new AiChunkExecution(true, items, record, null, accountedTokens, fallbackRowIds, null);
+        return accepted(items, record, accountedTokens, fallbackRowIds, "");
+    }
+
+    static AiChunkExecution accepted(List<AiResponseItem> items, AiChunkRecord record,
+                                     long accountedTokens, List<String> fallbackRowIds,
+                                     String committedAddress) {
+        return new AiChunkExecution(true, items, record, null, accountedTokens, fallbackRowIds,
+                null, committedAddress);
     }
 
     static AiChunkExecution rejected(AiChunkFailure failure, AiChunkRecord record,
                                      long accountedTokens) {
-        return new AiChunkExecution(false, null, record, failure, accountedTokens, null, null);
+        return new AiChunkExecution(false, null, record, failure, accountedTokens, null, null, "");
     }
 
     static AiChunkExecution cancelled(AiChunkFailure failure, AiChunkRecord record,
                                       long accountedTokens, String reason) {
-        return new AiChunkExecution(false, null, record, failure, accountedTokens, null, reason);
+        return new AiChunkExecution(false, null, record, failure, accountedTokens, null, reason,
+                "");
     }
 }

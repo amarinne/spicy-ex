@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;

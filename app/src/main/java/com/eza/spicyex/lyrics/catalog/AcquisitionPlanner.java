@@ -1,9 +1,11 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import com.eza.spicyex.lyrics.catalog.CatalogResolver.Resolution;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SelectionMode;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.CatalogSource.SelectionMode;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 
 import java.util.List;
 import java.util.Set;

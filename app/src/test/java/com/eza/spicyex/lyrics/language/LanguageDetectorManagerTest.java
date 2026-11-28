@@ -1,7 +1,6 @@
 package com.eza.spicyex.lyrics.language;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
-import com.eza.spicyex.lyrics.session.DetectionStatus;
+import com.eza.spicyex.lyrics.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionStatus;
 import org.junit.Test;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;

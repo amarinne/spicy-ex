@@ -1,5 +1,10 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
+
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
@@ -11,7 +16,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 import org.junit.Test;
 import java.util.List;
@@ -131,8 +136,8 @@ public class LyricsLocalRomanizerDocumentContextTest {
     public void providerFuriganaJapaneseLineStillProducesPlanAuthority() {
         LyricsDocument doc = doc("jpn", "紅葉");
         LyricsLine line = doc.lines.get(0);
-        line.japaneseReading = new SpicyJapaneseChineseProcessor.JapaneseReading("紅葉", "", java.util.Collections.singletonList(
-                new SpicyJapaneseChineseProcessor.FuriganaSegment(0, 2, "こうよう")));
+        line.japaneseReading = new JapaneseReading("紅葉", "", java.util.Collections.singletonList(
+                new JapaneseReading.FuriganaSegment(0, 2, "こうよう")));
 
         String romanized = LyricsLocalRomanizer.romanizeLine(JYUTPING, doc, line,
                 LyricsDocumentProcessor.collectText(doc));
@@ -216,7 +221,7 @@ public class LyricsLocalRomanizerDocumentContextTest {
             segment.endMs = (i + 1) * 100;
             line.syllables.add(segment);
         }
-        line.text = com.eza.spicyex.lyrics.reading.SyllableCanonicalizer.canonicalize(
+        line.text = com.eza.spicyex.lyrics.SyllableCanonicalizer.canonicalize(
                 "suzume", line.text, line.syllables).text;
         assertEquals("時はまくらぎ 風はにきはだ 星はうぶすな 人はかげろう", line.text);
         String reading = LyricsLocalRomanizer.romanizeLine(JYUTPING, doc, line, line.text);
@@ -244,7 +249,7 @@ public class LyricsLocalRomanizerDocumentContextTest {
             segment.endMs = (i + 1) * 100;
             line.syllables.add(segment);
         }
-        line.text = com.eza.spicyex.lyrics.reading.SyllableCanonicalizer.canonicalize(
+        line.text = com.eza.spicyex.lyrics.SyllableCanonicalizer.canonicalize(
                 "person-counter", line.text, line.syllables).text;
         assertEquals("ほらこのまま 2人 血が", line.text);
         String reading = LyricsLocalRomanizer.romanizeLine(JYUTPING, doc, line, line.text);

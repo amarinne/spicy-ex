@@ -1,7 +1,7 @@
 package com.eza.spicyex.hooks;
 
-import com.eza.spicyex.xposed.XpPackage;
-import com.eza.spicyex.xposed.SpotifySymbolResolver;
+import com.eza.spicyex.xposed.platform.XpPackage;
+import com.eza.spicyex.xposed.platform.SpotifySymbolResolver;
 
 public abstract class SpotifyHook {
     protected XpPackage lpparm;

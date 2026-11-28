@@ -3,8 +3,8 @@ package com.eza.spicyex.lyrics.providers;
 import static org.junit.Assert.assertEquals;
 
 import com.eza.spicyex.lyrics.catalog.AcquisitionPlanner;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 import com.eza.spicyex.lyrics.catalog.ProviderRecord;
 import org.junit.Test;
 

@@ -23,17 +23,17 @@ public class SpicyProcessingTest {
 
     @Test
     public void mapsIndicIso3LanguagesToIso2() {
-        assertEquals("hi", SpicyProcessing.toIso2("hin"));
-        assertEquals("pa", SpicyProcessing.toIso2("pan"));
-        assertEquals("pa", SpicyProcessing.toIso2("pun"));
-        assertEquals("bn", SpicyProcessing.toIso2("ben"));
-        assertEquals("mr", SpicyProcessing.toIso2("mar"));
-        assertEquals("ta", SpicyProcessing.toIso2("tam"));
-        assertEquals("te", SpicyProcessing.toIso2("tel"));
-        assertEquals("ur", SpicyProcessing.toIso2("urd"));
-        assertEquals("gu", SpicyProcessing.toIso2("guj"));
-        assertEquals("kn", SpicyProcessing.toIso2("kan"));
-        assertEquals("ml", SpicyProcessing.toIso2("mal"));
+        assertEquals("hi", com.eza.spicyex.lyrics.LyricUtils.toIso2("hin"));
+        assertEquals("pa", com.eza.spicyex.lyrics.LyricUtils.toIso2("pan"));
+        assertEquals("pa", com.eza.spicyex.lyrics.LyricUtils.toIso2("pun"));
+        assertEquals("bn", com.eza.spicyex.lyrics.LyricUtils.toIso2("ben"));
+        assertEquals("mr", com.eza.spicyex.lyrics.LyricUtils.toIso2("mar"));
+        assertEquals("ta", com.eza.spicyex.lyrics.LyricUtils.toIso2("tam"));
+        assertEquals("te", com.eza.spicyex.lyrics.LyricUtils.toIso2("tel"));
+        assertEquals("ur", com.eza.spicyex.lyrics.LyricUtils.toIso2("urd"));
+        assertEquals("gu", com.eza.spicyex.lyrics.LyricUtils.toIso2("guj"));
+        assertEquals("kn", com.eza.spicyex.lyrics.LyricUtils.toIso2("kan"));
+        assertEquals("ml", com.eza.spicyex.lyrics.LyricUtils.toIso2("mal"));
     }
 
     @Test

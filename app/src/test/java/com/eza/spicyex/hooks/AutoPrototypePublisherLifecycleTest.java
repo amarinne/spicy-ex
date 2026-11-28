@@ -4,7 +4,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.auto.AutoPrototypeClient;
 import com.eza.spicyex.auto.IAutoPrototype;
 import com.eza.spicyex.testsupport.FakeAndroidContext;

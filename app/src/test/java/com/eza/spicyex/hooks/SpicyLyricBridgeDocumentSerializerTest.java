@@ -1,5 +1,7 @@
 package com.eza.spicyex.hooks;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -10,7 +12,7 @@ import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TextRange;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -29,11 +31,11 @@ public class SpicyLyricBridgeDocumentSerializerTest {
         LyricsDocument document = new LyricsDocument(); document.language = "ja";
         AppliedLine row = new AppliedLine(); row.text = "中国"; row.endMs = 1000;
         row.sourceLine = new LyricsLine(); row.sourceLine.text = row.text;
-        row.sourceLine.detection = com.eza.spicyex.lyrics.session.DetectionResult.detected("", row.text,
-                com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass.CHINESE, "zh", .99);
-        row.japaneseReading = new com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.JapaneseReading(
+        row.sourceLine.detection = com.eza.spicyex.lyrics.DetectionResult.detected("", row.text,
+                com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.CHINESE, "zh", .99);
+        row.japaneseReading = new JapaneseReading(
                 "中国", "chuugoku", Collections.singletonList(
-                new com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.FuriganaSegment(0, 2, "ちゅうごく")));
+                new JapaneseReading.FuriganaSegment(0, 2, "ちゅうごく")));
         document.appliedLines.add(row);
         JsonObject encoded = JsonParser.parseString(unzip(SpicyLyricBridgeDocumentSerializer.serialize(
                 document, "test", 1, "track"))).getAsJsonObject()

@@ -8,17 +8,17 @@ import android.os.Looper;
 
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.Diagnostics;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
 
 import java.util.UUID;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Optional HyperGlow consumer of the process-level lyric session. */
 final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener {
@@ -52,9 +52,7 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
                     return;
                 }
                 if (!Settings.HYPERGLOW_ENABLED.key.equals(key)) return;
-                handler.post(() -> setEnabled(sharedPreferences.getBoolean(
-                        Settings.HYPERGLOW_ENABLED.key,
-                        Settings.HYPERGLOW_ENABLED.defaultValue)));
+                handler.post(this::refreshHyperGlowEnabled);
             };
 
     SpicyLyricBridgeCoordinator(LyricsSessionManager sessionManager, Context context) {
@@ -62,6 +60,10 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         publisher = new SpicyLyricBridgePublisher(context);
         config = SpotifyPlusConfig.from(context);
         preferences = context.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private void refreshHyperGlowEnabled() {
+        setEnabled(config.get(Settings.HYPERGLOW_ENABLED));
     }
 
     private ChineseCharacterForm characterForm() {
@@ -89,8 +91,7 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
 
     void start() {
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener);
-        setEnabled(preferences.getBoolean(Settings.HYPERGLOW_ENABLED.key,
-                Settings.HYPERGLOW_ENABLED.defaultValue));
+        setEnabled(config.get(Settings.HYPERGLOW_ENABLED));
     }
 
     private void setEnabled(boolean nextEnabled) {
@@ -279,8 +280,7 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         state.putString("artist", safe(track.artist, 512));
         state.putString("album", safe(track.album, 512));
         state.putString("imageId", safe(track.imageId, 512));
-        String secondaryModeValue = preferences.getString(
-                Settings.LIVE_CARD_SECONDARY_MODE.key, Settings.LIVE_CARD_SECONDARY_MODE.defaultValue);
+        String secondaryModeValue = config.get(Settings.LIVE_CARD_SECONDARY_MODE);
         com.eza.spicyex.settings.values.SecondaryTextMode secondaryMode =
                 com.eza.spicyex.settings.values.StoredValues.fromStored(
                         com.eza.spicyex.settings.values.SecondaryTextMode.class, secondaryModeValue);
@@ -299,25 +299,16 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         state.putLong("sampledAtElapsedMs", snapshot.sampledAtMs);
         state.putFloat("speed", 1f);
         state.putBoolean("playing", snapshot.playing);
-        state.putString("liveCardWeight", preferences.getString(
-                Settings.LIVE_CARD_WEIGHT.key, Settings.LIVE_CARD_WEIGHT.defaultValue));
-        state.putString("liveCardTextSize", preferences.getString(
-                Settings.LIVE_CARD_TEXT_SIZE.key, Settings.LIVE_CARD_TEXT_SIZE.defaultValue));
-        state.putInt("liveCardTextSizeCustom", preferences.getInt(
-                Settings.LIVE_CARD_TEXT_SIZE_CUSTOM.key, Settings.LIVE_CARD_TEXT_SIZE_CUSTOM.defaultValue));
+        state.putString("liveCardWeight", config.get(Settings.LIVE_CARD_WEIGHT));
+        state.putString("liveCardTextSize", config.get(Settings.LIVE_CARD_TEXT_SIZE));
+        state.putInt("liveCardTextSizeCustom", config.get(Settings.LIVE_CARD_TEXT_SIZE_CUSTOM));
         state.putString("liveCardSecondaryMode", secondaryModeValue);
-        state.putString("liveCardAnimation", preferences.getString(
-                Settings.LIVE_CARD_ANIMATION.key, Settings.LIVE_CARD_ANIMATION.defaultValue));
-        state.putString("liveCardGlow", preferences.getString(
-                Settings.LIVE_CARD_GLOW.key, Settings.LIVE_CARD_GLOW.defaultValue));
-        state.putString("liveCardOverflow", preferences.getString(
-                Settings.LIVE_CARD_OVERFLOW.key, Settings.LIVE_CARD_OVERFLOW.defaultValue));
-        state.putString("liveCardTransition", preferences.getString(
-                Settings.LIVE_CARD_TRANSITION.key, Settings.LIVE_CARD_TRANSITION.defaultValue));
-        state.putString("liveCardLineSyncFill", preferences.getString(
-                Settings.LIVE_CARD_LINE_SYNC_FILL.key, Settings.LIVE_CARD_LINE_SYNC_FILL.defaultValue));
-        state.putString("lyricsFont", preferences.getString(
-                Settings.LYRICS_FONT.key, Settings.LYRICS_FONT.defaultValue));
+        state.putString("liveCardAnimation", config.get(Settings.LIVE_CARD_ANIMATION));
+        state.putString("liveCardGlow", config.get(Settings.LIVE_CARD_GLOW));
+        state.putString("liveCardOverflow", config.get(Settings.LIVE_CARD_OVERFLOW));
+        state.putString("liveCardTransition", config.get(Settings.LIVE_CARD_TRANSITION));
+        state.putString("liveCardLineSyncFill", config.get(Settings.LIVE_CARD_LINE_SYNC_FILL));
+        state.putString("lyricsFont", config.get(Settings.LYRICS_FONT));
         publisher.publish(state);
     }
 

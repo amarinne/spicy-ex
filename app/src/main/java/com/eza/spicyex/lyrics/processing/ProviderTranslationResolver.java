@@ -1,11 +1,9 @@
 package com.eza.spicyex.lyrics.processing;
-
-import com.eza.spicyex.lyrics.language.ProviderTextDetectionStore;
+import com.eza.spicyex.lyrics.cache.ProviderTextDetectionStore;
 import com.eza.spicyex.lyrics.language.TextDetectionLookup;
 
 import java.util.Locale;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
@@ -104,7 +102,7 @@ public final class ProviderTranslationResolver {
                 || value.equals("cmn") || value.equals("yue")) return "zh";
         int separator = value.indexOf('-');
         if (separator == 2) return value.substring(0, 2);
-        String iso2 = SpicyProcessing.toIso2(value);
+        String iso2 = com.eza.spicyex.lyrics.LyricUtils.toIso2(value);
         if (iso2.length() == 2) return iso2;
         switch (value) {
             case "ara": return "ar";

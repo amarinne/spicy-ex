@@ -22,13 +22,13 @@ public final class AutoPrototypeProvider extends ContentProvider {
 
     @Override public boolean onCreate() {
         instance = this;
-        getContext().grantUriPermission("com.spotify.music", URI, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        getContext().grantUriPermission("com.google.android.projection.gearhead", URI, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        AutoBridgeAccess.grant(getContext());
         enabled = getContext().getSharedPreferences("auto-prototype", 0).getBoolean("enabled", false);
         return true;
     }
 
     private void notifyHost() {
+        AutoBridgeAccess.grant(getContext());
         getContext().sendBroadcast(new android.content.Intent(HOST_ACTION)
                 .setPackage("com.spotify.music").setData(URI)
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION));

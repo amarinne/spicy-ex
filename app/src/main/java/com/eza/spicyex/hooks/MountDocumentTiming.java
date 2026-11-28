@@ -9,7 +9,7 @@ import java.util.Map;
  * <p>This is the block a track change pays on the main thread after the document was prepared
  * off the main thread: the prepared document is assigned and its lyric rows are created, bound and
  * laid out. It is the one part of the handoff no trace section marked, so the callback is also
- * the {@code SpicyMount} section in {@link NativeSpicyShellViewImpl}.
+ * the {@code SpicyMount} section in {@link NativeSpicyShellView}.
  *
  * <p>Recording is one timestamp pair, one heap reading and one synchronized store: no allocation
  * on the hot path, and a snapshot is safe to take from another thread.

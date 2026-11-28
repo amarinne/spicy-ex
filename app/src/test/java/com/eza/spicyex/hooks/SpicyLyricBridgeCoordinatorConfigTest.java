@@ -6,8 +6,8 @@ import android.os.SystemClock;
 
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SettingsStore;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 

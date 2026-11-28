@@ -5,7 +5,7 @@ import com.eza.spicyex.lyrics.LyricResponseReader;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
 import com.eza.spicyex.lyrics.language.SpicyKoreanG2P;
 import com.eza.spicyex.lyrics.language.SpicyRomanizer;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 
 import android.content.Context;
 import android.net.Uri;
@@ -54,22 +54,6 @@ public final class GoogleEnhancer {
      * not care who asked.
      */
     private static final GoogleCooldown COOLDOWN = new GoogleCooldown();
-    // Endpoints can change brackets, padding, token spacing, and Unicode whitespace in markers.
-    private static final String MARKER_SPACE = "[\\s\\p{Z}\\uFEFF]*";
-    private static final String MARKER_TOKEN = "[SＳ]" + MARKER_SPACE + "[PＰ]"
-            + MARKER_SPACE + "[XＸ]" + MARKER_SPACE + "[_＿\\-‐‑‒–—]?" + MARKER_SPACE;
-    private static final String MARKER_PREFIX = "[\\[［【〖〔]" + MARKER_SPACE
-            + "(?:[\\[［【〖〔]" + MARKER_SPACE + ")?" + MARKER_TOKEN;
-    private static final String MARKER_END = MARKER_SPACE + "[\\]］】〗〕]?"
-            + MARKER_SPACE + "[\\]］】〗〕]?";
-    private static final Pattern BATCH_MARKER_PATTERN = Pattern.compile(
-            MARKER_PREFIX + "([0-9０-９]{1,4})(?![0-9０-９])" + MARKER_END,
-            Pattern.CASE_INSENSITIVE);
-    // Unreadable numbers and lost opening brackets cannot be assigned safely to any row.
-    private static final Pattern MARKER_RESIDUE_PATTERN = Pattern.compile(
-            MARKER_PREFIX + "[0-9０-９零〇一二三四五六七八九十百千]*" + MARKER_END
-                    + "|" + MARKER_TOKEN + "[0-9０-９]+" + MARKER_SPACE + "[\\]］】〗〕]",
-            Pattern.CASE_INSENSITIVE);
 
     private GoogleEnhancer() {
     }
@@ -92,7 +76,7 @@ public final class GoogleEnhancer {
         for (BatchLine line : lines) {
             if (line == null || isBlank(line.text)) continue;
             result.requestedCount++;
-            String cached = sanitizeTranslation(LyricCaches.getProcessingValue(context, processingVersion,
+            String cached = LyricUtils.sanitizeTranslation(LyricCaches.getProcessingValue(context, processingVersion,
                     LyricCaches.translationKey(trackId, sourceLang, target, line.text)));
             if (!isBlank(cached) && shouldDisplayTranslation(line.text, cached)) {
                 result.translations.put(line.index, cached);
@@ -119,7 +103,7 @@ public final class GoogleEnhancer {
         Map<String, String> cacheWrites = new LinkedHashMap<>();
         for (int i = 0; i < pending.size(); i++) {
             BatchLine line = pending.get(i);
-            String translated = sanitizeTranslation(parsed.get(i));
+            String translated = LyricUtils.sanitizeTranslation(parsed.get(i));
             if (isBlank(translated)) continue;
             if (!shouldDisplayTranslation(line.text, translated)) continue;
             result.translations.put(line.index, translated);
@@ -194,7 +178,7 @@ public final class GoogleEnhancer {
         for (BatchLine line : lines) {
             if (line == null || isBlank(line.text)) continue;
             String key = LyricCaches.romanizationKey(trackId, sourceLang, line.text);
-            String cached = sanitizeTranslation(cacheRead == null ? null : cacheRead.apply(key));
+            String cached = LyricUtils.sanitizeTranslation(cacheRead == null ? null : cacheRead.apply(key));
             if (!isBlank(cached) && !SpicyTextDetection.hasRomanizableScript(cached)) {
                 if (cachedInto != null) cachedInto.put(line.index, cached);
                 continue;
@@ -232,7 +216,7 @@ public final class GoogleEnhancer {
         List<BatchLine> missing = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
             BatchLine line = lines.get(i);
-            String romanized = sanitizeTranslation(parsed.get(i));
+            String romanized = LyricUtils.sanitizeTranslation(parsed.get(i));
             if (isBlank(romanized) || SpicyTextDetection.hasRomanizableScript(romanized)) {
                 missing.add(line);
                 continue;
@@ -314,19 +298,19 @@ public final class GoogleEnhancer {
     private static Map<Integer, String> splitByMarkers(String text) {
         Map<Integer, String> result = new LinkedHashMap<>();
         if (isBlank(text)) return result;
-        Matcher matcher = BATCH_MARKER_PATTERN.matcher(text);
+        Matcher matcher = LyricUtils.BATCH_MARKER_PATTERN.matcher(text);
         int current = -1;
         int textStart = -1;
         while (matcher.find()) {
             if (current >= 0 && textStart >= 0) {
-                String value = sanitizeTranslation(text.substring(textStart, matcher.start()));
+                String value = LyricUtils.sanitizeTranslation(text.substring(textStart, matcher.start()));
                 if (!isBlank(value)) result.put(current, value);
             }
             current = markerNumber(matcher.group(1));
             textStart = matcher.end();
         }
         if (current >= 0 && textStart >= 0) {
-            String value = sanitizeTranslation(text.substring(textStart));
+            String value = LyricUtils.sanitizeTranslation(text.substring(textStart));
             if (!isBlank(value)) result.put(current, value);
         }
         return result;
@@ -519,18 +503,13 @@ public final class GoogleEnhancer {
         return String.format(java.util.Locale.US, "[[SPX_%03d]]", index);
     }
 
-    /** Reject wire text rather than guessing which row a contaminated value belongs to. */
-    public static String sanitizeTranslation(String text) {
-        return text == null || MARKER_RESIDUE_PATTERN.matcher(text).find() ? "" : text.trim();
-    }
-
     public static boolean sameText(String a, String b) {
         return normalizeCompare(a).equals(normalizeCompare(b));
     }
 
     public static boolean shouldDisplayTranslation(String source, String translated) {
         return !isBlank(translated)
-                && !MARKER_RESIDUE_PATTERN.matcher(translated).find()
+                && !LyricUtils.hasMarkerResidue(translated)
                 && !sameText(source, translated)
                 && !looksLikeRomanizationEcho(source, translated);
     }

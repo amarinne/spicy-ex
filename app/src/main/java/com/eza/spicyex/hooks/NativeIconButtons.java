@@ -13,8 +13,8 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 
 
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpRes;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpRes;
 
 final class NativeIconButtons {
     private NativeIconButtons() {

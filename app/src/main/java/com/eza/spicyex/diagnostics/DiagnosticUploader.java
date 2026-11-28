@@ -1,5 +1,7 @@
 package com.eza.spicyex.diagnostics;
 
+
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticReportContract;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 

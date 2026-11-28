@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.providers;
 
+import com.eza.spicyex.lyrics.NativeLyricsContent;
+
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -11,12 +13,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.Json;
-import com.eza.spicyex.lyrics.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
-import com.eza.spicyex.lyrics.reading.SyllableCanonicalizer;
+import com.eza.spicyex.lyrics.SyllableCanonicalizer;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -25,7 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
@@ -598,7 +600,7 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
         assignLineTimes(parsed, starts, anyTimed(starts), doc.lines);
         doc.type = anyTimed(starts) ? "Line" : "Static";
         if (!doc.lines.isEmpty()) {
-            int firstVocal = LyricTimeline.firstNonInterludeIndex(doc.lines);
+            int firstVocal = ProviderTimingPolicy.firstNonInterludeIndex(doc.lines);
             LyricsLine anchor = firstVocal >= 0 ? doc.lines.get(firstVocal) : doc.lines.get(0);
             doc.startTimeMs = Math.max(0, anchor.startMs);
         }
@@ -752,7 +754,7 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
             }
         }
         if (!doc.lines.isEmpty()) {
-            int firstVocal = LyricTimeline.firstNonInterludeIndex(doc.lines);
+            int firstVocal = ProviderTimingPolicy.firstNonInterludeIndex(doc.lines);
             LyricsLine anchor = firstVocal >= 0 ? doc.lines.get(firstVocal) : doc.lines.get(0);
             doc.startTimeMs = Math.max(0, anchor.startMs);
         }

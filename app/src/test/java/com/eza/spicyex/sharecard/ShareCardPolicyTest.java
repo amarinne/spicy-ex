@@ -1,7 +1,7 @@
 package com.eza.spicyex.sharecard;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 import org.junit.Test;
 import static org.junit.Assert.*;
 

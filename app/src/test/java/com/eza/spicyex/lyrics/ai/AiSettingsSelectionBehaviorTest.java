@@ -1,12 +1,13 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.settings.AiCredentialStore;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.lyrics.TranslationConfig;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.values.TranslationBackend;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 

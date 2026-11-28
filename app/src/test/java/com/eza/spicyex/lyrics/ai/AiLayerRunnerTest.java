@@ -643,4 +643,45 @@ public class AiLayerRunnerTest {
         assertEquals("a delivery-unknown result is never retried automatically",
                 1, provider.calls.size());
     }
+
+    @Test
+    public void firstChunkAddressCommitmentCarriesIntoSubsequentChunks() {
+        FakeAiRecordStore store = new FakeAiRecordStore();
+        FakeAiProvider provider = new FakeAiProvider(
+                (request, cfg, signal) -> {
+                    StringBuilder out = new StringBuilder();
+                    if (request.committedAddress.isEmpty()) {
+                        out.append("Address: anh → em (pop ballad)\n");
+                    }
+                    for (int i = 0; i < request.items.size(); i++) {
+                        out.append(i + 1).append(". translated ").append(i).append('\n');
+                    }
+                    return AiProviderResult.ok(out.toString(), AiUsage.of(10, 10),
+                            AiFinishReason.STOP, 1L);
+                },
+                (request, cfg, signal) -> {
+                    StringBuilder out = new StringBuilder();
+                    for (int i = 0; i < request.items.size(); i++) {
+                        out.append(i + 1).append(". translated ").append(i).append('\n');
+                    }
+                    return AiProviderResult.ok(out.toString(), AiUsage.of(10, 10),
+                            AiFinishReason.STOP, 1L);
+                },
+                (request, cfg, signal) -> {
+                    StringBuilder out = new StringBuilder();
+                    for (int i = 0; i < request.items.size(); i++) {
+                        out.append(i + 1).append(". translated ").append(i).append('\n');
+                    }
+                    return AiProviderResult.ok(out.toString(), AiUsage.of(10, 10),
+                            AiFinishReason.STOP, 1L);
+                });
+
+        AiRunOutcome outcome = AiLayerRunner.run(args(chunkedRows(), provider, store));
+
+        assertEquals(AiRunOutcome.Kind.COMPLETED, outcome.kind);
+        assertEquals(3, provider.calls.size());
+        assertEquals("", provider.calls.get(0).request.committedAddress);
+        assertEquals("anh → em (pop ballad)", provider.calls.get(1).request.committedAddress);
+        assertEquals("anh → em (pop ballad)", provider.calls.get(2).request.committedAddress);
+    }
 }

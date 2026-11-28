@@ -1,8 +1,8 @@
 package com.eza.spicyex.sharecard;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.providers.SpicyOrgAccessState;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import org.junit.Test;
 import static org.junit.Assert.*;

@@ -222,7 +222,7 @@ public final class AiOpenAiProvider implements AiProvider {
         if (offeredReasoning && !shape.includeReasoning) REASONING_SUPPORT.put(baseUrl, false);
         if (offeredThinkingDisabled && !shape.includeThinkingDisabled) THINKING_SUPPORT.put(baseUrl, false);
         if (!result.ok()) return AiProviderResult.failed(failureOf(result));
-        com.eza.spicyex.xposed.XpLog.log("[SpotifyPlusAiStream] streamed=" + result.streamed
+        com.eza.spicyex.xposed.platform.XpLog.log("[SpotifyPlusAiStream] streamed=" + result.streamed
                 + " " + stream.summary());
         if (result.streamed) return stream.result(result.bytes);
 

@@ -5,8 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.TypedStore;
 

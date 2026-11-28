@@ -5,7 +5,7 @@ import java.util.Map;
 
 /**
  * Debug-only wall clock of the synchronous main-thread part of
- * {@link NativeSpicyShellViewImpl#prepareAndScheduleDocument(String, com.eza.spicyex.lyrics.LyricsDocument)}.
+ * {@link NativeSpicyShellView#prepareAndScheduleDocument(String, com.eza.spicyex.lyrics.LyricsDocument)}.
  *
  * <p>The measured body is the part that runs before the render is posted, so this is the cost a
  * track change pays on the main thread before the surface can even start mounting. Recording is

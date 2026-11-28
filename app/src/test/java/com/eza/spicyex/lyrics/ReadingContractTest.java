@@ -1,6 +1,8 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
 
 import static org.junit.Assert.assertEquals;
@@ -22,7 +24,7 @@ import com.google.gson.JsonParser;
 
 import com.eza.spicyex.lyrics.reading.CodePointRanges;
 import com.eza.spicyex.lyrics.reading.DefaultCanonicalLineBuilder;
-import com.eza.spicyex.lyrics.reading.KoreanReadingProcessor;
+import com.eza.spicyex.lyrics.language.KoreanReadingProcessor;
 import com.eza.spicyex.lyrics.reading.ReadingModels.Boundary;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ParagraphProvenance;
@@ -32,7 +34,7 @@ import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingUnit;
 import com.eza.spicyex.lyrics.reading.ReadingModels.SourceSpan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TextRange;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 
 public class ReadingContractTest {
     @Test
@@ -167,7 +169,7 @@ public class ReadingContractTest {
                     segment.partOfWord = Boolean.TRUE.equals(source.providerPartOfWord);
                     lyric.syllables.add(segment);
                 }
-                SpicyJapaneseChineseProcessor.JapaneseReading reading =
+                JapaneseReading reading =
                         SpicyJapaneseChineseProcessor.analyzeJapaneseLine(lyric.text, null);
                 RenderPlan plan = ReadingPlanFactory.japanese(lyric, reading);
                 JsonObject japanese = expected.getAsJsonObject("japanesePlan");

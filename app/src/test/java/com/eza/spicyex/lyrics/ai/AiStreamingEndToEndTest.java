@@ -6,7 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.session.LayerAuthority;
 import com.eza.spicyex.lyrics.session.LayerKind;

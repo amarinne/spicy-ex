@@ -128,7 +128,7 @@ public class QqNeteaseParserTest {
 
     @Test
     public void qqQrcRoundTripParsesWordTimingAsWord() {
-        String response = LyricsParser.buildQqQrcResponseForTest(
+        String response = QqQrcCodec.encodeResponseForTest(
                 "[1000,2000]hel(1000,500)lo(1500,500)\n[3000,2000]world(3000,1000)",
                 "[00:01.00] 你好\n");
         assertTrue(!response.isEmpty());

@@ -4,13 +4,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.TranslationConfig;
+import com.eza.spicyex.lyrics.ai.TranslationConfig;
 import com.eza.spicyex.lyrics.language.ChineseOutputStyle;
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.language.MandarinReadings;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;

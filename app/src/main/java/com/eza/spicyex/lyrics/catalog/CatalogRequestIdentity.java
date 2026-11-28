@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.catalog;
 
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 /**
  * In-flight identity for one provider request. Every inflight fetch is keyed by the track, the

@@ -1,8 +1,8 @@
 package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.SpotifyTrack;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;

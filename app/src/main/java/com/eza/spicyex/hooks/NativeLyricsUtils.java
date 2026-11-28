@@ -7,10 +7,14 @@ import android.widget.TextView;
 
 import com.eza.spicyex.References;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 import com.eza.spicyex.settings.values.StatusBarHiddenMode;
 
 import java.util.Locale;
+
+import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
 
 /**
  * Stateless rendering/formatting helpers shared by {@link NativeSpicyLyricsHook} and the native
@@ -68,7 +72,7 @@ final class NativeLyricsUtils {
         try {
             boolean landscape = context.getResources().getDisplayMetrics().widthPixels
                     > context.getResources().getDisplayMetrics().heightPixels;
-            com.eza.spicyex.SpotifyPlusConfig config = com.eza.spicyex.SpotifyPlusConfig.from(context);
+            com.eza.spicyex.settings.SpotifyPlusConfig config = com.eza.spicyex.settings.SpotifyPlusConfig.from(context);
             StatusBarHiddenMode mode = config == null
                     ? StatusBarHiddenMode.OFF
                     : LyricsShellChromeConfig.read(config).statusBarHiddenMode;
@@ -123,14 +127,6 @@ final class NativeLyricsUtils {
         return "";
     }
 
-    static boolean isBlank(String value) {
-        return com.eza.spicyex.lyrics.LyricUtils.isBlank(value);
-    }
-
-    static String safe(String value) {
-        return com.eza.spicyex.lyrics.LyricUtils.safe(value);
-    }
-
     static String emptyFallback(String value, String fallback) {
         return isBlank(value) ? fallback : value;
     }
@@ -141,10 +137,6 @@ final class NativeLyricsUtils {
         if (view == null) return;
         if (TextUtils.equals(view.getText(), text)) return;
         view.setText(text);
-    }
-
-    static String trackIdFromUri(String uri) {
-        return com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri(uri);
     }
 
     static String shortTrackId(String uri) {

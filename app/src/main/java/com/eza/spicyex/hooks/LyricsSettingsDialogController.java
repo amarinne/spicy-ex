@@ -11,13 +11,13 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import com.eza.spicyex.settings.panel.SettingsPanel;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.ui.VsyncFrameScheduler;
-import com.eza.spicyex.lyrics.LyricsAmbientController;
+import com.eza.spicyex.lyrics.render.LyricsAmbientController;
 import com.eza.spicyex.ui.Motion;
 import com.eza.spicyex.ui.PanelSurface;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Owns the in-Spotify settings modal lifecycle and render-loop pause/resume. */
 final class LyricsSettingsDialogController {
@@ -97,7 +97,22 @@ final class LyricsSettingsDialogController {
                     },
                     mode -> openLayoutEditorPending[0] = mode,
                     host::clearLyricsCache, onResyncTiming);
-            panel.setLyricsHost(host);
+            panel.setLyricsSessionBridge(new SettingsPanel.LyricsSessionBridge() {
+                @Override public void reconcileLyricsSources() {
+                    host.reconcileLyricsSources();
+                }
+
+                @Override public com.eza.spicyex.SpotifyTrack currentTrack() {
+                    return host.getCurrentTrackSafely();
+                }
+
+                @Override public void openSourcePicker(Activity hostActivity,
+                                                       com.eza.spicyex.ui.SettingsUiStrings uiStrings) {
+                    LyricsSourcePickerDialog.show(hostActivity, host, uiStrings,
+                            message -> android.widget.Toast.makeText(hostActivity, message,
+                                    android.widget.Toast.LENGTH_SHORT).show());
+                }
+            });
             final View panelView = panel.build();
             panelRef[0] = panelView;
 

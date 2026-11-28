@@ -25,16 +25,16 @@ public class SyllableSegment {
     public static SyllableSegment copyOf(SyllableSegment source) {
         if (source == null) return null;
         SyllableSegment copy = new SyllableSegment();
-        copy.spanId = LyricsDocument.safe(source.spanId);
-        copy.text = LyricsDocument.safe(source.text);
-        copy.sourceText = LyricsDocument.safe(source.sourceText);
-        copy.romanizedText = LyricsDocument.safe(source.romanizedText);
+        copy.spanId = LyricUtils.safe(source.spanId);
+        copy.text = LyricUtils.safe(source.text);
+        copy.sourceText = LyricUtils.safe(source.sourceText);
+        copy.romanizedText = LyricUtils.safe(source.romanizedText);
         copy.startMs = source.startMs;
         copy.endMs = source.endMs;
         copy.totalMs = source.totalMs;
         copy.providerPartOfWord = source.providerPartOfWord;
         copy.boundaryAfter = source.boundaryAfter;
-        copy.boundaryProvenance = LyricsDocument.safe(source.boundaryProvenance);
+        copy.boundaryProvenance = LyricUtils.safe(source.boundaryProvenance);
         copy.canonicalStartCp = source.canonicalStartCp;
         copy.canonicalEndCp = source.canonicalEndCp;
         copy.partOfWord = source.partOfWord;

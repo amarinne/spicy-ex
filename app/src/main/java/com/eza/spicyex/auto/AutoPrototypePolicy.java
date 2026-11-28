@@ -4,7 +4,19 @@ package com.eza.spicyex.auto;
 public final class AutoPrototypePolicy {
     public static final long MAX_AGE_MS = 8000;
     public static final long PAUSE_RELEASE_MS = 3000;
+    public static final long WEATHER_RECOVERY_GRACE_MS = 1500;
     private AutoPrototypePolicy() { }
+    /**
+     * Use the slot-table recovery scan immediately only when no weather scope was observed on this
+     * connection (for example, during a cold DexKit scan). When a weather scope was already
+     * captured, targeted recomposition gets a brief grace window before falling back to a full scan.
+     */
+    public static boolean shouldRecoverWeather(boolean active, boolean spotify, long connectionEmissions,
+                                               boolean weatherScopeObserved, long readySinceMs, long now) {
+        if (!active || !spotify || connectionEmissions > 0) return false;
+        if (!weatherScopeObserved) return true;
+        return readySinceMs > 0 && now >= readySinceMs && now - readySinceMs >= WEATHER_RECOVERY_GRACE_MS;
+    }
     public static boolean suppressFullProgress(boolean takeover, boolean spotify, float contentHeightDp) {
         return takeover && spotify && contentHeightDp > 0 && contentHeightDp <= 400;
     }

@@ -22,9 +22,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -61,7 +61,7 @@ final class LyricsPipController {
 
     private static Rational aspectSetting(Context context) {
         int[] ratio = PipPresentationConfig.read(
-                com.eza.spicyex.SpotifyPlusConfig.from(context)).shapeRatio();
+                com.eza.spicyex.settings.SpotifyPlusConfig.from(context)).shapeRatio();
         return new Rational(ratio[0], ratio[1]);
     }
 
@@ -195,7 +195,7 @@ final class LyricsPipController {
     boolean openFromLyrics(Activity from) {
         if (from == null || !isSupported(from) || !hosts.isEmpty() || opener != null) return false;
         if (!PipPresentationConfig.read(
-                com.eza.spicyex.SpotifyPlusConfig.from(from)).enabled) return false;
+                com.eza.spicyex.settings.SpotifyPlusConfig.from(from)).enabled) return false;
         open(from);
         return opener != null;
     }
@@ -317,7 +317,7 @@ final class LyricsPipController {
     private void leave(Activity from) {
         final int task = from.getTaskId();
         final boolean toBack = PipPresentationConfig.read(
-                com.eza.spicyex.SpotifyPlusConfig.from(from)).leaveSpotify;
+                com.eza.spicyex.settings.SpotifyPlusConfig.from(from)).leaveSpotify;
         if (!from.isFinishing()) {
             if (toBack) {
                 try {
@@ -409,8 +409,8 @@ final class LyricsPipController {
             frame.setBackgroundColor(Color.BLACK);
             frame.setClickable(true); // nothing reaches Spotify's page underneath
             NativeSpicyShellView shell = new NativeSpicyShellView(host, activity, landscape
-                    ? NativeSpicyShellViewImpl.PIP_LAYOUT_LANDSCAPE
-                    : NativeSpicyShellViewImpl.PIP_LAYOUT_PORTRAIT);
+                    ? NativeSpicyShellView.PIP_LAYOUT_LANDSCAPE
+                    : NativeSpicyShellView.PIP_LAYOUT_PORTRAIT);
             shell.setPipPresentation(virtualH, cropTop);
             shell.setPivotX(0f);
             shell.setPivotY(0f);
@@ -492,7 +492,7 @@ final class LyricsPipController {
         lastPlaying = host.isPlayerActuallyPlaying();
         List<RemoteAction> list = new ArrayList<>(3);
         if (!PipPresentationConfig.read(
-                com.eza.spicyex.SpotifyPlusConfig.from(activity)).controls) return list;
+                com.eza.spicyex.settings.SpotifyPlusConfig.from(activity)).controls) return list;
         list.add(action(activity, CONTROL_PREVIOUS, android.R.drawable.ic_media_previous, "Previous"));
         list.add(lastPlaying
                 ? action(activity, CONTROL_TOGGLE, android.R.drawable.ic_media_pause, "Pause")

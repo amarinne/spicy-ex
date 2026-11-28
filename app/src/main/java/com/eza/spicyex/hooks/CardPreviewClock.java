@@ -1,7 +1,7 @@
 package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 
 import java.util.List;
 

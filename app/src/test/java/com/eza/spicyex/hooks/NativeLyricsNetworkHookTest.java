@@ -3,7 +3,7 @@ package com.eza.spicyex.hooks;
 import static org.junit.Assert.*;
 
 import com.eza.spicyex.lyrics.providers.NativeLyricsSource;
-import com.eza.spicyex.xposed.XpHooks;
+import com.eza.spicyex.xposed.platform.XpHooks;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.*;
 import java.util.*;

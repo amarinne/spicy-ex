@@ -1,12 +1,12 @@
 package com.eza.spicyex.hooks;
 
-import static com.eza.spicyex.hooks.LyricsLayoutEditController.SheetPlacement.BOTTOM;
-import static com.eza.spicyex.hooks.LyricsLayoutEditController.SheetPlacement.END;
-import static com.eza.spicyex.hooks.LyricsLayoutEditController.SheetPlacement.START;
-import static com.eza.spicyex.hooks.LyricsLayoutEditController.SheetPlacement.TOP;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement.BOTTOM;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement.END;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement.START;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement.TOP;
 import static org.junit.Assert.assertEquals;
 
-import com.eza.spicyex.hooks.LyricsLayoutEditController.SheetPlacement;
+import com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement;
 
 import org.junit.Test;
 

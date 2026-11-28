@@ -31,8 +31,8 @@ final class AutoSurfaceFit {
         float progress = positionMs < step.startMs ? 0f : positionMs >= step.endMs ? 1f
                 : (positionMs - step.startMs) / (float) Math.max(1, step.endMs - step.startMs);
         float remaining = (timing.endMs - positionMs)
-                / (float) com.eza.spicyex.lyrics.LyricTimeline.PRE_HIDDEN_DOT_LINE_MS;
-        return com.eza.spicyex.lyrics.LyricAnimations.dotOpacitySpline(progress)
+                / (float) com.eza.spicyex.lyrics.render.LyricTimeline.PRE_HIDDEN_DOT_LINE_MS;
+        return com.eza.spicyex.lyrics.render.LyricAnimations.dotOpacitySpline(progress)
                 * Math.max(0f, Math.min(1f, remaining));
     }
 

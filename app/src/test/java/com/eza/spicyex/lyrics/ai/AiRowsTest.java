@@ -7,7 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingUnit;
@@ -324,9 +324,9 @@ public class AiRowsTest {
         LyricsDocument document = document("你好", "谢谢");
         document.language = "zh";
         for (LyricsLine line : document.lines) {
-            line.detection = com.eza.spicyex.lyrics.session.DetectionResult.detected(
+            line.detection = com.eza.spicyex.lyrics.DetectionResult.detected(
                     "r", line.text,
-                    com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass.CHINESE,
+                    com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.CHINESE,
                     "zh", 1.0);
         }
         CanonicalBase base = baseOf(document);

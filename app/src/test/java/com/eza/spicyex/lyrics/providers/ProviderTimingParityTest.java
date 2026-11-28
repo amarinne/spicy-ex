@@ -1,7 +1,7 @@
 package com.eza.spicyex.lyrics.providers;
 
 import com.eza.spicyex.SpotifyTrack;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
@@ -20,7 +20,7 @@ public class ProviderTimingParityTest {
 
     private LyricsDocument qq(String lyric, long duration) {
         return parser.parseQqWordLyrics(null, track(duration),
-                LyricsParser.buildQqQrcResponseForTest(lyric, ""));
+                QqQrcCodec.encodeResponseForTest(lyric, ""));
     }
 
     private LyricsDocument netease(String lyric, long duration) {

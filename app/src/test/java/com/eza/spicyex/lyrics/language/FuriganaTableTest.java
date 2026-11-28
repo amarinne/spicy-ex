@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -76,7 +78,7 @@ public class FuriganaTableTest {
     @Test
     public void lookupReturnsAnIndependentCopy() {
         String key = reference.keySet().iterator().next();
-        List<SpicyJapaneseChineseProcessor.FuriganaSegment> first = packed.lookup(key);
+        List<JapaneseReading.FuriganaSegment> first = packed.lookup(key);
         assertNotNull(first);
         first.clear();
         assertEquals(reference.get(key), flatten(packed.lookup(key)));
@@ -132,18 +134,18 @@ public class FuriganaTableTest {
         assertEquals(Arrays.asList("0-1:r"), flatten(table.lookup("fine")));
     }
 
-    private static List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments(
+    private static List<JapaneseReading.FuriganaSegment> segments(
             String reading, int start, int end) {
-        List<SpicyJapaneseChineseProcessor.FuriganaSegment> out = new ArrayList<>();
-        out.add(new SpicyJapaneseChineseProcessor.FuriganaSegment(start, end, reading));
+        List<JapaneseReading.FuriganaSegment> out = new ArrayList<>();
+        out.add(new JapaneseReading.FuriganaSegment(start, end, reading));
         return out;
     }
 
     private static List<String> flatten(
-            List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments) {
+            List<JapaneseReading.FuriganaSegment> segments) {
         if (segments == null) return null;
         List<String> out = new ArrayList<>(segments.size());
-        for (SpicyJapaneseChineseProcessor.FuriganaSegment segment : segments) {
+        for (JapaneseReading.FuriganaSegment segment : segments) {
             out.add(segment.start + "-" + segment.end + ":" + segment.reading);
         }
         return out;
@@ -163,14 +165,14 @@ public class FuriganaTableTest {
                     int first = line.indexOf('|');
                     int second = first < 0 ? -1 : line.indexOf('|', first + 1);
                     if (first <= 0 || second <= first + 1 || second >= line.length() - 1) continue;
-                    List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments =
+                    List<JapaneseReading.FuriganaSegment> segments =
                             JapaneseReadingEngine.parseJmdictSpanSpec(line.substring(second + 1));
                     if (segments.isEmpty()) continue;
                     String key = hira(line.substring(0, first)) + "|"
                             + hira(line.substring(first + 1, second));
                     if (out.containsKey(key)) continue;
                     List<String> flattened = new ArrayList<>(segments.size());
-                    for (SpicyJapaneseChineseProcessor.FuriganaSegment segment : segments) {
+                    for (JapaneseReading.FuriganaSegment segment : segments) {
                         flattened.add(segment.start + "-" + segment.end + ":" + segment.reading);
                     }
                     out.put(key, flattened);

@@ -1,8 +1,10 @@
 package com.eza.spicyex.lyrics.cache;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.language.JapaneseReadingEngine;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
+import com.eza.spicyex.lyrics.language.JapaneseReadingJson;
+import com.eza.spicyex.lyrics.ScriptClassifier;
 
 import android.content.Context;
 
@@ -16,26 +18,25 @@ import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TimedReadingUnit;
 import com.eza.spicyex.lyrics.reading.CodePointRanges;
 import com.eza.spicyex.lyrics.reading.DefaultRenderPlanBuilder;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.CanonicalRow;
 import com.eza.spicyex.lyrics.session.DerivedLayerArtifact;
 import com.eza.spicyex.lyrics.session.DetectionArtifact;
-import com.eza.spicyex.lyrics.session.DetectionResult;
-import com.eza.spicyex.lyrics.session.DetectionStatus;
+import com.eza.spicyex.lyrics.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionStatus;
 import com.eza.spicyex.lyrics.session.LayerAuthority;
 import com.eza.spicyex.lyrics.session.MeaningArtifact;
 import com.eza.spicyex.lyrics.session.MeaningEntry;
 import com.eza.spicyex.lyrics.session.SoundArtifact;
 import com.eza.spicyex.lyrics.session.SoundEntry;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.providers.LyricsParser;
-import com.eza.spicyex.lyrics.processing.GoogleEnhancer;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.LyricUtils;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 import com.eza.spicyex.lyrics.Json;
@@ -226,7 +227,7 @@ public final class ProcessedLyricsCache {
             for (CanonicalRow row : base.rows) {
                 MeaningEntry entry = artifact.meaning(row.rowId);
                 if (entry == null || isBlank(entry.text)) continue;
-                String translated = GoogleEnhancer.sanitizeTranslation(entry.text);
+                String translated = LyricUtils.sanitizeTranslation(entry.text);
                 if (translated.isEmpty()) { complete = false; continue; }
                 JsonObject item = new JsonObject();
                 item.addProperty("text", row.text);
@@ -264,7 +265,7 @@ public final class ProcessedLyricsCache {
             if (line == null) continue;
             JsonObject item = Json.optObject(rows, row.rowId);
             if (item == null || !safe(line.text).equals(Json.optString(item, "text"))) continue;
-            String translated = GoogleEnhancer.sanitizeTranslation(Json.optString(item, "translatedText"));
+            String translated = LyricUtils.sanitizeTranslation(Json.optString(item, "translatedText"));
             if (isBlank(translated)) { complete = false; continue; }
             line.translatedText = translated;
             applied++;
@@ -283,7 +284,7 @@ public final class ProcessedLyricsCache {
             for (CanonicalRow row : base.rows) {
                 LyricsLine line = lineFor(doc, row);
                 if (line == null || isBlank(line.translatedText)) continue;
-                String translated = GoogleEnhancer.sanitizeTranslation(line.translatedText);
+                String translated = LyricUtils.sanitizeTranslation(line.translatedText);
                 if (translated.isEmpty()) { complete = false; continue; }
                 JsonObject item = new JsonObject();
                 item.addProperty("text", safe(line.text));
@@ -479,16 +480,16 @@ public final class ProcessedLyricsCache {
                 Json.optString(item, "language"),
                 Json.optDouble(item, 0.0, "confidence"),
                 DetectionStatus.fromName(Json.optString(item, "status")),
-                com.eza.spicyex.lyrics.session.DetectionEvidence.fromName(Json.optString(item, "evidence")));
+                com.eza.spicyex.lyrics.DetectionEvidence.fromName(Json.optString(item, "evidence")));
     }
 
-    private static com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass scriptClassFromName(String name) {
-        if (name == null || name.isEmpty()) return com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass.OTHER;
+    private static com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass scriptClassFromName(String name) {
+        if (name == null || name.isEmpty()) return com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.OTHER;
         try {
-            return com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass.valueOf(
+            return com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.valueOf(
                     name.toUpperCase(java.util.Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return com.eza.spicyex.lyrics.language.ScriptClassifier.ScriptClass.OTHER;
+            return com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.OTHER;
         }
     }
 
@@ -559,7 +560,7 @@ public final class ProcessedLyricsCache {
                 (int) Json.optDouble(record, -1, "readingSchemaVersion") == READING_SCHEMA_VERSION;
         String cnMode = Json.optString(item, "chineseMode");
         if (!isBlank(cnMode)) line.chineseMode = normalizeChineseMode(cnMode);
-        SpicyJapaneseChineseProcessor.JapaneseReading reading = LyricsParser.parseJapaneseReading(item);
+        JapaneseReading reading = JapaneseReadingJson.fromJson(item);
         RenderPlan plan = compatibleReadingSchema && item.has("readingRenderPlan")
                 ? parseRenderPlan(item.get("readingRenderPlan")) : null;
         if (plan != null) {
@@ -577,35 +578,8 @@ public final class ProcessedLyricsCache {
         return !isBlank(romanized) || reading != null || !isBlank(cnMode);
     }
 
-    private static JsonObject japaneseReadingToJson(SpicyJapaneseChineseProcessor.JapaneseReading reading) {
-        JsonObject object = new JsonObject();
-        object.addProperty("sourceText", safe(reading.sourceText));
-        object.addProperty("romaji", safe(reading.romaji));
-        JsonArray furigana = new JsonArray();
-        if (reading.furigana != null) {
-            for (SpicyJapaneseChineseProcessor.FuriganaSegment segment : reading.furigana) {
-                if (segment == null || isBlank(segment.reading)) continue;
-                JsonObject item = new JsonObject();
-                item.addProperty("start", segment.start);
-                item.addProperty("end", segment.end);
-                item.addProperty("reading", segment.reading);
-                furigana.add(item);
-            }
-        }
-        object.add("furigana", furigana);
-        JsonArray groups = new JsonArray();
-        if (reading.groups != null) {
-            for (SpicyJapaneseChineseProcessor.ReadingGroup group : reading.groups) {
-                if (group == null || isBlank(group.romaji) || group.end <= group.start) continue;
-                JsonObject item = new JsonObject();
-                item.addProperty("start", group.start);
-                item.addProperty("end", group.end);
-                item.addProperty("romaji", group.romaji);
-                groups.add(item);
-            }
-        }
-        object.add("groups", groups);
-        return object;
+    private static JsonObject japaneseReadingToJson(JapaneseReading reading) {
+        return JapaneseReadingJson.toJson(reading);
     }
 
     static JsonElement renderPlanToJson(RenderPlan plan) {
@@ -621,7 +595,7 @@ public final class ProcessedLyricsCache {
     }
 
     static boolean validPlanForLine(LyricsLine line, RenderPlan plan,
-                                    SpicyJapaneseChineseProcessor.JapaneseReading reading) {
+                                    JapaneseReading reading) {
         if (line == null || plan == null || !DefaultRenderPlanBuilder.validate(plan).valid) return false;
         String text = safe(line.text);
         if (!ReadingPlanFactory.hasTransformedReading(plan)

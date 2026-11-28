@@ -1,11 +1,14 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.LyricsRowMountController;
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 
 import org.junit.Test;
 

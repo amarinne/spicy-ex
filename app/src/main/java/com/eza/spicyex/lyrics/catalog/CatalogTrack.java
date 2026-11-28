@@ -1,8 +1,12 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import com.eza.spicyex.SpotifyTrack;
 
 import java.util.Objects;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * One cataloged track's metadata. The bare Spotify track ID is the only primary identity; the seat
@@ -19,11 +23,11 @@ public final class CatalogTrack {
 
     public CatalogTrack(String trackId, String uri, String title, String artists, String album,
                         long durationMs, long lastSeenMs) {
-        this.trackId = nz(trackId);
-        this.uri = nz(uri);
-        this.title = nz(title);
-        this.artists = nz(artists);
-        this.album = nz(album);
+        this.trackId = safe(trackId);
+        this.uri = safe(uri);
+        this.title = safe(title);
+        this.artists = safe(artists);
+        this.album = safe(album);
         this.durationMs = Math.max(0L, durationMs);
         this.lastSeenMs = Math.max(0L, lastSeenMs);
     }
@@ -46,9 +50,5 @@ public final class CatalogTrack {
 
     @Override public int hashCode() {
         return Objects.hash(trackId, uri, title, artists, album, durationMs, lastSeenMs);
-    }
-
-    private static String nz(String value) {
-        return value == null ? "" : value;
     }
 }

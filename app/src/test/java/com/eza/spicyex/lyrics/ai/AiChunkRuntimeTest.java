@@ -645,4 +645,33 @@ public class AiChunkRuntimeTest {
         assertEquals(1, partials.size());
         assertEquals("hello", partials.get(0).get(0).text);
     }
+
+    @Test
+    public void capturedAddressLineIsCarriedIntoTargetedReAskAndExecutionOutcome() {
+        AiChunkPlanner.Input input = new AiChunkPlanner.Input();
+        input.rows = Arrays.asList(
+                new AiLine("S0", AiLineClass.ORDINARY, AiSendDisposition.SENT, "first", null,
+                        false, null, null),
+                new AiLine("S1", AiLineClass.ORDINARY, AiSendDisposition.SENT, "second", null,
+                        false, null, null));
+        input.target = "vi";
+        input.model = MODEL;
+        AiPlannedChunk twoRows = AiChunkPlanner.plan(input).chunks.get(0);
+
+        FakeAiProvider provider = new FakeAiProvider(
+                // Row 2 is omitted so targetedReAsk fires for S1.
+                FakeAiProvider.body("Address: em → anh (ballad)\n1. dòng một\n"),
+                FakeAiProvider.body("1. dòng hai\n"));
+        AiChunkRuntime.Args runArgs = args(provider, twoRows);
+
+        AiChunkExecution result = AiChunkRuntime.executeChunk(runArgs);
+
+        assertTrue(result.ok);
+        assertEquals("em → anh (ballad)", result.committedAddress);
+        assertEquals(2, provider.calls.size());
+        assertEquals("", provider.calls.get(0).request.committedAddress);
+        assertEquals("em → anh (ballad)", provider.calls.get(1).request.committedAddress);
+        assertTrue(AiTextWire.userTurn(provider.calls.get(1).request, LayerKind.MEANING)
+                .contains("Committed address: em → anh (ballad)"));
+    }
 }

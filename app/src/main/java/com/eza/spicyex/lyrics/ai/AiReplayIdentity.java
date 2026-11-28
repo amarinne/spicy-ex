@@ -15,11 +15,11 @@ public final class AiReplayIdentity {
             if (replay == null || record.schemaVersion != AiContract.schemaFor(record.layer)
                     || record.chunkPlanVersion != AiContract.CHUNK_PLAN_VERSION
                     || !new HashSet<>(replay.rowIds).equals(record.items().keySet())) return null;
-            com.eza.spicyex.lyrics.session.PaidArtifactIdentity identity = AiIdentity.recordIdentity(
+            com.eza.spicyex.lyrics.ai.PaidArtifactIdentity identity = AiIdentity.recordIdentity(
                     record.layer, record.docDigest, record.providerId, record.modelName, record.configId);
             if (!identity.isComplete()
-                    || !com.eza.spicyex.lyrics.session.AIPaidArtifactCache.matches(outer, identity)
-                    || !com.eza.spicyex.lyrics.session.AIPaidArtifactCache.entryKey(identity).equals(key)) return null;
+                    || !com.eza.spicyex.lyrics.ai.AIPaidArtifactCache.matches(outer, identity)
+                    || !com.eza.spicyex.lyrics.ai.AIPaidArtifactCache.entryKey(identity).equals(key)) return null;
             JsonObject out = new JsonObject();
             out.addProperty("layer", record.layer.name());
             out.addProperty("configId", record.configId);

@@ -7,7 +7,7 @@ import android.widget.TextView;
 
 import com.eza.spicyex.ui.GlossyToggle;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.registry.ControlSpec;
 import com.eza.spicyex.ui.SettingsUiStrings;

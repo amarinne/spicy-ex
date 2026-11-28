@@ -9,8 +9,10 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import com.eza.spicyex.lyrics.BackgroundLine;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 import com.eza.spicyex.lyrics.SyllableSegment;
 
 /** Canonical base codec, source shape, and replacement identity. */
@@ -203,6 +205,42 @@ public class CanonicalSourceTest {
 
         assertEquals(before.digest,
                 CanonicalBase.fromDocument("spotify:track:a", restored.document).digest);
+    }
+
+    @Test
+    public void canonicalBasePinsUpstreamSourceAndDigestAcrossSources() {
+        assertPinnedSource("spicy_org", "SpicyLyrics", "apple_music", "apple_music",
+                "b310863f759344cb453d80db8f4aa13a5fa14de5e254c0bc452e6e1a12131e81");
+        assertPinnedSource("spicy_org:v2", "SpicyLyrics", "spotify", "spotify",
+                "4bf5ef4dfd96066b179fbbb34f240e98a6b85e1c362d2f34a5cf51b8b35a45ac");
+        assertPinnedSource("spicy_org", "", "spicy_lyrics", "spicy_lyrics",
+                "fa9b04de0503738f76c9e6ede8a2d834560536e72542442805101774a60bfab6");
+        assertPinnedSource("spicy_org", "", "unrecognized", "unknown",
+                "6b2ac5b4c98555ac5541abdf9b38ccf8d4062256afc0545de49b72745819c326");
+
+        String standardDigest = "efda6e815df8e3c4ffeaa829f1f860986d361536e2ee33014c0e35b522f48cf7";
+        assertPinnedSource("apple_music_cache", "Apple Music", null, "apple_music", standardDigest);
+        assertPinnedSource("spotify_native_model:lyrics_view", "Spotify", null, "spotify", standardDigest);
+        assertPinnedSource("amll_ttml", "", null, "amll", standardDigest);
+        assertPinnedSource("lrclib", "", null, "lrclib", standardDigest);
+        assertPinnedSource("qq_music", "", null, "qq", standardDigest);
+        assertPinnedSource("netease", "", null, "netease", standardDigest);
+        assertPinnedSource("local_file", "", null, "local", standardDigest);
+        assertPinnedSource("musixmatch", "Musixmatch", null, "unknown", standardDigest);
+    }
+
+    private static void assertPinnedSource(String fetchSource, String provider, String orgSource,
+                                           String expectedUpstream, String expectedDigest) {
+        LyricsDocument doc = document("ichi");
+        doc.fetchSource = fetchSource;
+        doc.provider = provider;
+        doc.spicyOrgSource = orgSource;
+        assertEquals(expectedUpstream, CatalogSource.upstream(doc));
+        assertEquals(expectedUpstream, SpicyOrgPolicy.upstreamSource(doc));
+        assertEquals(expectedUpstream, SpicyOrgPolicy.upstreamSource(fetchSource, provider, orgSource));
+        CanonicalBase base = CanonicalBase.fromDocument("spotify:track:a", doc);
+        assertEquals(expectedUpstream, base.upstreamSource);
+        assertEquals(expectedDigest, base.digest);
     }
 
     @Test

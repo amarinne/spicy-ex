@@ -1,12 +1,11 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.language.LatinLanguageGate;
 import com.eza.spicyex.lyrics.language.LyricsLocalRomanizer;
 import com.eza.spicyex.lyrics.language.ReadingLanguagePolicy;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import com.eza.spicyex.lyrics.processing.ProviderTranslationResolver;
@@ -65,7 +64,7 @@ public class ContextualReadingRoutingTest {
     }
     @Test public void hanOnlyLineGetsNoParseTimeJapaneseReading() {
         assertNull(SpicyJapaneseChineseProcessor.finalizeParsedJapaneseReading(null, "今天我们一起唱歌"));
-        SpicyJapaneseChineseProcessor.JapaneseReading kana =
+        JapaneseReading kana =
                 SpicyJapaneseChineseProcessor.finalizeParsedJapaneseReading(null, "君の声");
         assertNotNull(kana);
         assertFalse(kana.romaji.trim().isEmpty());

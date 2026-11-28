@@ -1,5 +1,8 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
+
 import com.atilika.kuromoji.unidic.Token;
 import com.atilika.kuromoji.unidic.Tokenizer;
 import com.atilika.kuromoji.viterbi.ViterbiNode;
@@ -21,6 +24,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+import com.eza.spicyex.lyrics.reading.JapaneseReading.FuriganaSegment;
+import com.eza.spicyex.lyrics.reading.JapaneseReading.ReadingGroup;
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
@@ -39,66 +46,6 @@ import static com.eza.spicyex.lyrics.LyricUtils.safe;
      *   See docs/JAPANESE_FURIGANA_RULESET.md.
  */
 public final class SpicyJapaneseChineseProcessor {
-    public static final class FuriganaSegment {
-        public final int start;
-        public final int end;
-        public final String reading;
-
-        public FuriganaSegment(int start, int end, String reading) {
-            this.start = start;
-            this.end = end;
-            this.reading = reading == null ? "" : reading;
-        }
-    }
-
-    /** One finalized-analysis romaji unit spanning [start, end) of sourceText. */
-    public static final class ReadingGroup {
-        public final int start;
-        public final int end;
-        public final String romaji;
-
-        public ReadingGroup(int start, int end, String romaji) {
-            this.start = start;
-            this.end = end;
-            this.romaji = romaji == null ? "" : romaji;
-        }
-    }
-
-    public static final class JapaneseReading {
-        public final String sourceText;
-        public final String romaji;
-        public final List<FuriganaSegment> furigana;
-        /** Finalized analysis groups; timing projection consumes these instead of retokenizing. */
-        public final List<ReadingGroup> groups;
-        public final JapaneseReadingPolicyModels.ReadingContext readingContext;
-        public final List<JapaneseReadingPolicyModels.ReadingDecision> readingDecisions;
-        public final List<String> diagnostics;
-
-        public JapaneseReading(String sourceText, String romaji, List<FuriganaSegment> furigana) {
-            this(sourceText, romaji, furigana, null);
-        }
-
-        public JapaneseReading(String sourceText, String romaji, List<FuriganaSegment> furigana,
-                               List<ReadingGroup> groups) {
-            this(sourceText, romaji, furigana, groups, null, null, null);
-        }
-
-        public JapaneseReading(String sourceText, String romaji, List<FuriganaSegment> furigana,
-                               List<ReadingGroup> groups,
-                               JapaneseReadingPolicyModels.ReadingContext readingContext,
-                               List<JapaneseReadingPolicyModels.ReadingDecision> readingDecisions,
-                               List<String> diagnostics) {
-            this.sourceText = sourceText == null ? "" : sourceText;
-            this.romaji = romaji == null ? "" : romaji;
-            this.furigana = immutableCopy(furigana);
-            this.groups = immutableCopy(groups);
-            this.readingContext = readingContext == null
-                    ? JapaneseReadingPolicyModels.ReadingContext.empty(this.sourceText) : readingContext;
-            this.readingDecisions = immutableCopy(readingDecisions);
-            this.diagnostics = immutableCopy(diagnostics);
-        }
-    }
-
     private static final class Entry {
         AnalysisText analysisText;
         int tokenIndex;

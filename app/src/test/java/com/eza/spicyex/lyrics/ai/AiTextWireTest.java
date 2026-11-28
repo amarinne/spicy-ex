@@ -87,4 +87,65 @@ public class AiTextWireTest {
                 + "Keep it close.\n\nLines:\n1. 故事的小黃花\n2. line two\n   draft: draft\n", text);
         assertTrue(AiTextWire.userTurn(request, LayerKind.SOUND).startsWith("{\"context\""));
     }
+
+    @Test
+    public void multiVoiceRequestsEmitLayoutPrefixesAndSingleVoiceRequestsStayPlain() {
+        List<AiRequestItem> solo = Arrays.asList(
+                new AiRequestItem("r0#a", AiLineClass.ORDINARY, AiVoiceHint.PRIMARY, "First", null),
+                new AiRequestItem("r1#b", AiLineClass.ORDINARY, AiVoiceHint.PRIMARY, "Second", null));
+        String soloTurn = AiTextWire.userTurn(
+                new AiProviderRequest(AiLyricContext.EMPTY, "ja", "", solo), LayerKind.MEANING);
+        assertEquals("Target language: ja\n\nLines:\n1. First\n2. Second\n", soloTurn);
+
+        List<AiRequestItem> duet = Arrays.asList(
+                new AiRequestItem("r0#a", AiLineClass.ORDINARY, AiVoiceHint.PRIMARY, "Je suis venu", null),
+                new AiRequestItem("r1#b", AiLineClass.ORDINARY, AiVoiceHint.ALTERNATE, "Ta Valentine", null),
+                new AiRequestItem("r2#c", AiLineClass.ADLIB, AiVoiceHint.BACKGROUND, "oh oh", null));
+        String duetTurn = AiTextWire.userTurn(
+                new AiProviderRequest(AiLyricContext.EMPTY, "ja", "", duet), LayerKind.MEANING);
+        assertEquals("Target language: ja\n\nLines:\n"
+                + "1. (A) Je suis venu\n2. (B) Ta Valentine\n3. (BG) oh oh\n", duetTurn);
+    }
+
+    @Test
+    public void echoedVoiceTagsAreStrippedOnlyOnMultiVoiceReplies() {
+        List<AiRequestItem> duet = Arrays.asList(
+                new AiRequestItem("r0#a", AiLineClass.ORDINARY, AiVoiceHint.PRIMARY, "Je suis venu", null),
+                new AiRequestItem("r1#b", AiLineClass.ORDINARY, AiVoiceHint.ALTERNATE, "Ta Valentine", null),
+                new AiRequestItem("r2#c", AiLineClass.ORDINARY, AiVoiceHint.ALTERNATE, "(B) literal", null),
+                new AiRequestItem("r3#d", AiLineClass.ORDINARY, AiVoiceHint.ALTERNATE, "bare echo", null));
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Object item : AiTextWire.readItems(
+                "Address: A=俺/君, B=私/あなた\n1. (A) 俺は来た\n2. [B] あなたのバレンタイン\n"
+                        + "3. (B) 文字通り\n4. (B)\n", duet, LayerKind.MEANING)) {
+            Map<?, ?> map = (Map<?, ?>) item;
+            out.put((String) map.get("id"), (String) map.get("t"));
+        }
+        assertEquals("俺は来た", out.get("r0#a"));
+        assertEquals("あなたのバレンタイン", out.get("r1#b"));
+        assertEquals("(B) 文字通り", out.get("r2#c"));
+        assertEquals("", out.get("r3#d"));
+
+        // Single-voice songs never strip genuine parenthesized text.
+        Map<String, String> soloOut = read("1. (A) genuine chorus note");
+        assertEquals("(A) genuine chorus note", soloOut.get("r0#a"));
+    }
+
+    @Test
+    public void addressLineIsExtractedBeforeLineOneAndRenderedAsCommittedAddress() {
+        assertEquals("A=anh/em, B=em/anh", AiTextWire.readAddressLine(
+                "**Address:** A=anh/em, B=em/anh\n1. Một dòng\n2. Hai dòng"));
+        assertEquals("私 → あなた", AiTextWire.readAddressLine(
+                "Address：私 → あなた\n1. 最初の行"));
+        assertEquals(null, AiTextWire.readAddressLine("1. First\nAddress: too late\n2. Second"));
+        assertEquals(null, AiTextWire.readAddressLine("{\"items\":[{\"id\":\"r0#a\",\"t\":\"hi\"}]}"));
+
+        AiProviderRequest plain = new AiProviderRequest(AiLyricContext.EMPTY, "vi", "", ITEMS);
+        AiProviderRequest committed = new AiProviderRequest(
+                AiLyricContext.EMPTY, "vi", "", ITEMS, "anh → em (romantic ballad)");
+        assertEquals("toJson stays byte-identical regardless of committedAddress",
+                plain.toJson(), committed.toJson());
+        String wire = AiTextWire.userTurn(committed, LayerKind.MEANING);
+        assertTrue(wire.contains("\nCommitted address: anh → em (romantic ballad)\n\nLines:\n"));
+    }
 }

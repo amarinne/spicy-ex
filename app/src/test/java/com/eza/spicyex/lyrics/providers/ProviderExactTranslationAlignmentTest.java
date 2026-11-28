@@ -121,7 +121,7 @@ public class ProviderExactTranslationAlignmentTest {
 
     @Test
     public void qqQrcTranslationKeepsNearestRowPolicyUnder1500ms() {
-        String response = LyricsParser.buildQqQrcResponseForTest(
+        String response = QqQrcCodec.encodeResponseForTest(
                 "[1000,1000]a(1000,1000)\n[5000,1000]b(5000,1000)",
                 "[00:02.49] 近\n[00:07.50] 远");
 
@@ -138,9 +138,9 @@ public class ProviderExactTranslationAlignmentTest {
         String lyric = "[1000,1000]a(1000,1000)";
 
         LyricsDocument atBoundary = parser.parseQqWordLyrics(null, TRACK,
-                LyricsParser.buildQqQrcResponseForTest(lyric, "[00:02.50] 远"));
+                QqQrcCodec.encodeResponseForTest(lyric, "[00:02.50] 远"));
         LyricsDocument belowBoundary = parser.parseQqWordLyrics(null, TRACK,
-                LyricsParser.buildQqQrcResponseForTest(lyric, "[00:02.499] 近"));
+                QqQrcCodec.encodeResponseForTest(lyric, "[00:02.499] 近"));
 
         assertNotNull(atBoundary);
         assertNotNull(belowBoundary);

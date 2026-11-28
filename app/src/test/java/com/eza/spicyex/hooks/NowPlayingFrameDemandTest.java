@@ -1,6 +1,5 @@
 package com.eza.spicyex.hooks;
-
-import com.eza.spicyex.lyrics.ResponseCreditOutro;
+import com.eza.spicyex.lyrics.render.ResponseCreditOutro;
 
 import org.junit.Test;
 

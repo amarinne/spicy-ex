@@ -1,10 +1,9 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
-
 import java.util.ArrayList;
 import java.util.List;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * Parsed lyrics document, normalized across all sources (Spicy API, Spotify native DB/model,
@@ -36,7 +35,7 @@ public class LyricsDocument {
      */
     public String catalogCandidateId = "";
     /** Provider identity and persistence outcome; copied across in-flight deliveries only. */
-    public com.eza.spicyex.lyrics.catalog.CatalogDelivery catalogDelivery;
+    public com.eza.spicyex.lyrics.CatalogDelivery catalogDelivery;
     public boolean spicyPackedPayload;
     public boolean spicyEnvelopeNoticePresent;
     public Integer spicyQueryStatus;
@@ -133,9 +132,5 @@ public class LyricsDocument {
         copy.detectedScripts.addAll(source.detectedScripts);
         for (LyricsLine line : source.lines) copy.lines.add(LyricsLine.copyOf(line));
         return copy;
-    }
-
-    static String safe(String value) {
-        return LyricUtils.safe(value);
     }
 }

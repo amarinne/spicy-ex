@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -12,7 +12,7 @@ import org.junit.Test;
 
 import com.eza.spicyex.lyrics.reading.DefaultCanonicalLineBuilder;
 import com.eza.spicyex.lyrics.reading.DefaultRenderPlanBuilder;
-import com.eza.spicyex.lyrics.reading.KoreanReadingProcessor;
+import com.eza.spicyex.lyrics.language.KoreanReadingProcessor;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ParagraphProvenance;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ParsedLine;

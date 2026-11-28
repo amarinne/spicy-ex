@@ -7,7 +7,6 @@ import static org.junit.Assert.fail;
 
 import com.eza.spicyex.lyrics.session.Digests;
 import com.eza.spicyex.lyrics.session.LayerKind;
-import com.eza.spicyex.lyrics.session.PaidArtifactIdentity;
 
 import org.junit.Test;
 

@@ -17,7 +17,7 @@ import com.eza.spicyex.lyrics.SyllableSegment;
  * Static preview content for the layout editor's Demo toggle - a synthetic track, artwork, and
  * lyrics document so the editor has something to show when nothing (or nothing with useful
  * lyrics) is actually playing. Text is native per-script content only (no romanization/furigana
- * baked in): {@code NativeSpicyShellViewImpl#renderDocument()} already runs the real local
+ * baked in): {@code NativeSpicyShellView#renderDocument()} already runs the real local
  * romanization pipeline against whatever it's handed, so the user's live reading-mode settings
  * annotate this exactly like a real document would.
  */
@@ -35,7 +35,7 @@ final class DemoLyricsContent {
 
     /** Mixes short and long lines across every script this app has dedicated reading/romanization
      *  logic for (Japanese, Chinese, Korean, Cyrillic, Greek) plus one RTL line (Arabic), timed so
-     *  {@link com.eza.spicyex.lyrics.LyricTimeline#applySyncedRows} synthesizes intro/mid-song/
+     *  {@link com.eza.spicyex.lyrics.render.LyricTimeline#applySyncedRows} synthesizes intro/mid-song/
      *  outro gap rows purely from the timing, matching a real synced document's shape.
      *
      *  <p>{@code doc.type = "Syllable"} because most lines below carry real per-word timing

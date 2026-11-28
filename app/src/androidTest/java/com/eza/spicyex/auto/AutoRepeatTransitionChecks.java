@@ -8,7 +8,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
-import com.eza.spicyex.lyrics.SpicyAnimatedTextView;
+import com.eza.spicyex.lyrics.render.SpicyAnimatedTextView;
 import com.eza.spicyex.ui.Motion;
 import java.util.ArrayList;
 import java.util.List;

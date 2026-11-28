@@ -6,9 +6,9 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.Pair;
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.SpotifySymbolResolver;
-import com.eza.spicyex.xposed.XpReflect;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.SpotifySymbolResolver;
+import com.eza.spicyex.xposed.platform.XpReflect;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;

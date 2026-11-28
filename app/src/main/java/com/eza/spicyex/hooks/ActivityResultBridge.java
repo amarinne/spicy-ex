@@ -5,8 +5,8 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;

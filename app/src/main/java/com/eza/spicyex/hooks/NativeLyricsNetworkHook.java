@@ -2,9 +2,9 @@ package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.providers.NativeLyricsSource;
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
 
 import java.lang.reflect.Method;
 import java.util.Collections;

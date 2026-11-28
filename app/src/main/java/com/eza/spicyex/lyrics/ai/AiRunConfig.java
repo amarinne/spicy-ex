@@ -1,7 +1,6 @@
 package com.eza.spicyex.lyrics.ai;
 
 import com.eza.spicyex.lyrics.session.LayerKind;
-import com.eza.spicyex.lyrics.session.PaidArtifactIdentity;
 
 /**
  * One run's identity: which document, which layer, and under exactly which configuration.

@@ -1,5 +1,9 @@
 package com.eza.spicyex.lyrics.providers;
 
+import com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgProtocol;
+
 import com.eza.spicyex.lyrics.LyricResponseReader;
 
 import android.content.Context;
@@ -8,7 +12,7 @@ import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.catalog.CatalogAdapters;
 import com.eza.spicyex.lyrics.catalog.ProviderFailure;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import okhttp3.*;

@@ -3,6 +3,18 @@ package com.eza.spicyex.hooks;
 import static com.eza.spicyex.hooks.NativeLyricsUtils.dp;
 import static com.eza.spicyex.hooks.NativeLyricsUtils.sideSystemPadding;
 import static com.eza.spicyex.hooks.NativeLyricsUtils.topSystemPadding;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.capPanelHeightForTarget;
+import static com.eza.spicyex.hooks.LayoutEditGeometry.chooseToolbarSlot;
+import static com.eza.spicyex.hooks.LayoutEditOverlayViews.GRAY_IDLE_COLOR;
+import static com.eza.spicyex.hooks.LayoutEditOverlayViews.OUTLINE_IDLE_DP;
+import static com.eza.spicyex.hooks.LayoutEditOverlayViews.OUTLINE_SELECTED_DP;
+import com.eza.spicyex.hooks.LayoutEditGeometry.SheetPlacement;
+import com.eza.spicyex.hooks.LayoutEditGeometry.SlotRect;
+import com.eza.spicyex.hooks.LayoutEditGeometry.ToolbarConstraints;
+import com.eza.spicyex.hooks.LayoutEditOverlayViews.CornerGripView;
+import com.eza.spicyex.hooks.LayoutEditOverlayViews.FocusLineView;
+import com.eza.spicyex.hooks.LayoutEditOverlayViews.MaxHeightScrollView;
+import com.eza.spicyex.hooks.LayoutEditOverlayViews.RowOutlinesView;
 
 import android.app.Activity;
 import android.graphics.Color;
@@ -23,7 +35,7 @@ import com.eza.spicyex.ui.ActionIconDrawable;
 import com.eza.spicyex.ui.PanelDialog;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.BuildStamp;
 import com.eza.spicyex.lyrics.language.LanguageModelPack;
 import com.eza.spicyex.settings.editor.EditorChoice;
@@ -45,14 +57,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 /**
  * Direct-manipulation layout editor: tap/drag the *real* rendered artwork, track text, lyrics
  * text, follow chip, skip chip, and top controls cluster directly on the live lyrics screen to
  * change their {@link Settings} - plus a Background element with no on-screen shape of its own.
  *
- * <p>Added as an overlay directly into {@code shellRoot} - the same {@link NativeSpicyShellViewImpl}
+ * <p>Added as an overlay directly into {@code shellRoot} - the same {@link NativeSpicyShellView}
  * the real views already live in, not a separate window - so the selection outline and handles
  * share the exact same coordinate space as the real views with no cross-window alignment math.
  * Every write goes through {@link SettingsWriter}, the same path an ordinary settings row uses, so
@@ -202,16 +214,8 @@ final class LyricsLayoutEditController {
      *  from its bottom-right, so most of the box (and the drawn arc) lies inside the element. */
     private static final int GRIP_BOX_DP = 56;
     private static final int GRIP_OUTSIDE_DP = 12;
-    /** Outline color actually painted on an UNSELECTED capture. Every capturable element is
-     *  outlined at all times so the editor reads as one visual language, but at full-strength
-     *  gray, seven simultaneous boxes plus a per-lyric-row grid buried the one box the user
-     *  was actually editing. Unselected outlines are therefore drawn as a faint hairline: still
-     *  legible as "this is tappable", no longer competing with the selection. */
-    private static final int GRAY_IDLE_COLOR = 0x3DFFFFFF;
-    private static final int OUTLINE_SELECTED_DP = 2;
     /** Above every floating chip's elevation (8dp), so the editor always draws and hits first. */
     private static final int EDITOR_Z_DP = 24;
-    private static final int OUTLINE_IDLE_DP = 1;
 
     // -- options panel (one floating window over the preview) ------------------------
     /** Clear space the panel keeps from every screen edge, and from the editor toolbar row. */
@@ -228,11 +232,6 @@ final class LyricsLayoutEditController {
     /** The panel keeps at least this height, even when clearing the element it edits wants less:
      *  a panel too short to show its controls is worse than one that still covers the element. */
     private static final int PANEL_MIN_HEIGHT_DP = 160;
-    /**
-     * The share of the selected element the options panel may cover before it hides it. The
-     * layout probe reads the same share, so the panel and the rule that judges it cannot drift.
-     */
-    public static final float SHEET_TARGET_COVER_LIMIT = 0.5f;
     /** Fade/scale in and out. The panel never slides: it is a window, not a sheet. */
     private static final int PANEL_FADE_MS = 180;
     private static final float PANEL_HIDDEN_SCALE = 0.96f;
@@ -326,282 +325,8 @@ final class LyricsLayoutEditController {
         }
     }
 
-    /**
-     * The screen edge the options panel is placed against until the user moves it. Kept as a plain
-     * rule with no Android in it so the one decision that keeps the panel off the element it edits
-     * can be unit-tested directly.
-     */
-    enum SheetPlacement {
-        BOTTOM, TOP, START, END;
-
-        /**
-         * Picks the edge to place the panel on: the default one, unless the edited element sits on
-         * the side the default would cover.
-         *
-         * @param overlayWidth  editor overlay width, in pixels.
-         * @param overlayHeight editor overlay height, in pixels.
-         * @param targetRect    the edited element's rect in overlay coordinates, or null when there
-         *                      is nothing honest to measure.
-         * @param sideSheet     the screen is wide enough for a side placement instead of a
-         *                      bottom one.
-         * @param cardMode      the now-playing card is being edited; its stage is laid out around
-         *                      the default placement, so the panel stays there.
-         * @return END on a wide screen, BOTTOM on a narrow one, unless the target argues otherwise.
-         */
-        static SheetPlacement choose(int overlayWidth, int overlayHeight, int[] targetRect,
-                boolean sideSheet, boolean cardMode) {
-            SheetPlacement fallback = sideSheet ? END : BOTTOM;
-            if (cardMode || targetRect == null || targetRect.length < 4) return fallback;
-            // A degenerate rect is as good as no reading at all: report the default rather than a
-            // placement derived from a centre that is not really on screen.
-            if (targetRect[2] <= targetRect[0] || targetRect[3] <= targetRect[1]) return fallback;
-            if (sideSheet) {
-                if (overlayWidth <= 0) return END;
-                // Right half -> the panel belongs on the left, and the other way round. Comparing
-                // the doubled centre (left + right) against the width keeps an element centred
-                // exactly on the midline in the far half, on odd and even overlay widths alike.
-                return targetRect[0] + targetRect[2] >= overlayWidth ? START : END;
-            }
-            if (overlayHeight <= 0) return BOTTOM;
-            return targetRect[1] + targetRect[3] >= overlayHeight ? TOP : BOTTOM;
-        }
-    }
-
     /** Which document the card preview loops: the synthetic demo, or the last real track. */
     private enum CardPreviewSource { DEMO, LIVE }
-
-    public static class SlotRect {
-        public final int left;
-        public final int top;
-        public final int right;
-        public final int bottom;
-
-        public SlotRect(int left, int top, int right, int bottom) {
-            this.left = left;
-            this.top = top;
-            this.right = right;
-            this.bottom = bottom;
-        }
-
-        public int width() {
-            return Math.max(0, right - left);
-        }
-
-        public int height() {
-            return Math.max(0, bottom - top);
-        }
-
-        public long overlapArea(SlotRect other) {
-            if (other == null) return 0;
-            int ox = Math.max(0, Math.min(right, other.right) - Math.max(left, other.left));
-            int oy = Math.max(0, Math.min(bottom, other.bottom) - Math.max(top, other.top));
-            return (long) ox * (long) oy;
-        }
-
-        /** True when the two rects overlap. Shared edges only touch, they do not overlap. */
-        public boolean intersects(SlotRect other) {
-            if (other == null) return false;
-            return left < other.right && right > other.left && top < other.bottom && bottom > other.top;
-        }
-    }
-
-    public static final class Rect extends SlotRect {
-        public Rect(int left, int top, int right, int bottom) {
-            super(left, top, right, bottom);
-        }
-    }
-
-    /**
-     * What a candidate toolbar slot has to satisfy besides "overlap as little as possible".
-     *
-     * <p>Some obstacles are not a matter of degree. The top controls cluster is chrome the user
-     * reads and taps: a toolbar row that lands on it hides the controls, so a slot that touches
-     * one is rejected outright instead of being traded against the other obstacles by area. The
-     * safe area is the part of the screen the row has to stay inside; a row that pokes out of it
-     * is worse than one that does not.
-     */
-    public static final class ToolbarConstraints {
-        /** Rectangles the toolbar row may not touch at all. */
-        private final List<? extends SlotRect> forbidden;
-        /** The area the toolbar row has to stay inside, or null when there is none. */
-        private final SlotRect safeArea;
-
-        public ToolbarConstraints(List<? extends SlotRect> forbidden, SlotRect safeArea) {
-            this.forbidden = forbidden == null
-                    ? Collections.<SlotRect>emptyList() : forbidden;
-            this.safeArea = safeArea;
-        }
-
-        /** No constraints: every slot is allowed and nothing is preferred over another. */
-        public static final ToolbarConstraints NONE =
-                new ToolbarConstraints(Collections.<SlotRect>emptyList(), null);
-
-        /** True when the row would touch a rect it may not touch. */
-        public boolean touches(SlotRect slot) {
-            if (slot == null) return false;
-            for (int i = 0; i < forbidden.size(); i++) {
-                SlotRect rect = forbidden.get(i);
-                if (rect != null && slot.intersects(rect)) return true;
-            }
-            return false;
-        }
-
-        /** True when the row fits completely inside the safe area. */
-        public boolean insideSafeArea(SlotRect slot) {
-            if (safeArea == null || slot == null) return true;
-            return slot.left >= safeArea.left && slot.top >= safeArea.top
-                    && slot.right <= safeArea.right && slot.bottom <= safeArea.bottom;
-        }
-    }
-
-    /**
-     * Chooses the slot with the smallest total overlap area across all obstacle rects.
-     * Candidate slots are evaluated in order; ties go to the earlier slot.
-     */
-    public static int chooseToolbarSlot(List<? extends SlotRect> slots, List<? extends SlotRect> obstacles) {
-        return chooseToolbarSlot(slots, obstacles, ToolbarConstraints.NONE);
-    }
-
-    /**
-     * Chooses the slot the toolbar row goes into.
-     *
-     * <p>A slot that touches one of the forbidden rects is rejected: the top controls cluster is
-     * chrome the user reads, and a row on top of it hides the controls whatever the area
-     * trade-off says. The slots that are left are compared the way they always were - the
-     * smallest total overlap with the obstacles, ties to the earlier slot.
-     *
-     * <p>When every slot is rejected - a compact screen can have no free slot at all - the
-     * least-overlapping slot is taken again, and a slot that stays inside the safe area wins over
-     * one that does not.
-     *
-     * @param slots       the candidate slots, in preference order.
-     * @param obstacles   the rects the row should overlap as little as possible.
-     * @param constraints what a slot may not touch, and the area it has to stay inside.
-     * @return the index of the chosen slot, or -1 when there is no slot at all.
-     */
-    public static int chooseToolbarSlot(List<? extends SlotRect> slots, List<? extends SlotRect> obstacles,
-            ToolbarConstraints constraints) {
-        if (slots == null || slots.isEmpty()) return -1;
-        ToolbarConstraints rules = constraints == null ? ToolbarConstraints.NONE : constraints;
-        int bestIndex = -1;
-        long minOverlap = Long.MAX_VALUE;
-        boolean bestInside = false;
-        for (int i = 0; i < slots.size(); i++) {
-            SlotRect slot = slots.get(i);
-            if (rules.touches(slot)) continue;
-            long totalOverlap = totalOverlap(slot, obstacles);
-            boolean inside = rules.insideSafeArea(slot);
-            if (bestIndex < 0 || totalOverlap < minOverlap
-                    || (totalOverlap == minOverlap && inside && !bestInside)) {
-                bestIndex = i;
-                minOverlap = totalOverlap;
-                bestInside = inside;
-            }
-        }
-        if (bestIndex >= 0) return bestIndex;
-        // Every slot touches a forbidden rect: take the least-bad one, and keep the row inside
-        // the safe area when that is a choice.
-        for (int i = 0; i < slots.size(); i++) {
-            SlotRect slot = slots.get(i);
-            long totalOverlap = totalOverlap(slot, obstacles);
-            boolean inside = rules.insideSafeArea(slot);
-            if (bestIndex < 0 || (inside && !bestInside)
-                    || (inside == bestInside && totalOverlap < minOverlap)) {
-                bestIndex = i;
-                minOverlap = totalOverlap;
-                bestInside = inside;
-            }
-        }
-        return bestIndex;
-    }
-
-    private static long totalOverlap(SlotRect slot, List<? extends SlotRect> obstacles) {
-        long total = 0;
-        if (slot == null || obstacles == null) return 0;
-        for (int j = 0; j < obstacles.size(); j++) {
-            SlotRect obstacle = obstacles.get(j);
-            if (obstacle != null) {
-                total += slot.overlapArea(obstacle);
-            }
-        }
-        return total;
-    }
-
-    /**
-     * The height the options panel may take so that it does not hide the element it edits.
-     *
-     * <p>The panel is a window over the preview. It opens on the side away from the selected
-     * element, but a compact screen can put that element under the panel anyway: the stacked skip
-     * chip ends up where the panel's lower edge lands. When the panel would cover more than the
-     * spec's share of the element, the panel's free edge stops in front of it instead: the
-     * anchored edge stays where it is and the panel gets shorter.
-     *
-     * @param height     the panel's planned height, in pixels.
-     * @param panelRect  the panel's planned rect at that height, in overlay coordinates.
-     * @param targetRect the selected element's rect, or null when there is nothing to keep clear.
-     * @param placement  the edge the panel is anchored to.
-     * @param minHeight  the height the panel keeps even when clearing the element wants less.
-     * @return the height the panel may take; never more than {@code height}.
-     */
-    public static int capPanelHeightForTarget(int height, int[] panelRect, int[] targetRect,
-            SheetPlacement placement, int minHeight) {
-        if (height <= 0 || panelRect == null || panelRect.length < 4) return height;
-        if (targetRect == null || targetRect.length < 4) return height;
-        if (targetRect[2] <= targetRect[0] || targetRect[3] <= targetRect[1]) return height;
-        int targetArea = (targetRect[2] - targetRect[0]) * (targetRect[3] - targetRect[1]);
-        if (targetArea <= 0) return height;
-        int covered = rectOverlapArea(panelRect, targetRect);
-        if (covered <= targetArea * SHEET_TARGET_COVER_LIMIT) return height;
-        // The panel has to stop in front of the element. The anchored edge stays where it is: a
-        // top-anchored panel grows downwards, so its lower edge is the one that moves; every
-        // other placement grows upwards from the bottom edge, so its upper edge moves.
-        int capped = placement == SheetPlacement.TOP
-                ? targetRect[1] - panelRect[1]
-                : panelRect[3] - targetRect[3];
-        if (capped >= height) return height;
-        return Math.max(0, Math.min(height, Math.max(minHeight, capped)));
-    }
-
-    private static int rectOverlapArea(int[] a, int[] b) {
-        int width = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
-        int height = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-        return width > 0 && height > 0 ? width * height : 0;
-    }
-
-    /**
-     * The top edge a top-anchored options panel may start at.
-     *
-     * <p>The panel opens over the preview, so it has to stay clear of the live chrome it spans.
-     * Two things live in the top band: the top controls the user reads and taps, and the editor's
-     * own toolbar row when the row sits there too. Both are read from the real geometry rather
-     * than from where the toolbar happens to be: a row that moved out of the band does not hand
-     * the panel back the controls it was covering.
-     *
-     * @param baseInset     the plain screen inset, used when nothing else applies.
-     * @param gap           the clear space the panel keeps from what it must not cover.
-     * @param overlayHeight the overlay height, in pixels.
-     * @param chrome        the live top controls' rect, or null when there is nothing to measure.
-     * @param row           the editor toolbar row's rect, or null when there is no row yet.
-     * @param panelLeft     the panel's left edge, in overlay coordinates.
-     * @param panelRight    the panel's right edge, in overlay coordinates.
-     * @return the y the panel may start at.
-     */
-    public static int panelTopInset(int baseInset, int gap, int overlayHeight, SlotRect chrome,
-            SlotRect row, int panelLeft, int panelRight) {
-        int top = baseInset;
-        // The live controls only matter where the panel actually reaches: a rail on the far side
-        // of a wide screen is not under the panel, and the panel does not move for it.
-        if (chrome != null && chrome.bottom > 0 && chrome.bottom < overlayHeight
-                && chrome.left < panelRight && chrome.right > panelLeft) {
-            top = Math.max(top, chrome.bottom + gap);
-        }
-        // The toolbar row is the editor's own control: the panel may never cover it.
-        if (row != null && row.bottom > 0 && row.bottom < overlayHeight / 2
-                && row.left < panelRight && row.right > panelLeft) {
-            top = Math.max(top, row.bottom + gap);
-        }
-        return top;
-    }
 
     /** One editor invocation's mutable state - a plain instance instead of a pile of one-element
      *  arrays now that there's real state (selected element, snapshot, current drag) to carry. */
@@ -2634,7 +2359,7 @@ final class LyricsLayoutEditController {
             int gap = dp(PANEL_GAP_DP);
             int[] span = plannedPanelHorizontal();
             SlotRect row = toolbarRowRect();
-            int top = LyricsLayoutEditController.panelTopInset(inset, gap, overlayHeightPx(),
+            int top = LayoutEditGeometry.panelTopInset(inset, gap, overlayHeightPx(),
                     chromeRect(), row, span[0], span[1]);
             if (row == null) {
                 // No row yet: the panel still starts below the band the row would take.
@@ -2706,7 +2431,7 @@ final class LyricsLayoutEditController {
         /** True while the editor shows the now-playing card instead of the lyrics screen. */
         private boolean cardMode;
         private FrameLayout cardLayer;
-        private com.eza.spicyex.lyrics.LiveLyricCardView cardPreview;
+        private com.eza.spicyex.lyrics.render.LiveLyricCardView cardPreview;
         private View cardCapture;
         private com.eza.spicyex.lyrics.LyricsDocument cardDocument;
         /** The shell's latest real document; kept even while the lyrics editor's demo mode is on. */
@@ -2715,7 +2440,7 @@ final class LyricsLayoutEditController {
         private TextView cardSourceDemo;
         private TextView cardSourceLive;
         private TextView cardPreviewNotice;
-        private com.eza.spicyex.lyrics.LyricsRenderConfig cardConfig;
+        private com.eza.spicyex.lyrics.render.LyricsRenderConfig cardConfig;
         private boolean cardConfigDirty = true;
         private long cardStartMs;
         private long cardLastFrameMs;
@@ -2778,7 +2503,7 @@ final class LyricsLayoutEditController {
         }
 
         /** A stand-in for Spotify's now-playing card: same dark rounded surface, the real
-         *  {@link com.eza.spicyex.lyrics.LiveLyricCardView} inside, driven by the demo lyrics. */
+         *  {@link com.eza.spicyex.lyrics.render.LiveLyricCardView} inside, driven by the demo lyrics. */
         private void buildCardPreview() {
             if (cardLayer != null) return;
             cardLayer = new FrameLayout(activity);
@@ -2803,7 +2528,7 @@ final class LyricsLayoutEditController {
                 selectFromPreview(Element.CARD);
             });
             card.setPadding(dp(16), dp(14), dp(16), dp(14));
-            cardPreview = new com.eza.spicyex.lyrics.LiveLyricCardView(activity);
+            cardPreview = new com.eza.spicyex.lyrics.render.LiveLyricCardView(activity);
             card.addView(cardPreview, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             // In the top part of the stage, under the editor's buttons. The menu is docked
@@ -2848,7 +2573,7 @@ final class LyricsLayoutEditController {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             if (liveDocumentSupplier != null) cardLiveDocument = liveDocumentSupplier.get();
             cardDocument = DemoLyricsContent.demoDocument();
-            com.eza.spicyex.lyrics.LyricTimeline.applySyncedRows(cardDocument);
+            com.eza.spicyex.lyrics.render.LyricTimeline.applySyncedRows(cardDocument);
             updateCardSourceTabs();
         }
 
@@ -2860,8 +2585,8 @@ final class LyricsLayoutEditController {
             try {
                 if (cardConfigDirty || cardConfig == null) {
                     cardConfigDirty = false;
-                    cardConfig = com.eza.spicyex.lyrics.LyricsRenderConfig.read(activity,
-                            com.eza.spicyex.SpotifyPlusConfig.from(activity));
+                    cardConfig = com.eza.spicyex.lyrics.render.LyricsRenderConfig.read(activity,
+                            com.eza.spicyex.settings.SpotifyPlusConfig.from(activity));
                     cardPreview.applyConfig(cardConfig);
                     cardPreview.invalidateMountedContent();
                     cardLastIndex = -1;
@@ -2876,7 +2601,7 @@ final class LyricsLayoutEditController {
                 }
                 long pos = CardPreviewClock.position(now, cardStartMs, cardDocument.durationMs);
                 java.util.List<com.eza.spicyex.lyrics.AppliedLine> lines = cardDocument.appliedLines;
-                int index = com.eza.spicyex.lyrics.LyricTimeline.findPrimaryActiveRow(lines, pos);
+                int index = com.eza.spicyex.lyrics.render.LyricTimeline.findPrimaryActiveRow(lines, pos);
                 if (index < 0 || index >= lines.size()) {
                     if (cardLastIndex != -1) {
                         cardPreview.clear();
@@ -2889,7 +2614,7 @@ final class LyricsLayoutEditController {
                             cardDocument, (line, segment, full) -> "", changed);
                 }
             } catch (Throwable t) {
-                com.eza.spicyex.xposed.XpLog.log("[SpicyLayoutEditor] card preview failed: " + t);
+                com.eza.spicyex.xposed.platform.XpLog.log("[SpicyLayoutEditor] card preview failed: " + t);
             }
             overlay.postOnAnimation(cardFrame);
         }
@@ -2998,7 +2723,7 @@ final class LyricsLayoutEditController {
                 next = cardLiveDocument;
             } else {
                 next = DemoLyricsContent.demoDocument();
-                com.eza.spicyex.lyrics.LyricTimeline.applySyncedRows(next);
+                com.eza.spicyex.lyrics.render.LyricTimeline.applySyncedRows(next);
             }
             cardDocument = next;
             cardStartMs = android.os.SystemClock.uptimeMillis() - firstCardLineStart();
@@ -3021,7 +2746,7 @@ final class LyricsLayoutEditController {
          *  dot row a gap would otherwise put at 0. */
         private long firstCardLineStart() {
             if (cardDocument == null || cardDocument.lines == null) return 0L;
-            int index = com.eza.spicyex.lyrics.LyricTimeline.firstNonInterludeIndex(cardDocument.lines);
+            int index = com.eza.spicyex.lyrics.render.LyricTimeline.firstNonInterludeIndex(cardDocument.lines);
             return index < 0 ? 0L : Math.max(0L, cardDocument.lines.get(index).startMs);
         }
 
@@ -3855,7 +3580,7 @@ final class LyricsLayoutEditController {
         /** One immutable render snapshot for registry visibility rules. */
         private UiContext uiContext() {
             return new UiContext(twoColumn, cardMode, landscape, SettingsSnapshot.capture(store),
-                    LanguageModelPack.isReady(), com.eza.spicyex.FeatureAvailability.animatedBackgroundAvailable());
+                    LanguageModelPack.isReady(), com.eza.spicyex.ambient.AmbientBackgroundLayer.isSupported());
         }
 
         private static final int FILE_PICKER_REQUEST_CODE = 10234;
@@ -4060,246 +3785,10 @@ final class LyricsLayoutEditController {
             }
             // Landscape shows the portrait size scaled to fit until it gets its own value (see
             // LyricsShellSettings#lyricsTextSizeMultiplier); start the pinch from what is shown.
-            String landscapeKey = Settings.landscapeKey(activity, Settings.LYRICS_TEXT_SIZE);
-            if (landscapeKey != null && !activity.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME,
-                    android.content.Context.MODE_PRIVATE).contains(landscapeKey)) {
+            if (store.inheritsPortraitValue(Settings.LYRICS_TEXT_SIZE)) {
                 percent = Math.round(percent * com.eza.spicyex.lyrics.LyricsShellSettings.LANDSCAPE_FIT_SCALE);
             }
             return percent;
-        }
-    }
-
-    /** Caps its own height to the panel's height budget for the current placement, and scrolls the
-     *  rest - a plain WRAP_CONTENT ScrollView here would still grow to fill nearly the entire
-     *  available height before Android ever has reason to let it scroll, which in landscape's
-     *  shorter screen means the options list running off the screen with the top bar sitting on
-     *  top of it. */
-    private static class MaxHeightScrollView extends android.widget.ScrollView {
-        /** Hard cap on the list's own height in pixels; 0 leaves it uncapped. */
-        int maxHeightPx = 0;
-
-        MaxHeightScrollView(Activity activity) {
-            super(activity);
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            if (maxHeightPx > 0
-                    && View.MeasureSpec.getMode(heightMeasureSpec) != View.MeasureSpec.UNSPECIFIED) {
-                int capped = Math.min(View.MeasureSpec.getSize(heightMeasureSpec), maxHeightPx);
-                heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(capped, View.MeasureSpec.AT_MOST);
-            }
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        }
-    }
-
-    /** An Apple-style curved bracket hugging the frame's actual corner point (vertex at this
-     *  view's own top-left, which {@code refreshArtwork()} positions exactly on the real corner) -
-     *  not a dot floating centered on top of the corner. Rounded stroke joins give the two arms a
-     *  single continuous curve at the vertex instead of a sharp right angle. The view's full
-     *  bounds stay the touch target; only the bracket itself is painted. */
-    private static final class CornerGripView extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint shade = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF oval = new android.graphics.RectF();
-        private final int cornerOffset;
-        private final float cornerRadiusPx;
-
-        /** iOS Control Center's resize grip: a thick, soft-white arc lying along the inside of the
-         *  element's rounded bottom-right corner. {@code cornerOffset} is where that corner sits
-         *  in this view (both axes); {@code cornerRadiusPx} is the element's own corner radius, so
-         *  the arc follows its curve. The whole view is the touch target. */
-        CornerGripView(Activity activity, int cornerOffset, float cornerRadiusPx) {
-            super(activity);
-            this.cornerOffset = cornerOffset;
-            this.cornerRadiusPx = cornerRadiusPx;
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(6));
-            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            paint.setColor(Color.argb(240, 255, 255, 255));
-            shade.setStyle(android.graphics.Paint.Style.STROKE);
-            shade.setStrokeWidth(dp(9));
-            shade.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            shade.setColor(Color.argb(70, 0, 0, 0));
-            shade.setMaskFilter(new android.graphics.BlurMaskFilter(dp(3),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL));
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            super.onDraw(canvas);
-            float stroke = paint.getStrokeWidth();
-            // Concentric with the element's corner curve, pulled in so the stroke sits just inside
-            // the outline; tiny radii still get a readable arc.
-            float r = Math.max(dp(14), Math.min(dp(30), cornerRadiusPx)) - stroke / 2f - dp(2);
-            float c = cornerOffset - stroke / 2f - dp(2);
-            oval.set(c - 2f * r, c - 2f * r, c, c);
-            canvas.drawArc(oval, 8f, 74f, false, shade);
-            canvas.drawArc(oval, 8f, 74f, false, paint);
-        }
-    }
-
-    /** Focus-point line visual: four small L-shaped corner brackets (viewfinder-style, echoing
-     *  {@link CornerGripView}'s curved-corner language) at the left/right ends of a thin dashed
-     *  line, instead of a single flat bar spanning the full width. Purely decorative - the touch
-     *  band and drag logic in {@code buildFocusHandle()} are unchanged. */
-    private static final class FocusLineView extends View {
-        private static final int CORNER_ARM_DP = 8;
-        private static final int BRACKET_HALF_HEIGHT_DP = 10;
-        private static final int INSET_DP = 20;
-        private final android.graphics.Paint bracketPaint =
-                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint dashPaint =
-                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private boolean isSelected;
-
-        FocusLineView(Activity activity) {
-            super(activity);
-            bracketPaint.setStyle(android.graphics.Paint.Style.STROKE);
-            bracketPaint.setStrokeWidth(dp(3));
-            bracketPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            bracketPaint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            bracketPaint.setColor(EditorRows.ACCENT_COLOR);
-            dashPaint.setStyle(android.graphics.Paint.Style.STROKE);
-            dashPaint.setStrokeWidth(dp(2));
-            dashPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            dashPaint.setColor(0x99FFFFFF);
-            dashPaint.setPathEffect(new android.graphics.DashPathEffect(
-                    new float[]{dp(4), dp(4)}, 0));
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-        }
-
-        void setSelectedState(boolean value) {
-            if (isSelected == value) return;
-            isSelected = value;
-            bracketPaint.setColor(value ? EditorRows.ACCENT_COLOR : GRAY_IDLE_COLOR);
-            bracketPaint.setStrokeWidth(dp(value ? 3 : OUTLINE_IDLE_DP));
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            super.onDraw(canvas);
-            float centerY = getHeight() / 2f;
-            float arm = dp(CORNER_ARM_DP);
-            float halfBracket = dp(BRACKET_HALF_HEIGHT_DP);
-            float left = dp(INSET_DP);
-            float right = getWidth() - dp(INSET_DP);
-
-            android.graphics.Path corners = new android.graphics.Path();
-            // Top-left / bottom-left.
-            corners.moveTo(left, centerY - halfBracket + arm);
-            corners.lineTo(left, centerY - halfBracket);
-            corners.lineTo(left + arm, centerY - halfBracket);
-            corners.moveTo(left, centerY + halfBracket - arm);
-            corners.lineTo(left, centerY + halfBracket);
-            corners.lineTo(left + arm, centerY + halfBracket);
-            // Top-right / bottom-right.
-            corners.moveTo(right, centerY - halfBracket + arm);
-            corners.lineTo(right, centerY - halfBracket);
-            corners.lineTo(right - arm, centerY - halfBracket);
-            corners.moveTo(right, centerY + halfBracket - arm);
-            corners.lineTo(right, centerY + halfBracket);
-            corners.lineTo(right - arm, centerY + halfBracket);
-            canvas.drawPath(corners, bracketPaint);
-
-            // The dashed rule spans the whole screen width, so it only earns its place while the
-            // focus point is what is being edited; idle, the corner brackets alone say where it is.
-            if (!isSelected) return;
-            float dashStart = left + arm + dp(6);
-            float dashEnd = right - arm - dp(6);
-            if (dashEnd > dashStart) canvas.drawLine(dashStart, centerY, dashEnd, centerY, dashPaint);
-        }
-    }
-
-    /** Draws one rounded-rect outline per currently mounted lyric row, hugging each row's own
-     *  text content (its bounds minus its own line-spacing padding - see hitsRowContent()) rather
-     *  than one box spanning the whole scrollable column. Redraws every frame while attached so it
-     *  tracks live scrolling/remounting without needing its own scroll-change plumbing - cheap:
-     *  it's a handful of stroked rounded-rects, not a real layout pass. */
-    private static final class RowOutlinesView extends View {
-        private final Supplier<ViewGroup> mountedRowsHostSupplier;
-        private final Supplier<View> artSupplier;
-        private final Supplier<View> trackTextSupplier;
-        private final Supplier<View> chromeSupplier;
-        private final android.graphics.Paint paint =
-                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF rect = new android.graphics.RectF();
-        private boolean isSelected;
-
-        RowOutlinesView(Activity activity, Supplier<ViewGroup> mountedRowsHostSupplier,
-                        Supplier<View> artSupplier, Supplier<View> trackTextSupplier,
-                        Supplier<View> chromeSupplier) {
-            super(activity);
-            this.mountedRowsHostSupplier = mountedRowsHostSupplier;
-            this.artSupplier = artSupplier;
-            this.trackTextSupplier = trackTextSupplier;
-            this.chromeSupplier = chromeSupplier;
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            setWillNotDraw(false);
-        }
-
-        void setSelectedState(boolean value) {
-            if (isSelected == value) return;
-            isSelected = value;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            super.onDraw(canvas);
-            // Only while Lyrics is the selection. A box around every mounted row, drawn at all
-            // times, turned the whole screen into a grid the moment the editor opened and made
-            // every other element's outline hard to pick out - and there is nothing to aim at
-            // here anyway: the rows are one element, tapped anywhere, not individually editable.
-            if (!isSelected) {
-                postInvalidateOnAnimation();
-                return;
-            }
-            paint.setColor(EditorRows.ACCENT_COLOR);
-            paint.setStrokeWidth(dp(OUTLINE_SELECTED_DP));
-            ViewGroup host = mountedRowsHostSupplier == null ? null : mountedRowsHostSupplier.get();
-            if (host != null) {
-                int[] myLoc = new int[2];
-                getLocationOnScreen(myLoc);
-                int[] rowLoc = new int[2];
-                for (int i = 0; i < host.getChildCount(); i++) {
-                    View row = host.getChildAt(i);
-                    if (row == null || row.getWidth() <= 0 || row.getHeight() <= 0) continue;
-                    row.getLocationOnScreen(rowLoc);
-                    float left = rowLoc[0] - myLoc[0] + row.getPaddingLeft();
-                    float top = rowLoc[1] - myLoc[1] + row.getPaddingTop();
-                    float right = rowLoc[0] - myLoc[0] + row.getWidth() - row.getPaddingRight();
-                    float bottom = rowLoc[1] - myLoc[1] + row.getHeight() - row.getPaddingBottom();
-                    if (right <= left || bottom <= top) continue;
-                    if (intersectsLiveControl(rowLoc[0] + row.getPaddingLeft(),
-                            rowLoc[1] + row.getPaddingTop(),
-                            rowLoc[0] + row.getWidth() - row.getPaddingRight(),
-                            rowLoc[1] + row.getHeight() - row.getPaddingBottom())) continue;
-                    rect.set(left, top, right, bottom);
-                    canvas.drawRoundRect(rect, dp(8), dp(8), paint);
-                }
-            }
-            postInvalidateOnAnimation();
-        }
-
-        private boolean intersectsLiveControl(int left, int top, int right, int bottom) {
-            return intersects(left, top, right, bottom, artSupplier == null ? null : artSupplier.get())
-                    || intersects(left, top, right, bottom,
-                    trackTextSupplier == null ? null : trackTextSupplier.get())
-                    || intersects(left, top, right, bottom,
-                    chromeSupplier == null ? null : chromeSupplier.get());
-        }
-
-        private static boolean intersects(int left, int top, int right, int bottom, View other) {
-            if (other == null || other.getVisibility() != View.VISIBLE
-                    || other.getWidth() <= 0 || other.getHeight() <= 0) return false;
-            int[] loc = new int[2];
-            other.getLocationOnScreen(loc);
-            return left < loc[0] + other.getWidth() && right > loc[0]
-                    && top < loc[1] + other.getHeight() && bottom > loc[1];
         }
     }
 

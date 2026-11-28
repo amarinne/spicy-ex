@@ -3,7 +3,7 @@ package com.eza.spicyex.settings.panel;
 import android.widget.TextView;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.lyrics.language.MandarinReadings;
 import com.eza.spicyex.settings.values.ChineseMode;
 import com.eza.spicyex.ui.PanelDialog;

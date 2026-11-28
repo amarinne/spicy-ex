@@ -1,5 +1,8 @@
 package com.eza.spicyex.diagnostics;
 
+
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore;
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticReportContract;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -34,7 +37,7 @@ import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.ui.GlossyToggle;
 import com.eza.spicyex.R;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.ui.SettingsUiStrings;
 import com.eza.spicyex.ui.UiLanguage;
 

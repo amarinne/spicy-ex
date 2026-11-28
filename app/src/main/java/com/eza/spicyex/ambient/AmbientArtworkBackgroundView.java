@@ -8,7 +8,7 @@ import android.view.Choreographer;
 import android.view.View;
 import androidx.annotation.RequiresApi;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** A high-precision Kawase texture animated with the desktop Kawarp equations. All renderer state is UI-thread. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)

@@ -1,6 +1,5 @@
 package com.eza.spicyex.lyrics.language;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 /** Synchronous lookup of a session detection result for arbitrary text. */
 public interface TextDetectionLookup {

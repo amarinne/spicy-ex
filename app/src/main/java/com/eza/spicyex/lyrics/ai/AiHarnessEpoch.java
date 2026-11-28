@@ -31,9 +31,11 @@ public final class AiHarnessEpoch {
      * source's meaning (Korean and Japanese clause reordering moved meaning across rows and broke
      * line sync), and the playing track's title, artists, and album as reference context. 3: the
      * plain-text numbered-line wire ({@link AiTextWire}) and reasoning effort in a custom
-     * gateway's identity.
+     * gateway's identity. 4: layout-only {@code (A)/(B)/(BG)} voice tags on multi-voice Meaning
+     * requests, evidence-priority {@code Address:} commitment before line 1, and cross-chunk /
+     * re-ask address continuity.
      */
-    public static final int MEANING = 3;
+    public static final int MEANING = 4;
 
     private static final Pattern CONTRACT_EPOCH =
             Pattern.compile("\\|epoch=(\\d+)$");

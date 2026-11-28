@@ -1,13 +1,16 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
+import com.eza.spicyex.lyrics.CatalogDelivery;
+
 import android.content.Context;
 
+import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.catalog.CatalogResolver.Resolution;
-import com.eza.spicyex.lyrics.session.CanonicalSourceCache;
 import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
 
 /**
  * The session's single entry point into the catalog. Loading a track imports the public
@@ -147,7 +150,8 @@ public final class LyricsCatalog {
             record.document.catalogDelivery = new CatalogDelivery(candidate.sourceId,
                     candidate.providerItemId, candidate.matchMethod, true);
             return record;
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            Diagnostics.warn("LyricsCatalog", "decode", error);
             return null;
         }
     }

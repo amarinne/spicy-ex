@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+
 /**
  * The source picker's single owner of state. The dialog routes every event through one of these
  * transitions and renders {@link #project}; no row view decides its own text, and no action
@@ -238,10 +240,6 @@ public final class CatalogPickerState {
             if (key.equals(key(row))) return true;
         }
         return false;
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 
     private static CatalogPickerState copy(String trackUri, List<Row> rows, String armedKey,

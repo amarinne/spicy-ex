@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
@@ -7,8 +9,8 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import com.eza.spicyex.Diagnostics;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -130,7 +132,7 @@ public final class CatalogStore {
             } finally {
                 db.endTransaction();
             }
-            com.eza.spicyex.lyrics.providers.SpicyOrgRetention.reschedule(context);
+            com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.reschedule(context);
             return new Committed(true, before, change);
         } catch (Throwable t) {
             Diagnostics.warn("CatalogStore", "transact", t);
@@ -539,7 +541,7 @@ public final class CatalogStore {
     /** Direct reads obey the same hard-expiry boundary as track snapshots, without deleting. */
     static CatalogCandidate visibleCandidate(CatalogCandidate candidate, long nowMs) {
         return candidate != null && candidate.sourceId == SourceId.SPICY_ORG
-                && com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expiredAt(
+                && com.eza.spicyex.lyrics.SpicyOrgPolicy.expiredAt(
                         candidate.fetchedAtMs, nowMs) ? null : candidate;
     }
 
@@ -611,7 +613,7 @@ public final class CatalogStore {
         try {
             String expired = "source_id = ? AND (fetched_at_ms <= 0 OR fetched_at_ms <= ? OR fetched_at_ms > ?)";
             String[] args = {CatalogSource.SourceId.SPICY_ORG.id,
-                    String.valueOf(nowMs - com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.RETENTION_MS),
+                    String.valueOf(nowMs - com.eza.spicyex.lyrics.SpicyOrgPolicy.RETENTION_MS),
                     String.valueOf(nowMs)};
             Set<String> digests = new LinkedHashSet<>();
             Set<String> tracks = new LinkedHashSet<>();
@@ -661,7 +663,7 @@ public final class CatalogStore {
                 "SELECT MIN(fetched_at_ms), MAX(fetched_at_ms) FROM " + CatalogSchema.TABLE_CANDIDATES
                         + " WHERE source_id = ?", new String[]{SourceId.SPICY_ORG.id})) {
             if (!cursor.moveToFirst()) return -1;
-            return com.eza.spicyex.lyrics.providers.SpicyOrgRetentionPlan.deadline(
+            return com.eza.spicyex.lyrics.catalog.SpicyOrgRetentionPlan.deadline(
                     !cursor.isNull(0), cursor.getLong(0), cursor.getLong(1), System.currentTimeMillis());
         } catch (Throwable error) {
             Diagnostics.warn("CatalogStore", "orgDeadline", error);

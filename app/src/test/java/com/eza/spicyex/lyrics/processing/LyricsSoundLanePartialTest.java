@@ -47,11 +47,11 @@ public class LyricsSoundLanePartialTest {
 
     @Before public void setUp() {
         context = new FakeAndroidContext();
-        com.eza.spicyex.SettingsStore settingsStore =
-                new com.eza.spicyex.SettingsStore(context);
+        com.eza.spicyex.settings.SettingsStore settingsStore =
+                new com.eza.spicyex.settings.SettingsStore(context);
         aiSettings = new AiSettings(settingsStore,
-                new com.eza.spicyex.lyrics.ai.AiCredentialStore(context,
-                        new com.eza.spicyex.lyrics.ai.AiCredentialStore.Cipher() {
+                new com.eza.spicyex.settings.AiCredentialStore(context,
+                        new com.eza.spicyex.settings.AiCredentialStore.Cipher() {
                             @Override public String encrypt(String plaintext) {
                                 return plaintext;
                             }

@@ -1,5 +1,8 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.ChipSpinnerDrawable;
+import com.eza.spicyex.lyrics.render.LyricsToggleSpinnerController;
+
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;

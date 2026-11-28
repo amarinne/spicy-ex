@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.session;
 
+import com.eza.spicyex.lyrics.DetectionResult;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;

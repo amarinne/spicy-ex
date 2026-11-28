@@ -39,6 +39,8 @@ public final class AiChunkRuntime {
         public AiWait wait;
         /** Zero derives it from the dispatched output budget; tests override it. */
         public long deadlineMs = 0L;
+        /** Optional committed address line from an earlier chunk (Meaning text wire only). */
+        public String committedAddress;
     }
 
     private static Timer deadlineTimer;
@@ -99,8 +101,8 @@ public final class AiChunkRuntime {
             }
             record.attempts++;
 
-            AiProviderRequest request = new AiProviderRequest(args.chunk.context,
-                    args.config.targetLang, args.chunk.instructions, args.chunk.items);
+            AiProviderRequest request = requestFor(args, args.chunk.items, args.committedAddress,
+                    record.repairs > 0, maxOutputTokens);
             AiProviderConfig callConfig = callConfig(args, request, record.repairs > 0,
                     maxOutputTokens);
             int estimatedCallInput = Math.max(args.chunk.estimatedInputTokens,
@@ -183,6 +185,11 @@ public final class AiChunkRuntime {
                     throw new AiProtocolException(partition.structural);
                 }
 
+                String capturedAddress = AiTextWire.usesText(args.config.layer)
+                        ? AiTextWire.readAddressLine(result.rawText) : null;
+                String effectiveAddress = !AiText.nz(capturedAddress).isEmpty()
+                        ? capturedAddress : AiText.nz(args.committedAddress);
+
                 List<AiResponseItem> acceptedRows = new ArrayList<>(partition.accepted);
                 List<AiResponseValidator.RowFailure> stillFailed =
                         new ArrayList<>(partition.failed);
@@ -191,7 +198,7 @@ public final class AiChunkRuntime {
                     if (record.attempts < AiContract.MAX_ATTEMPTS) {
                         record.repairs++;
                         TargetedReAsk reAsk = targetedReAsk(args, stillFailed, maxOutputTokens,
-                                accountedTokens, record, acceptedRows);
+                                accountedTokens, record, acceptedRows, effectiveAddress);
                         accountedTokens = reAsk.accountedTokens;
                         acceptedRows = reAsk.acceptedRows;
                         stillFailed = reAsk.stillFailed;
@@ -203,7 +210,8 @@ public final class AiChunkRuntime {
                 if (stillFailed.isEmpty()) {
                     record.status = AiChunkRecord.Status.COMPLETE;
                     record.failure = null;
-                    return AiChunkExecution.accepted(acceptedRows, record, accountedTokens);
+                    return AiChunkExecution.accepted(acceptedRows, record, accountedTokens, null,
+                            effectiveAddress);
                 }
                 if (acceptedRows.isEmpty()) {
                     // Nothing survived either attempt, so there is no partial answer to keep: this
@@ -216,7 +224,7 @@ public final class AiChunkRuntime {
                 record.failure = null;
                 record.fallbackRowIds.addAll(rowIdsOf(stillFailed));
                 return AiChunkExecution.accepted(acceptedRows, record, accountedTokens,
-                        rowIdsOf(stillFailed));
+                        rowIdsOf(stillFailed), effectiveAddress);
             } catch (AiProtocolException invalid) {
                 if (record.attempts < AiContract.MAX_ATTEMPTS) {
                     record.repairs++;
@@ -349,7 +357,8 @@ public final class AiChunkRuntime {
                                                List<AiResponseValidator.RowFailure> failed,
                                                int maxOutputTokens, long accountedTokens,
                                                AiChunkRecord record,
-                                               List<AiResponseItem> acceptedRows) {
+                                               List<AiResponseItem> acceptedRows,
+                                               String committedAddress) {
         Set<String> failedRowIds = new HashSet<>();
         for (AiResponseValidator.RowFailure failure : failed) failedRowIds.add(failure.rowId);
         List<AiRequestItem> reAskItems = new ArrayList<>();
@@ -362,8 +371,8 @@ public final class AiChunkRuntime {
         }
 
         record.attempts++;
-        AiProviderRequest reAskRequest = new AiProviderRequest(args.chunk.context,
-                args.config.targetLang, args.chunk.instructions, reAskItems);
+        AiProviderRequest reAskRequest = requestFor(args, reAskItems, committedAddress, true,
+                maxOutputTokens);
         AiProviderConfig reAskConfig = callConfig(args, reAskRequest, true, maxOutputTokens);
         int estimatedCallInput = Math.max(args.chunk.estimatedInputTokens,
                 AiChunkPlanner.ceilHalf(AiText.utf8Bytes(reAskConfig.systemPrompt())
@@ -422,6 +431,31 @@ public final class AiChunkRuntime {
         List<String> ids = new ArrayList<>(failures.size());
         for (AiResponseValidator.RowFailure failure : failures) ids.add(failure.rowId);
         return ids;
+    }
+
+    /**
+     * Builds the request for one call, carrying {@code committedAddress} on the Meaning text wire
+     * only when it stays inside the transport and model input bounds.
+     */
+    private static AiProviderRequest requestFor(Args args, List<AiRequestItem> items,
+                                                String committedAddress, boolean repair,
+                                                int outputTokens) {
+        String address = AiTextWire.usesText(args.config.layer)
+                ? AiText.collapseWhitespace(AiText.trim(AiText.nz(committedAddress))) : "";
+        if (!address.isEmpty()) {
+            AiProviderRequest withAddress = new AiProviderRequest(args.chunk.context,
+                    args.config.targetLang, args.chunk.instructions, items, address);
+            AiProviderConfig cfg = args.config.forCall(repair, outputTokens);
+            int wireBytes = AiText.utf8Bytes(cfg.systemPrompt())
+                    + AiText.utf8Bytes(AiTextWire.userTurn(withAddress, args.config.layer));
+            if (wireBytes <= AiContract.MAX_REQUEST_BYTES
+                    && (cfg.model == null
+                            || AiChunkPlanner.ceilHalf(wireBytes) <= cfg.model.inputTokenLimit)) {
+                return withAddress;
+            }
+        }
+        return new AiProviderRequest(args.chunk.context, args.config.targetLang,
+                args.chunk.instructions, items);
     }
 
     /** The repair prompt never makes a fitting request cross the transport or model input bound. */

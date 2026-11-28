@@ -89,7 +89,7 @@ public final class ZhuyinResolver {
     private ZhuyinResolver() { }
     public static Map<String, String> inventory() { return Collections.unmodifiableMap(INVENTORY); }
     public static boolean isSymbol(int cp) {
-        return cp >= 0x3100 && cp <= 0x312f || cp >= 0x31a0 && cp <= 0x31bf;
+        return com.eza.spicyex.lyrics.SpicyTextDetection.isBopomofo(cp);
     }
     public static boolean contains(String text) {
         return text != null && text.codePoints().anyMatch(ZhuyinResolver::isSymbol);

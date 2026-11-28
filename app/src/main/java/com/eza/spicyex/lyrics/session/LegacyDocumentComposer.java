@@ -116,7 +116,7 @@ public final class LegacyDocumentComposer {
         if (line == null || entry == null) return false;
         if (kind == LayerKind.MEANING) {
             if (!(entry instanceof MeaningEntry)) return false;
-            String translated = com.eza.spicyex.lyrics.processing.GoogleEnhancer
+            String translated = com.eza.spicyex.lyrics.LyricUtils
                     .sanitizeTranslation(((MeaningEntry) entry).text);
             if (translated.isEmpty()) return false;
             line.translatedText = translated;
@@ -135,7 +135,7 @@ public final class LegacyDocumentComposer {
         if (sound.japaneseReading != null) line.japaneseReading = sound.japaneseReading;
         else if (line.detection != null && line.detection.hasLanguage()
                 && !"ja".equals(line.detection.language)
-                && com.eza.spicyex.lyrics.language.SpicyTextDetection.hasCjkIdeograph(line.text)) {
+                && com.eza.spicyex.lyrics.SpicyTextDetection.hasCjkIdeograph(line.text)) {
             // A lane entry that carries no Japanese reading is proof the line is not Japanese:
             // drop any parse-time or provider Han reading instead of letting stale furigana
             // reach the renderer.

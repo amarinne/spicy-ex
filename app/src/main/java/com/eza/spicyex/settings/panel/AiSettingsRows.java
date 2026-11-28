@@ -1,7 +1,7 @@
 package com.eza.spicyex.settings.panel;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 
 import android.content.Context;
 import android.os.Handler;
@@ -9,8 +9,7 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
-
-import com.eza.spicyex.lyrics.ai.AiCredentialStore;
+import com.eza.spicyex.settings.AiCredentialStore;
 import com.eza.spicyex.lyrics.ai.AiEndpoint;
 import com.eza.spicyex.lyrics.ai.AiGeminiProvider;
 import com.eza.spicyex.lyrics.ai.AiModelDescriptor;
@@ -27,7 +26,7 @@ import com.eza.spicyex.ui.PanelDialog;
 
 import java.util.List;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /**
  * The AI section's rows: the key, the endpoint, and the model.

@@ -4,7 +4,7 @@ import com.eza.spicyex.BuildStamp;
 import com.eza.spicyex.CurrentLyricState;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.ui.SettingsUiStrings;
 import com.eza.spicyex.ui.UiLanguage;
@@ -30,7 +30,7 @@ import com.eza.spicyex.lyrics.cache.CacheClearKind;
 import com.eza.spicyex.lyrics.cache.CacheStoragePolicy;
 import com.eza.spicyex.lyrics.language.LanguageModelPack;
 import com.eza.spicyex.lyrics.providers.LyricsFetchDiagnosticsState;
-import com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore;
 import com.eza.spicyex.settings.RowSyncPlan;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.registry.ControlRegistry;
@@ -97,7 +97,16 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     public static final int EDITOR_CARD = 2;
     private final java.util.function.Consumer<CacheClearKind> onClearCache;
     private final Runnable onResyncTiming;
-    private com.eza.spicyex.hooks.LyricsHost lyricsHost;
+    /** Hook-provided session bridge for current-track source controls; unset outside Spotify. */
+    public interface LyricsSessionBridge {
+        void reconcileLyricsSources();
+
+        com.eza.spicyex.SpotifyTrack currentTrack();
+
+        void openSourcePicker(android.app.Activity activity, SettingsUiStrings uiStrings);
+    }
+
+    private LyricsSessionBridge lyricsSessionBridge;
 
     private LinearLayout sectionsContainer;
     private TextView panelTitle;
@@ -137,6 +146,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                          java.util.function.Consumer<CacheClearKind> onClearCache,
                          Runnable onResyncTiming) {
         this.context = context;
+        if (context != null) LanguageModelPack.attachContext(context);
         this.style = new PanelStyle(context);
         this.store = store;
         this.writer = new SettingsWriter(store);
@@ -736,8 +746,8 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     /** UI language rebuilds every label; dependency settings rebuild only their own section. */
     @Override public void onSettingChanged(Settings.Setting<?> setting) {
         if (setting == Settings.LYRICS_SOURCE_MODE) {
-            com.eza.spicyex.lyrics.session.LyricsSourcePreferences.setRankingMode(context,
-                    com.eza.spicyex.lyrics.session.LyricsSourcePreferences.RankingMode.parse(
+            com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.setRankingMode(context,
+                    com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.RankingMode.parse(
                             String.valueOf(store.get(setting))));
         }
         if (setting == Settings.UI_LANGUAGE) {
@@ -1089,8 +1099,11 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
 
     @Override public String cacheSizeSummary() {
         String label = uiStrings.option(Settings.CACHE_SIZE, store.get(Settings.CACHE_SIZE));
+        long total = CacheStoragePolicy.saturatingAdd(
+                CacheStoragePolicy.localStoredTotal(context),
+                com.eza.spicyex.lyrics.ai.AIPaidArtifactCache.usageBytes(context));
         return SettingLabels.cacheUsageSummary(panelStrings, label,
-                CacheStoragePolicy.formatBytes(CacheStoragePolicy.storedTotal(context)));
+                CacheStoragePolicy.formatBytes(total));
     }
 
     // --- SettingRowFactory.Host ---
@@ -1140,7 +1153,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     }
 
     @Override public void onSpicyKeyChanged() {
-        if (lyricsHost != null) lyricsHost.reconcileLyricsSources();
+        if (lyricsSessionBridge != null) lyricsSessionBridge.reconcileLyricsSources();
         rebuildSection(Settings.LYRICS_SOURCES);
     }
 
@@ -1151,13 +1164,13 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     }
 
     /** Session access for the current-song lyrics item; unset when hosted without a hook. */
-    public void setLyricsHost(com.eza.spicyex.hooks.LyricsHost host) {
-        lyricsHost = host;
+    public void setLyricsSessionBridge(LyricsSessionBridge bridge) {
+        lyricsSessionBridge = bridge;
     }
 
     @Override public com.eza.spicyex.SpotifyTrack currentTrack() {
         try {
-            return lyricsHost == null ? null : lyricsHost.getCurrentTrackSafely();
+            return lyricsSessionBridge == null ? null : lyricsSessionBridge.currentTrack();
         } catch (Throwable ignored) {
             return null;
         }
@@ -1165,13 +1178,10 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
 
     @Override public void manageCurrentTrackLyrics() {
         try {
-            if (!(context instanceof android.app.Activity) || lyricsHost == null) return;
-            com.eza.spicyex.SpotifyTrack current = lyricsHost.getCurrentTrackSafely();
+            if (!(context instanceof android.app.Activity) || lyricsSessionBridge == null) return;
+            com.eza.spicyex.SpotifyTrack current = lyricsSessionBridge.currentTrack();
             if (current == null || current.uri == null || current.uri.isEmpty()) return;
-            com.eza.spicyex.hooks.LyricsSourcePickerDialog.show(
-                    (android.app.Activity) context, lyricsHost, uiStrings,
-                    message -> android.widget.Toast.makeText(context, message,
-                            android.widget.Toast.LENGTH_SHORT).show());
+            lyricsSessionBridge.openSourcePicker((android.app.Activity) context, uiStrings);
         } catch (Throwable ignored) {
         }
     }

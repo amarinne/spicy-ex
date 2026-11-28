@@ -2,7 +2,7 @@ package com.eza.spicyex.lyrics.ai;
 
 import com.eza.spicyex.lyrics.session.SoundEntry;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingUnit;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;

@@ -1,9 +1,9 @@
 package com.eza.spicyex.settings.registry;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.LyricsShellSettings;
 import com.eza.spicyex.settings.values.AiProviderChoice;
 import com.eza.spicyex.settings.values.AnimationStyle;
+import com.eza.spicyex.settings.values.FullscreenControlsTimeout;
 import com.eza.spicyex.settings.values.LiveCardAnimation;
 import com.eza.spicyex.settings.values.LiveCardOverflow;
 import com.eza.spicyex.settings.values.LyricsFont;
@@ -38,12 +38,12 @@ public final class ControlRegistry {
 
     public static final ValueCodec FULLSCREEN_CONTROLS_CODEC = new ValueCodec() {
         @Override public int decode(String stored) {
-            int seconds = LyricsShellSettings.parseFullscreenControlsSeconds(stored);
+            int seconds = FullscreenControlsTimeout.parseSeconds(stored);
             return seconds == 0 ? 31 : seconds;
         }
 
         @Override public String encode(int value) {
-            return LyricsShellSettings.fullscreenControlsValue(value == 31 ? 0 : value);
+            return FullscreenControlsTimeout.formatValue(value == 31 ? 0 : value);
         }
     };
 

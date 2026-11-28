@@ -3,7 +3,7 @@ package com.eza.spicyex.hooks;
 import android.app.Activity;
 import android.content.Intent;
 import android.view.Window;
-import com.eza.spicyex.xposed.XpHooks;
+import com.eza.spicyex.xposed.platform.XpHooks;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;

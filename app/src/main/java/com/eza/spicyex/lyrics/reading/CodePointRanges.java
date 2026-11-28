@@ -32,4 +32,14 @@ public final class CodePointRanges {
         int safe = Math.max(0, Math.min(utf16Index, value.length()));
         return value.codePointCount(0, safe);
     }
+
+    /** Remove invisible markers without destroying timing-span edge whitespace. */
+    public static String cleanInvisiblesPreserveEdges(String value) {
+        if (value == null) return "";
+        return value
+                .replace("\u200B", "")
+                .replace("\uFEFF", "")
+                .replace('\u00A0', ' ')
+                .replaceAll("[ \t]{2,}", " ");
+    }
 }

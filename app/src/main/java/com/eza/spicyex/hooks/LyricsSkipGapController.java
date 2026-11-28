@@ -17,8 +17,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.SkipGapPolicy;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.render.SkipGapPolicy;
 import com.eza.spicyex.settings.values.ChipPosition;
 import com.eza.spicyex.settings.values.ChipStyle;
 import com.eza.spicyex.ui.ActionIconDrawable;

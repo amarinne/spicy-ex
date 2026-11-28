@@ -34,11 +34,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
-import com.eza.spicyex.lyrics.ArtGestureArbiter;
-import com.eza.spicyex.lyrics.ElasticScrollView;
-import com.eza.spicyex.lyrics.LyricsTextFactory;
+import com.eza.spicyex.lyrics.render.ArtGestureArbiter;
+import com.eza.spicyex.lyrics.render.ElasticScrollView;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.lyrics.cache.ArtworkNetworkCache;
 import com.eza.spicyex.settings.values.ChromeClusterPosition;
 import com.eza.spicyex.settings.values.PanelMediaMode;
@@ -2153,7 +2153,7 @@ final class TrackInfoReadoutController {
         // In Header mode topArtFrame lives inside headerRow, not topBox (which is GONE there,
         // genuinely empty) - testing topBox's visibility would always fail and make every touch
         // look "outside," triggering onOutsideDown()/resetVisuals() on every ACTION_DOWN even
-        // directly over the visible artwork (see NativeSpicyShellViewImpl#dispatchTouchEvent).
+        // directly over the visible artwork (see NativeSpicyShellView#dispatchTouchEvent).
         View topContainer = lastMode == TrackInfoPosition.HEADER ? headerRow : topBox;
         return hitsFrame(topContainer, topArtFrame, rawX, rawY)
                 || hitsFrame(bottomBox, bottomArtFrame, rawX, rawY)

@@ -51,22 +51,31 @@ public class LyricsSecondaryProcessorCancelLayerTest {
         return lane.get(processor);
     }
 
+    private Object runtime(Object lane) throws Exception {
+        Field runtime = lane.getClass().getDeclaredField("runtime");
+        runtime.setAccessible(true);
+        return runtime.get(lane);
+    }
+
     private long sequence(Object lane) throws Exception {
-        Field sequence = lane.getClass().getDeclaredField("laneSequence");
+        Object runtime = runtime(lane);
+        Field sequence = runtime.getClass().getDeclaredField("laneSequence");
         sequence.setAccessible(true);
-        return ((AtomicLong) sequence.get(lane)).get();
+        return ((AtomicLong) sequence.get(runtime)).get();
     }
 
     private String tag(Object lane) throws Exception {
-        Field activeTag = lane.getClass().getDeclaredField("activeTag");
+        Object runtime = runtime(lane);
+        Field activeTag = runtime.getClass().getDeclaredField("activeTag");
         activeTag.setAccessible(true);
-        return (String) activeTag.get(lane);
+        return (String) activeTag.get(runtime);
     }
 
     private void tag(Object lane, String value) throws Exception {
-        Field activeTag = lane.getClass().getDeclaredField("activeTag");
+        Object runtime = runtime(lane);
+        Field activeTag = runtime.getClass().getDeclaredField("activeTag");
         activeTag.setAccessible(true);
-        activeTag.set(lane, value);
+        activeTag.set(runtime, value);
     }
 
     @Test

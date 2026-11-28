@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+
 import org.junit.Test;
 import java.io.BufferedReader;
 import java.io.InputStream;

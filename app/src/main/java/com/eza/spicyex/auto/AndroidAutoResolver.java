@@ -3,6 +3,7 @@ package com.eza.spicyex.auto;
 import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
+import org.luckypray.dexkit.result.ClassData;
 import org.luckypray.dexkit.result.FieldData;
 import org.luckypray.dexkit.result.MethodData;
 import org.luckypray.dexkit.result.UsingFieldData;
@@ -15,6 +16,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +38,7 @@ public final class AndroidAutoResolver {
         public Method dashboardDispatcher;
         public Method dashboardLayout, dashboardCardsRead;
         public Object navigationSuggestionCard;
+        Field navigationSuggestionCardField;
         public Method mediaComposeEntry;
         public Method mediaArtwork;
         public Method mediaArtworkContent, mediaArtworkModifier, graphicsLayer;
@@ -43,7 +46,9 @@ public final class AndroidAutoResolver {
         public Method floatStateRead, floatStateWrite;
         public Method mediaContentSlot;
         public Method mediaTextContainer;
-        public Object mediaTextAlignment, zeroMediaPadding;
+        public Object mediaTextAlignment, mediaHorizontalAlignment, zeroMediaPadding;
+        Field mediaTextAlignmentField, mediaHorizontalAlignmentField;
+        Constructor<?> mediaPaddingConstructor;
         public Method fillContentModifier, columnWeightModifier, mediaWrapHeightModifier;
         public Method currentScope;
         public Method invalidateScope;
@@ -56,6 +61,8 @@ public final class AndroidAutoResolver {
         public Method weatherModifierAll;
         public Object androidViewNoOp;
         public Object emptyModifier;
+        Field androidViewNoOpField, emptyModifierField;
+        public boolean fromCache;
         public Method mediaModelDump;
         public Method mediaObservableRead;
         public Method[] mediaModelGetters = new Method[0];
@@ -85,17 +92,50 @@ public final class AndroidAutoResolver {
         return resolve(apk, loader, temperatureId, explicitId, null);
     }
 
+    public static synchronized Results loadCached(File cacheFile, String cacheIdentity, ClassLoader loader) {
+        if (cacheIdentity == null || cacheIdentity.isEmpty() || loader == null) return null;
+        if (cacheIdentity.equals(cachedIdentity) && loader == cachedLoader && cachedResults != null
+                && AutoSymbolCache.isCacheable(cachedResults)) {
+            return cachedResults;
+        }
+        Results loaded = AutoSymbolCache.load(cacheFile, cacheIdentity, loader);
+        if (loaded != null) {
+            cachedIdentity = cacheIdentity;
+            cachedLoader = loader;
+            cachedResults = loaded;
+        }
+        return loaded;
+    }
+
     /**
      * The weather owner resolves first. Handing it back before the remaining families scan lets
      * the installer hook and deoptimize it while the host may still be composing its first card.
      */
     public static synchronized Results resolve(String apk, ClassLoader loader, int temperatureId, int explicitId,
                                                Consumer<Results> onWeatherReady) {
-        File source = new File(apk);
-        String identity = apk + ":" + source.length() + ":" + source.lastModified() + ":" + temperatureId + ":" + explicitId;
+        return resolve(apk, loader, temperatureId, explicitId, null,
+                AutoSymbolCache.apkIdentity(apk, temperatureId, explicitId), onWeatherReady);
+    }
+
+    public static synchronized Results resolve(String apk, ClassLoader loader, int temperatureId, int explicitId,
+                                               File cacheFile, String cacheIdentity,
+                                               Consumer<Results> onWeatherReady) {
+        String identity = (cacheIdentity != null && !cacheIdentity.isEmpty())
+                ? cacheIdentity : AutoSymbolCache.apkIdentity(apk, temperatureId, explicitId);
         if (identity.equals(cachedIdentity) && loader == cachedLoader && cachedResults != null) {
             if (onWeatherReady != null) onWeatherReady.accept(cachedResults);
             return cachedResults;
+        }
+        Results diskCached = AutoSymbolCache.load(cacheFile, identity, loader);
+        if (diskCached != null) {
+            cachedIdentity = identity;
+            cachedLoader = loader;
+            cachedResults = diskCached;
+            if (onWeatherReady != null) {
+                try { onWeatherReady.accept(diskCached); }
+                catch (Throwable error) { diskCached.diagnostics.put("weatherInstallUnresolved", error.toString()); }
+            }
+            return diskCached;
         }
         Results result = new Results();
         try {
@@ -131,6 +171,8 @@ public final class AndroidAutoResolver {
         } catch (Throwable error) {
             result.diagnostics.put("resolverUnresolved", error.toString());
         }
+        boolean saved = AutoSymbolCache.save(cacheFile, identity, result);
+        if (cacheFile != null) result.diagnostics.put("symbolCache", saved ? "miss-saved" : "miss-unsaved");
         // Cache failures too. Repeated attachment must not rescan the APK or repeatedly load native code.
         cachedIdentity = identity;
         cachedLoader = loader;
@@ -152,6 +194,250 @@ public final class AndroidAutoResolver {
         return false;
     }
 
+    static int mediaContentSlotComposerIndex(int paramCount) {
+        if (paramCount != 21 && paramCount != 22)
+            throw new IllegalArgumentException("Unsupported mediaContentSlot arity: " + paramCount);
+        return paramCount - 4;
+    }
+
+    static int mediaContentSlotComposerIndex(Method slot) {
+        if (slot == null) throw new IllegalStateException("Media content slot unresolved");
+        return mediaContentSlotComposerIndex(slot.getParameterCount());
+    }
+
+    static String mediaContentSlotComposerType(Method slot) {
+        int index = mediaContentSlotComposerIndex(slot);
+        return slot.getParameterTypes()[index].getName();
+    }
+
+    static boolean mediaContentSlotHasHorizontalAlignment(int paramCount) {
+        mediaContentSlotComposerIndex(paramCount);
+        return paramCount == 22;
+    }
+
+    static int mediaTextContainerDefaultMask(Object horizontalAlignment) {
+        return horizontalAlignment != null ? 128 : (128 | 256);
+    }
+
+    static boolean matchesMediaContentSlotSignature(List<String> types, String entryComposerType) {
+        if (types == null || (types.size() != 21 && types.size() != 22) || entryComposerType == null) return false;
+        int composerIndex = mediaContentSlotComposerIndex(types.size());
+        return types.get(0).equals(types.get(1)) && types.get(1).equals(types.get(2))
+                && "long".equals(types.get(4)) && "float".equals(types.get(5))
+                && "boolean".equals(types.get(6)) && "boolean".equals(types.get(7))
+                && "boolean".equals(types.get(8)) && "boolean".equals(types.get(9))
+                && "float".equals(types.get(13)) && "boolean".equals(types.get(14)) && "boolean".equals(types.get(15))
+                && entryComposerType.equals(types.get(composerIndex))
+                && "int".equals(types.get(composerIndex + 1))
+                && "int".equals(types.get(composerIndex + 2))
+                && "int".equals(types.get(composerIndex + 3));
+    }
+
+    static boolean matchesGraphicsLayerSignature(List<String> types, String modifierType) {
+        if (types == null || modifierType == null || (types.size() != 9 && types.size() != 10)) return false;
+        if (!modifierType.equals(types.get(0))) return false;
+        int floatEnd = types.size() - 4;
+        for (int i = 1; i < floatEnd; i++) if (!"float".equals(types.get(i))) return false;
+        return types.subList(types.size() - 3, types.size()).equals(Arrays.asList("boolean", "int", "int"));
+    }
+
+    static Object[] graphicsLayerArgs(int paramCount, Object modifier, float alpha) {
+        if (paramCount == 10) return new Object[]{modifier, 0f, 0f, alpha, 0f, 0f, null, false, 0, 131067};
+        if (paramCount == 9) return new Object[]{modifier, 0f, 0f, alpha, 0f, null, false, 0, 131067};
+        throw new IllegalArgumentException("Unsupported graphicsLayer arity: " + paramCount);
+    }
+
+    static boolean isReferenceType(String typeName) {
+        if (typeName == null || typeName.isEmpty() || typeName.endsWith("[]") || typeName.startsWith("[")) {
+            return false;
+        }
+        switch (typeName) {
+            case "void":
+            case "boolean":
+            case "byte":
+            case "short":
+            case "char":
+            case "int":
+            case "long":
+            case "float":
+            case "double":
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    static boolean matchesWeatherRendererSignature(int modifiers, List<String> params, String returnType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() == 4
+                && isReferenceType(params.get(0)) && isReferenceType(params.get(1))
+                && isReferenceType(params.get(2)) && "int".equals(params.get(3));
+    }
+
+    static boolean matchesAndroidViewCoreSignature(int modifiers, List<String> params, String returnType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() >= 6 && params.size() <= 8
+                && params.get(0).equals(params.get(2))
+                && "int".equals(params.get(params.size() - 1));
+    }
+
+    static boolean matchesAndroidViewEmitterSignature(int modifiers, List<String> params, String returnType,
+                                                      List<String> coreParams) {
+        if (!Modifier.isStatic(modifiers) || !"void".equals(returnType)
+                || params == null || params.size() != 6
+                || !params.get(0).equals(params.get(2))
+                || !"int".equals(params.get(4)) || !"int".equals(params.get(5))) {
+            return false;
+        }
+        if (coreParams == null) return true;
+        return coreParams.size() >= 6
+                && params.get(0).equals(coreParams.get(0))
+                && params.get(1).equals(coreParams.get(1))
+                && coreParams.contains(params.get(3));
+    }
+
+    static boolean matchesMediaArtworkSignature(int modifiers, List<String> params, String returnType,
+                                                String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() == 7
+                && "android.graphics.Bitmap".equals(params.get(0))
+                && "float".equals(params.get(2))
+                && "boolean".equals(params.get(4))
+                && composerType != null && composerType.equals(params.get(5))
+                && "int".equals(params.get(6));
+    }
+
+    static boolean matchesFullMediaLayoutSignature(int modifiers, List<String> params, String returnType,
+                                                   String modelType, String modifierType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && modelType != null && modifierType != null && composerType != null
+                && params.contains(modelType) && params.contains(modifierType) && params.contains(composerType);
+    }
+
+    static boolean matchesFullMediaContentSignature(int modifiers, List<String> params, String returnType,
+                                                    String modelType, String modifierType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() == 4
+                && modelType != null && modelType.equals(params.get(0))
+                && modifierType != null && modifierType.equals(params.get(1))
+                && composerType != null && composerType.equals(params.get(2))
+                && "int".equals(params.get(3));
+    }
+
+    static boolean matchesComposeTextSignature(int modifiers, List<String> params, String returnType,
+                                               String modifierType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() >= 6
+                && "java.lang.String".equals(params.get(0))
+                && modifierType != null && modifierType.equals(params.get(1))
+                && composerType != null && params.contains(composerType);
+    }
+
+    static boolean matchesFullMediaPlaceholderSignature(int modifiers, List<String> params, String returnType,
+                                                        String modifierType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && modifierType != null && composerType != null
+                && params.equals(Arrays.asList(modifierType, composerType, "int"));
+    }
+
+    static boolean matchesFullMediaArtworkSignature(int modifiers, List<String> params, String returnType,
+                                                    String modelType, String composerType) {
+        if (!Modifier.isStatic(modifiers) || !"void".equals(returnType)
+                || params == null || modelType == null || composerType == null) {
+            return false;
+        }
+        boolean arityOk = params.size() == 3 || (params.size() == 4 && "boolean".equals(params.get(1)));
+        return arityOk && isReferenceType(params.get(0)) && !modelType.equals(params.get(0))
+                && composerType.equals(params.get(params.size() - 2))
+                && "int".equals(params.get(params.size() - 1));
+    }
+
+    static boolean matchesFullMediaProgressSignature(int modifiers, List<String> params, String returnType,
+                                                     String progressModelType, String modifierType,
+                                                     String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && progressModelType != null && modifierType != null && composerType != null
+                && params.equals(Arrays.asList(progressModelType, modifierType, composerType, "int"));
+    }
+
+    static boolean matchesMediaThumbnailSignature(int modifiers, List<String> params, String returnType,
+                                                  String modifierType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() == 5
+                && modifierType != null && composerType != null
+                && "android.graphics.Bitmap".equals(params.get(0))
+                && isReferenceType(params.get(1)) && !modifierType.equals(params.get(1))
+                && modifierType.equals(params.get(2))
+                && composerType.equals(params.get(3))
+                && "int".equals(params.get(4));
+    }
+
+    static boolean matchesFullBadgePainterSignature(int modifiers, List<String> params, String returnType,
+                                                    String composerType) {
+        return !Modifier.isStatic(modifiers) && !"void".equals(returnType)
+                && params != null && composerType != null
+                && params.equals(Arrays.asList("int", composerType, "int"));
+    }
+
+    static boolean matchesCarIconDrawableSignature(List<String> params, String returnType) {
+        return "android.graphics.drawable.Drawable".equals(returnType)
+                && params != null && params.size() == 3
+                && "androidx.car.app.model.CarIcon".equals(params.get(1));
+    }
+
+    private static boolean isUnaryFunctionInterface(DexKitBridge dex, String typeName) {
+        if (!isReferenceType(typeName)) return false;
+        ClassData type = dex.getClassData(typeName);
+        if (type == null || !Modifier.isInterface(type.getModifiers())) return false;
+        for (MethodData method : type.getMethods()) {
+            if ("invoke".equals(method.getMethodName()) && method.getParamCount() == 1
+                    && "java.lang.Object".equals(method.getParamTypeNames().get(0))
+                    && "java.lang.Object".equals(method.getReturnTypeName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasFieldOfType(ClassData owner, String typeName) {
+        if (owner == null || typeName == null) return false;
+        for (FieldData field : owner.getFields()) {
+            if (typeName.equals(field.getTypeName())) return true;
+        }
+        return false;
+    }
+
+    private static int countFieldsOfType(ClassData owner, String typeName) {
+        if (owner == null || typeName == null) return 0;
+        int count = 0;
+        for (FieldData field : owner.getFields()) {
+            if (typeName.equals(field.getTypeName())) count++;
+        }
+        return count;
+    }
+
+    private static List<MethodData> findMediaTextContainers(MethodData slot) {
+        Map<String, MethodData> containers = new LinkedHashMap<>();
+        for (MethodData call : slot.getInvokes()) {
+            if (call.getClassName().equals(slot.getClassName()) && call.getParamCount() == 15
+                    && "void".equals(call.getReturnTypeName())
+                    && call.getParamTypeNames().get(0).equals(slot.getParamTypeNames().get(0))
+                    && call.getParamTypeNames().get(1).equals(slot.getParamTypeNames().get(1))
+                    && call.getParamTypeNames().get(2).equals(slot.getParamTypeNames().get(3))) {
+                containers.put(call.getDescriptor(), call);
+            }
+        }
+        return new ArrayList<>(containers.values());
+    }
+
+    private static boolean invokesWithOwnerType(MethodData method, HashSet<String> owners) {
+        for (MethodData call : method.getInvokes()) {
+            if (owners.contains(call.getClassName())) return true;
+            for (String param : call.getParamTypeNames()) if (owners.contains(param)) return true;
+        }
+        return false;
+    }
+
     private static Method reflective(MethodData data, ClassLoader loader) throws Exception {
         Method method = data.getMethodInstance(loader);
         method.setAccessible(true);
@@ -167,10 +453,11 @@ public final class AndroidAutoResolver {
                 constructors.add(method);
         }
         MethodData model = one("weatherViewModel", constructors);
-        MethodData renderer = one("weatherRenderer", find(dex, MethodMatcher.create()
-                .usingNumbers(-42245119, -343067436).paramCount(4).returnType("void")));
-        if (!Modifier.isStatic(renderer.getModifiers()) || !renderer.getUsingStrings().contains(
-                "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner"))
+        MethodData renderer = resolveWeatherRenderer(dex, model.getClassName());
+        if (!matchesWeatherRendererSignature(renderer.getModifiers(), renderer.getParamTypeNames(),
+                renderer.getReturnTypeName())
+                || !renderer.getUsingStrings().contains(
+                        "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner"))
             throw new IllegalStateException("Weather renderer structure changed");
         List<MethodData> dispatchers = new ArrayList<>();
         for (MethodData caller : renderer.getCallers()) {
@@ -196,14 +483,13 @@ public final class AndroidAutoResolver {
             Method method = reflective(caller, loader);
             if (!callers.contains(method)) callers.add(method);
         }
-        // The low-height dashboard uses a separate weather entry with the same model.
+        // Optional low-height dashboards expose a separate 6-arg weather entry for the same model.
         List<MethodData> legacy = find(dex, MethodMatcher.create()
+                .usingStrings("No ViewModelStoreOwner was provided via LocalViewModelStoreOwner")
                 .paramTypes(renderer.getParamTypeNames().get(0), "int", "int", model.getClassName(),
                         renderer.getParamTypeNames().get(2), "int").returnType("void"));
         if (legacy.size() == 1 && Modifier.isStatic(legacy.get(0).getModifiers())
-                && legacy.get(0).getUsingStrings().contains(
-                        "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner")
-                && consumesModel(legacy.get(0), model.getClassName())) {
+                && consumesModel(legacy.get(0), model.getClassName(), true)) {
             MethodData entry = legacy.get(0);
             result.legacyWeatherRenderer = reflective(entry, loader);
             result.diagnostics.put("legacyWeatherRenderer", entry.getDescriptor());
@@ -220,28 +506,72 @@ public final class AndroidAutoResolver {
         result.diagnostics.put("temperatureUnresolved", "Observable field semantics require runtime validation");
     }
 
+    private static MethodData resolveWeatherRenderer(DexKitBridge dex, String modelClass) {
+        String marker = "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner";
+        List<MethodData> candidates = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create()
+                .usingStrings(marker).paramCount(4).returnType("void"))) {
+            List<String> params = method.getParamTypeNames();
+            if (matchesWeatherRendererSignature(method.getModifiers(), params, method.getReturnTypeName())
+                    && isUnaryFunctionInterface(dex, params.get(1))
+                    && consumesModel(method, modelClass, true)) {
+                candidates.add(method);
+            }
+        }
+        if (!candidates.isEmpty()) return one("weatherRenderer", candidates);
+        return one("weatherRenderer", find(dex, MethodMatcher.create()
+                .usingNumbers(-42245119, -343067436).paramCount(4).returnType("void")));
+    }
+
     private static void dashboardCards(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
         if (result.dashboardDispatcher == null) return;
-        MethodData layout = one("dashboardLayout", find(dex, MethodMatcher.create()
-                .usingStrings("earth_minimized_card").paramCount(9).returnType("void")));
         MethodData dispatcher = one("dashboardDispatcher", find(dex, MethodMatcher.create()
                 .declaredClass(result.dashboardDispatcher.getDeclaringClass().getName())
                 .name(result.dashboardDispatcher.getName()).paramCount(3)));
+        // Gearhead 18.1 wrapped the dashboard layout body inside a CompositionLocalProvider lambda.
+        List<MethodData> directLayouts = find(dex, MethodMatcher.create()
+                .usingStrings("earth_minimized_card").paramCount(9).returnType("void"));
+        MethodData layoutBody;
+        MethodData layout;
+        if (directLayouts.size() == 1 && directLayouts.get(0).getClassName().equals(dispatcher.getClassName())) {
+            layoutBody = directLayouts.get(0);
+            layout = layoutBody;
+        } else {
+            layoutBody = one("dashboardLayoutBody", find(dex, MethodMatcher.create()
+                    .usingStrings("earth_minimized_card")));
+            Map<String, MethodData> layouts = new LinkedHashMap<>();
+            for (MethodData candidate : dispatcher.getDeclaredClass().getMethods()) {
+                if (!Modifier.isStatic(candidate.getModifiers()) || candidate.getParamCount() != 9
+                        || !"void".equals(candidate.getReturnTypeName())) continue;
+                for (MethodData call : candidate.getInvokes()) {
+                    if (call.isConstructor() && call.getClassName().equals(layoutBody.getClassName())) {
+                        layouts.put(candidate.getDescriptor(), candidate);
+                        break;
+                    }
+                }
+            }
+            layout = one("dashboardLayout", new ArrayList<>(layouts.values()));
+        }
         if (!layout.getClassName().equals(dispatcher.getClassName())
                 || !layout.getParamTypeNames().get(6).equals(dispatcher.getParamTypeNames().get(1)))
             throw new IllegalStateException("Dashboard layout owner changed");
         MethodData dump = one("navigationDump", find(dex, MethodMatcher.create()
                 .usingStrings("NavigationSuggestions card", "NavigationSuggestionItem(name=", "suggestionItems = ")
                 .paramTypes("java.io.PrintWriter").returnType("void")));
-        boolean semanticRenderer = false;
+        HashSet<String> dumpReadOwners = new HashSet<>();
         for (UsingFieldData use : dump.getUsingFields()) {
-            if (!use.getUsingType().isRead()) continue;
-            for (MethodData call : dispatcher.getInvokes()) {
-                if (call.getClassName().equals(use.getField().getClassName())
-                        && Modifier.isStatic(call.getModifiers()) && call.getParamCount() == 4
-                        && "void".equals(call.getReturnTypeName())
-                        && call.getUsingStrings().contains("No ViewModelStoreOwner was provided via LocalViewModelStoreOwner")
-                        && invokesOwner(call, dump.getClassName())) semanticRenderer = true;
+            if (use.getUsingType().isRead() && !dump.getClassName().equals(use.getField().getClassName()))
+                dumpReadOwners.add(use.getField().getClassName());
+        }
+        boolean semanticRenderer = false;
+        for (MethodData call : dispatcher.getInvokes()) {
+            if (!Modifier.isStatic(call.getModifiers()) || call.getParamCount() != 4
+                    || !"void".equals(call.getReturnTypeName())
+                    || !call.getUsingStrings().contains("No ViewModelStoreOwner was provided via LocalViewModelStoreOwner")
+                    || !invokesOwner(call, dump.getClassName())) continue;
+            if (dumpReadOwners.contains(call.getClassName()) || invokesWithOwnerType(call, dumpReadOwners)) {
+                semanticRenderer = true;
+                break;
             }
         }
         if (!semanticRenderer) throw new IllegalStateException("Navigation renderer is not a dashboard card");
@@ -265,14 +595,15 @@ public final class AndroidAutoResolver {
             }
         }
         if (candidates.size() != 1) throw new IllegalStateException("Navigation singleton ambiguous: " + candidates.size());
-        List<MethodData> listReads = new ArrayList<>();
-        for (MethodData call : layout.getInvokes()) {
+        Map<String, MethodData> listReads = new LinkedHashMap<>();
+        for (MethodData call : layoutBody.getInvokes()) {
             if (!Modifier.isStatic(call.getModifiers()) || call.getParamCount() != 1
                     || !"java.util.List".equals(call.getReturnTypeName()) || call.getInvokes().size() != 1) continue;
             MethodData getter = call.getInvokes().get(0);
-            if (getter.getParamCount() == 0 && "java.lang.Object".equals(getter.getReturnTypeName())) listReads.add(call);
+            if (getter.getParamCount() == 0 && "java.lang.Object".equals(getter.getReturnTypeName()))
+                listReads.put(call.getDescriptor(), call);
         }
-        MethodData read = one("dashboardCardsRead", listReads);
+        MethodData read = one("dashboardCardsRead", new ArrayList<>(listReads.values()));
         Field singleton = candidates.get(0).getFieldInstance(loader);
         if (!Modifier.isStatic(singleton.getModifiers()) || !Modifier.isFinal(singleton.getModifiers()))
             throw new IllegalStateException("Navigation card is not a constant singleton");
@@ -284,6 +615,7 @@ public final class AndroidAutoResolver {
         if (!cardPayload) throw new IllegalStateException("Navigation singleton is not a dispatcher payload");
         result.dashboardLayout = reflective(layout, loader);
         result.dashboardCardsRead = reflective(read, loader);
+        result.navigationSuggestionCardField = singleton;
         result.navigationSuggestionCard = card;
         result.diagnostics.put("dashboardLayout", layout.getDescriptor());
         result.diagnostics.put("dashboardCardsRead", read.getDescriptor());
@@ -297,6 +629,10 @@ public final class AndroidAutoResolver {
     }
 
     private static boolean consumesModel(MethodData renderer, String model) {
+        return consumesModel(renderer, model, false);
+    }
+
+    private static boolean consumesModel(MethodData renderer, String model, boolean requireTypedHolder) {
         ArrayDeque<MethodData> queue = new ArrayDeque<>();
         ArrayDeque<Integer> depths = new ArrayDeque<>();
         queue.add(renderer);
@@ -306,13 +642,20 @@ public final class AndroidAutoResolver {
             MethodData current = queue.remove();
             int depth = depths.remove();
             if (!visited.add(current.getDescriptor())) continue;
-            if (visited.size() > 128) throw new IllegalStateException("Weather graph budget exceeded");
-            for (UsingFieldData use : current.getUsingFields())
-                if (use.getUsingType().isRead() && model.equals(use.getField().getClassName())) return true;
+            if (visited.size() > 128) return false;
+            boolean typedHolder = !requireTypedHolder
+                    || current.getParamTypeNames().contains(model)
+                    || hasFieldOfType(current.getDeclaredClass(), model);
+            if (typedHolder) {
+                for (UsingFieldData use : current.getUsingFields())
+                    if (use.getUsingType().isRead() && model.equals(use.getField().getClassName())) return true;
+            }
             if (depth >= 6) continue;
             for (MethodData call : current.getInvokes()) {
                 if (call.isConstructor()) {
-                    for (MethodData method : call.getDeclaredClass().getMethods()) {
+                    ClassData owner = call.getDeclaredClass();
+                    if (owner == null) continue;
+                    for (MethodData method : owner.getMethods()) {
                         if ("invoke".equals(method.getMethodName())) {
                             queue.add(method);
                             depths.add(depth + 1);
@@ -338,11 +681,11 @@ public final class AndroidAutoResolver {
         }
         MethodData entry = one("mediaComposeEntry", entries);
         if (!invokesOwner(entry, dump.getClassName())) throw new IllegalStateException("Media entry has no model calls");
-        MethodData artwork = one("mediaArtwork", find(dex, MethodMatcher.create()
-                .usingStrings("albumArt").usingNumbers(1865263564)));
-        if (!artwork.getClassName().equals(compose.getClassName()) || artwork.getParamCount() != 7
-                || !"void".equals(artwork.getReturnTypeName())
-                || !artwork.getParamTypeNames().get(0).equals("android.graphics.Bitmap"))
+        String entryComposerType = entry.getParamTypeNames().get(entry.getParamCount() - 4);
+        MethodData artwork = resolveMediaArtwork(dex, compose, entryComposerType);
+        if (!artwork.getClassName().equals(compose.getClassName())
+                || !matchesMediaArtworkSignature(artwork.getModifiers(), artwork.getParamTypeNames(),
+                        artwork.getReturnTypeName(), entryComposerType))
             throw new IllegalStateException("Media artwork shape changed");
         Method parent = reflective(entry, loader);
         Method art = reflective(artwork, loader);
@@ -367,20 +710,15 @@ public final class AndroidAutoResolver {
         result.mediaObservableRead = reader;
         result.mediaModelGetters = modelGetters.toArray(new Method[0]);
         List<MethodData> slots = new ArrayList<>();
-        for (MethodData candidate : find(dex, MethodMatcher.create().usingNumbers(-428056636))) {
-            if (candidate.getClassName().equals(entry.getClassName()) && candidate.getParamCount() == 21
-                    && candidate.getParamTypeNames().get(0).equals(candidate.getParamTypeNames().get(1))
-                    && candidate.getParamTypeNames().get(1).equals(candidate.getParamTypeNames().get(2))) slots.add(candidate);
+        for (MethodData candidate : entry.getDeclaredClass().getMethods()) {
+            if (!Modifier.isStatic(candidate.getModifiers()) || !"void".equals(candidate.getReturnTypeName())
+                    || !matchesMediaContentSlotSignature(candidate.getParamTypeNames(), entryComposerType)) continue;
+            if (!findMediaTextContainers(candidate).isEmpty()) slots.add(candidate);
         }
         MethodData slot = one("mediaContentSlot", slots);
-        List<MethodData> containers = new ArrayList<>();
-        for (MethodData call : slot.getInvokes()) {
-            if (call.getClassName().equals(slot.getClassName()) && call.getParamCount() == 15
-                    && call.getParamTypeNames().get(0).equals(slot.getParamTypeNames().get(0))
-                    && call.getParamTypeNames().get(1).equals(slot.getParamTypeNames().get(1))
-                    && call.getParamTypeNames().get(2).equals(slot.getParamTypeNames().get(3))) containers.add(call);
-        }
-        MethodData container = one("mediaTextContainer", containers);
+        int slotComposerIndex = mediaContentSlotComposerIndex(slot.getParamCount());
+        String composerType = slot.getParamTypeNames().get(slotComposerIndex);
+        MethodData container = one("mediaTextContainer", findMediaTextContainers(slot));
         String modifierType = slot.getParamTypeNames().get(12);
         HashSet<String> modifierOwners = new HashSet<>();
         for (MethodData call : container.getInvokes()) {
@@ -393,21 +731,42 @@ public final class AndroidAutoResolver {
                     && candidate.getParamTypeNames().equals(Arrays.asList(modifierType, "float"))) fills.add(candidate);
         }
         MethodData fill = one("fillContentModifier", fills);
-        List<FieldData> alignments = new ArrayList<>();
+        Map<String, FieldData> alignments = new LinkedHashMap<>();
         for (UsingFieldData use : slot.getUsingFields())
             if (use.getUsingType().isRead() && use.getField().getTypeName().equals(slot.getParamTypeNames().get(16)))
-                alignments.add(use.getField());
+                alignments.put(use.getField().getDescriptor(), use.getField());
         if (alignments.size() != 1) throw new IllegalStateException("Media alignment ambiguous");
-        Field alignment = alignments.get(0).getFieldInstance(loader);
+        Field alignment = alignments.values().iterator().next().getFieldInstance(loader);
         alignment.setAccessible(true);
         Object textAlignment = alignment.get(null);
+        Field horizontalField = null;
+        Object horizontalAlignment = null;
+        if (mediaContentSlotHasHorizontalAlignment(slot.getParamCount())) {
+            String horizontalType = slot.getParamTypeNames().get(17);
+            if (!horizontalType.equals(container.getParamTypeNames().get(8)))
+                throw new IllegalStateException("Media horizontal alignment slot mismatch");
+            Map<String, FieldData> horizontalFields = new LinkedHashMap<>();
+            for (UsingFieldData use : slot.getUsingFields()) {
+                if (use.getUsingType().isRead() && use.getField().getTypeName().equals(horizontalType))
+                    horizontalFields.put(use.getField().getDescriptor(), use.getField());
+            }
+            if (horizontalFields.size() != 1) throw new IllegalStateException("Media horizontal alignment ambiguous");
+            horizontalField = horizontalFields.values().iterator().next().getFieldInstance(loader);
+            horizontalField.setAccessible(true);
+            horizontalAlignment = horizontalField.get(null);
+            if (horizontalAlignment == null) throw new IllegalStateException("Media horizontal alignment null");
+        }
         List<MethodData> paddingConstructors = new ArrayList<>();
         for (MethodData call : container.getInvokes())
             if (call.isConstructor() && call.getParamTypeNames().equals(Arrays.asList("float", "float", "float", "float")))
                 paddingConstructors.add(call);
         Constructor<?> padding = one("mediaPadding", paddingConstructors).getConstructorInstance(loader);
         padding.setAccessible(true);
+        result.mediaTextAlignmentField = alignment;
         result.mediaTextAlignment = textAlignment;
+        result.mediaHorizontalAlignmentField = horizontalField;
+        result.mediaHorizontalAlignment = horizontalAlignment;
+        result.mediaPaddingConstructor = padding;
         result.zeroMediaPadding = padding.newInstance(0f, 0f, 0f, 0f);
         result.mediaTextContainer = reflective(container, loader);
         result.fillContentModifier = reflective(fill, loader);
@@ -426,7 +785,7 @@ public final class AndroidAutoResolver {
         result.diagnostics.put("fillContentModifier", fill.getDescriptor());
         List<MethodData> scopeEnds = new ArrayList<>();
         for (MethodData call : slot.getInvokes()) {
-            if (call.getClassName().equals(slot.getParamTypeNames().get(17)) && call.getParamCount() == 0
+            if (call.getClassName().equals(composerType) && call.getParamCount() == 0
                     && !call.getReturnTypeName().equals("void") && !call.getReturnTypeName().equals("boolean")) scopeEnds.add(call);
         }
         MethodData scopeEnd = one("scopeEnd", scopeEnds);
@@ -459,29 +818,16 @@ public final class AndroidAutoResolver {
         result.diagnostics.put("mediaComposeEntry", entry.getDescriptor());
         result.diagnostics.put("mediaArtwork", artwork.getDescriptor());
         // The background lambda owns the whole card artwork, including its tint layer.
-        List<MethodData> backgrounds = new ArrayList<>();
-        for (MethodData constructor : artwork.getInvokes()) {
-            if (!"<init>".equals(constructor.getMethodName())) continue;
-            for (MethodData method : constructor.getDeclaredClass().getMethods()) {
-                if (!"invoke".equals(method.getMethodName()) || method.getParamCount() != 3) continue;
-                for (MethodData call : method.getInvokes()) {
-                    if (call.getParamCount() == 5 && call.getParamTypeNames().get(0).equals("android.graphics.Bitmap")
-                            && call.getClassName().equals(artwork.getClassName())) backgrounds.add(method);
-                }
-            }
-        }
-        MethodData background = one("mediaArtworkContent", backgrounds);
+        MethodData background = one("mediaArtworkContent", findMediaArtworkContentLambdas(artwork));
         List<MethodData> modifiers = new ArrayList<>();
         for (MethodData call : background.getInvokes()) {
             if (call.getReturnTypeName().equals(modifierType)
-                    && call.getParamTypeNames().equals(Arrays.asList(slot.getParamTypeNames().get(17), modifierType))) modifiers.add(call);
+                    && call.getParamTypeNames().equals(Arrays.asList(composerType, modifierType))) modifiers.add(call);
         }
         List<MethodData> layers = new ArrayList<>();
-        for (MethodData method : find(dex, MethodMatcher.create().returnType(modifierType).paramCount(10)
+        for (MethodData method : find(dex, MethodMatcher.create().returnType(modifierType)
                 .usingNumbers(1024, 65536))) {
-            List<String> types = method.getParamTypeNames();
-            if (types.get(0).equals(modifierType) && types.subList(1, 6).equals(Arrays.asList("float", "float", "float", "float", "float"))
-                    && types.subList(7, 10).equals(Arrays.asList("boolean", "int", "int"))) layers.add(method);
+            if (matchesGraphicsLayerSignature(method.getParamTypeNames(), modifierType)) layers.add(method);
         }
         result.mediaArtworkContent = reflective(background, loader);
         result.mediaArtworkModifier = reflective(one("mediaArtworkModifier", modifiers), loader);
@@ -499,6 +845,52 @@ public final class AndroidAutoResolver {
         result.floatStateRead = reflective(one("floatStateRead", reads), loader);
         result.floatStateWrite = reflective(one("floatStateWrite", writes), loader);
         result.diagnostics.put("mediaArtworkContent", background.getDescriptor());
+    }
+
+    private static MethodData resolveMediaArtwork(DexKitBridge dex, MethodData compose, String composerType) {
+        List<MethodData> tagged = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create()
+                .declaredClass(compose.getClassName()).usingStrings("albumArt").paramCount(7).returnType("void"))) {
+            if (matchesMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), composerType)) {
+                tagged.add(method);
+            }
+        }
+        if (!tagged.isEmpty()) return one("mediaArtwork", tagged);
+        ClassData composeClass = compose.getDeclaredClass();
+        if (composeClass != null) {
+            List<MethodData> structural = new ArrayList<>();
+            for (MethodData method : composeClass.getMethods()) {
+                if (matchesMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
+                        method.getReturnTypeName(), composerType)
+                        && !findMediaArtworkContentLambdas(method).isEmpty()) {
+                    structural.add(method);
+                }
+            }
+            if (!structural.isEmpty()) return one("mediaArtwork", structural);
+        }
+        return one("mediaArtwork", find(dex, MethodMatcher.create()
+                .usingStrings("albumArt").usingNumbers(1865263564)));
+    }
+
+    private static List<MethodData> findMediaArtworkContentLambdas(MethodData artwork) {
+        Map<String, MethodData> backgrounds = new LinkedHashMap<>();
+        for (MethodData constructor : artwork.getInvokes()) {
+            if (!constructor.isConstructor()) continue;
+            ClassData owner = constructor.getDeclaredClass();
+            if (owner == null) continue;
+            for (MethodData method : owner.getMethods()) {
+                if (!"invoke".equals(method.getMethodName()) || method.getParamCount() != 3) continue;
+                for (MethodData call : method.getInvokes()) {
+                    if (call.getParamCount() == 5 && "android.graphics.Bitmap".equals(call.getParamTypeNames().get(0))
+                            && call.getClassName().equals(artwork.getClassName())) {
+                        backgrounds.put(method.getDescriptor(), method);
+                        break;
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(backgrounds.values());
     }
 
     private static void compositionRecovery(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
@@ -522,28 +914,55 @@ public final class AndroidAutoResolver {
     }
 
     private static void interop(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
-        List<MethodData> emitters = new ArrayList<>();
-        for (MethodData method : find(dex, MethodMatcher.create().usingNumbers(-1783766393))) {
-            if (method.getParamCount() == 6 && "void".equals(method.getReturnTypeName())
-                    && method.getParamTypeNames().get(0).equals(method.getParamTypeNames().get(2))
-                    && "int".equals(method.getParamTypeNames().get(4)) && "int".equals(method.getParamTypeNames().get(5))) emitters.add(method);
-        }
-        MethodData emitter = one("androidViewEmitter", emitters);
+        MethodData emitter = resolveAndroidViewEmitter(dex);
         boolean core = false;
-        for (MethodData call : emitter.getInvokes()) if (call.getClassName().equals(emitter.getClassName())
-                && call.getParamCount() == 6 && call.getUsingStrings().contains("Invalid applier")) core = true;
+        for (MethodData call : emitter.getInvokes()) {
+            if (call.getClassName().equals(emitter.getClassName())
+                    && matchesAndroidViewCoreSignature(call.getModifiers(), call.getParamTypeNames(),
+                            call.getReturnTypeName())
+                    && call.getUsingStrings().contains("Invalid applier")) {
+                core = true;
+                break;
+            }
+        }
         if (!core) throw new IllegalStateException("AndroidView core edge changed");
         Method reflected = reflective(emitter, loader);
         Class<?> factory = reflected.getParameterTypes()[0], modifier = reflected.getParameterTypes()[1];
         for (Field field : reflected.getDeclaringClass().getDeclaredFields()) if (Modifier.isStatic(field.getModifiers()) && factory.equals(field.getType())) {
-            field.setAccessible(true); result.androidViewNoOp = field.get(null);
+            field.setAccessible(true); result.androidViewNoOpField = field; result.androidViewNoOp = field.get(null);
         }
         for (Field field : modifier.getDeclaredFields()) if (Modifier.isStatic(field.getModifiers()) && modifier.isAssignableFrom(field.getType())) {
-            field.setAccessible(true); result.emptyModifier = field.get(null);
+            field.setAccessible(true); result.emptyModifierField = field; result.emptyModifier = field.get(null);
         }
         if (result.androidViewNoOp == null || result.emptyModifier == null) throw new IllegalStateException("Interop defaults unresolved");
         result.androidViewEmitter = reflected;
         result.diagnostics.put("androidViewEmitter", emitter.getDescriptor());
+    }
+
+    private static MethodData resolveAndroidViewEmitter(DexKitBridge dex) {
+        Map<String, MethodData> candidates = new LinkedHashMap<>();
+        for (MethodData core : find(dex, MethodMatcher.create().usingStrings("Invalid applier").returnType("void"))) {
+            if (!matchesAndroidViewCoreSignature(core.getModifiers(), core.getParamTypeNames(),
+                    core.getReturnTypeName())) {
+                continue;
+            }
+            for (MethodData caller : core.getCallers()) {
+                if (caller.getClassName().equals(core.getClassName())
+                        && matchesAndroidViewEmitterSignature(caller.getModifiers(), caller.getParamTypeNames(),
+                                caller.getReturnTypeName(), core.getParamTypeNames())) {
+                    candidates.put(caller.getDescriptor(), caller);
+                }
+            }
+        }
+        if (!candidates.isEmpty()) return one("androidViewEmitter", new ArrayList<>(candidates.values()));
+        List<MethodData> legacy = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create().usingNumbers(-1783766393))) {
+            if (matchesAndroidViewEmitterSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), null)) {
+                legacy.add(method);
+            }
+        }
+        return one("androidViewEmitter", legacy);
     }
 
     private static void weatherGeometry(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
@@ -599,50 +1018,169 @@ public final class AndroidAutoResolver {
                 || !dispatcher.getParamTypeNames().get(1).equals("float"))
             throw new IllegalStateException("Full dispatcher shape changed");
         String model = dispatcher.getParamTypeNames().get(2);
+        String modifier = dispatcher.getParamTypeNames().get(3);
+        String composer = dispatcher.getParamTypeNames().get(4);
         one("fullModel", find(dex, MethodMatcher.create().declaredClass(model).usingStrings("MediaPlaybackUiModel(header=")));
+        Map<String, ClassData> ownerClasses = new LinkedHashMap<>();
+        for (MethodData call : dispatcher.getInvokes()) {
+            if (!matchesFullMediaLayoutSignature(call.getModifiers(), call.getParamTypeNames(),
+                    call.getReturnTypeName(), model, modifier, composer)) continue;
+            ClassData owner = call.getDeclaredClass();
+            if (owner != null) ownerClasses.put(owner.getName(), owner);
+        }
+        HashSet<String> placeholders = new HashSet<>();
+        ClassData dispatcherClass = dispatcher.getDeclaredClass();
+        if (dispatcherClass != null) {
+            for (MethodData candidate : dispatcherClass.getMethods()) {
+                if (matchesFullMediaPlaceholderSignature(candidate.getModifiers(), candidate.getParamTypeNames(),
+                        candidate.getReturnTypeName(), modifier, composer)) {
+                    placeholders.add(candidate.getDescriptor());
+                }
+            }
+        }
+        List<MethodData> contentMethods = resolveFullMediaContent(dex, ownerClasses, model, modifier, composer);
+        List<MethodData> artworkMethods = resolveFullMediaArtwork(dex, ownerClasses, placeholders, model, composer);
         List<Method> content = new ArrayList<>(), artwork = new ArrayList<>();
-        HashSet<String> owners = new HashSet<>();
-        for (int key : new int[]{-860189913, 460604537}) {
-            MethodData method = one("fullContent" + key, find(dex, MethodMatcher.create().usingNumbers(key)));
-            if (method.getParamCount() != 4 || !method.getParamTypeNames().get(0).equals(model)
-                    || !method.getParamTypeNames().get(1).equals(dispatcher.getParamTypeNames().get(3)))
-                throw new IllegalStateException("Full metadata shape changed");
-            owners.add(method.getClassName()); content.add(reflective(method, loader));
-        }
-        for (int key : new int[]{8693722, 172151532, 371671564}) {
-            MethodData method = one("fullArtwork" + key, find(dex, MethodMatcher.create().usingNumbers(key)));
-            if (!owners.contains(method.getClassName()) || (method.getParamCount() != 3 && method.getParamCount() != 4)
-                    || !method.getParamTypeNames().get(method.getParamCount() - 2).equals(dispatcher.getParamTypeNames().get(4)))
-                throw new IllegalStateException("Full artwork shape changed");
-            artwork.add(reflective(method, loader));
-        }
+        for (MethodData method : contentMethods) content.add(reflective(method, loader));
+        for (MethodData method : artworkMethods) artwork.add(reflective(method, loader));
         result.fullMediaDispatcher = reflective(dispatcher, loader);
         result.fullMediaContent = content.toArray(new Method[0]);
         result.fullMediaArtwork = artwork.toArray(new Method[0]);
         result.diagnostics.put("fullMediaDispatcher", dispatcher.getDescriptor());
     }
 
+    private static List<MethodData> resolveFullMediaContent(DexKitBridge dex, Map<String, ClassData> ownerClasses,
+                                                            String model, String modifier, String composer) {
+        Map<String, MethodData> structural = new LinkedHashMap<>();
+        for (ClassData owner : ownerClasses.values()) {
+            for (MethodData method : owner.getMethods()) {
+                if (!matchesFullMediaContentSignature(method.getModifiers(), method.getParamTypeNames(),
+                        method.getReturnTypeName(), model, modifier, composer)) continue;
+                for (MethodData call : method.getInvokes()) {
+                    if (matchesComposeTextSignature(call.getModifiers(), call.getParamTypeNames(),
+                            call.getReturnTypeName(), modifier, composer)) {
+                        structural.put(method.getDescriptor(), method);
+                        break;
+                    }
+                }
+            }
+        }
+        if (!structural.isEmpty()) {
+            List<MethodData> sorted = new ArrayList<>(structural.values());
+            sorted.sort(Comparator.comparing(MethodData::getDescriptor));
+            return sorted;
+        }
+        List<MethodData> legacy = new ArrayList<>();
+        for (int key : new int[]{-860189913, 460604537}) {
+            MethodData method = one("fullContent" + key, find(dex, MethodMatcher.create().usingNumbers(key)));
+            if (!matchesFullMediaContentSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), model, modifier, composer))
+                throw new IllegalStateException("Full metadata shape changed");
+            ClassData owner = method.getDeclaredClass();
+            if (owner != null) ownerClasses.put(owner.getName(), owner);
+            legacy.add(method);
+        }
+        return legacy;
+    }
+
+    private static List<MethodData> resolveFullMediaArtwork(DexKitBridge dex, Map<String, ClassData> ownerClasses,
+                                                            HashSet<String> placeholders, String model, String composer) {
+        Map<String, MethodData> structural = new LinkedHashMap<>();
+        if (!placeholders.isEmpty()) {
+            for (ClassData owner : ownerClasses.values()) {
+                for (MethodData method : owner.getMethods()) {
+                    if (!matchesFullMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
+                            method.getReturnTypeName(), model, composer)) continue;
+                    for (MethodData call : method.getInvokes()) {
+                        if (placeholders.contains(call.getDescriptor())) {
+                            structural.put(method.getDescriptor(), method);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!structural.isEmpty()) {
+            HashSet<String> artworkModels = new HashSet<>();
+            for (MethodData method : structural.values()) artworkModels.add(method.getParamTypeNames().get(0));
+            if (artworkModels.size() != 1) throw new IllegalStateException("Full artwork model ambiguous");
+            List<MethodData> sorted = new ArrayList<>(structural.values());
+            sorted.sort(Comparator.comparing(MethodData::getDescriptor));
+            return sorted;
+        }
+        List<MethodData> legacy = new ArrayList<>();
+        for (int key : new int[]{8693722, 172151532, 371671564}) {
+            MethodData method = one("fullArtwork" + key, find(dex, MethodMatcher.create().usingNumbers(key)));
+            if (!ownerClasses.containsKey(method.getClassName())
+                    || !matchesFullMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
+                            method.getReturnTypeName(), model, composer))
+                throw new IllegalStateException("Full artwork shape changed");
+            legacy.add(method);
+        }
+        return legacy;
+    }
+
     private static void playerSpace(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
         if (result.fullMediaDispatcher == null || result.mediaContentSlot == null) return;
         MethodData progressModel = one("progressModel", find(dex, MethodMatcher.create()
                 .usingStrings("PlaybackProgressUiModel(timeFlow=")));
-        MethodData progress = one("fullMediaProgress", find(dex, MethodMatcher.create()
-                .usingStrings("slider").usingNumbers(1804370868).paramCount(4).returnType("void")));
-        if (!Modifier.isStatic(progress.getModifiers())
-                || !progress.getParamTypeNames().get(0).equals(progressModel.getClassName())
-                || !progress.getParamTypeNames().get(2).equals(result.fullMediaDispatcher.getParameterTypes()[4].getName()))
+        String fullModifier = result.fullMediaDispatcher.getParameterTypes()[3].getName();
+        String fullComposer = result.fullMediaDispatcher.getParameterTypes()[4].getName();
+        MethodData progress = resolveFullMediaProgress(dex, progressModel.getClassName(), fullModifier, fullComposer);
+        if (!matchesFullMediaProgressSignature(progress.getModifiers(), progress.getParamTypeNames(),
+                progress.getReturnTypeName(), progressModel.getClassName(), fullModifier, fullComposer))
             throw new IllegalStateException("Full progress shape changed");
         result.fullMediaProgress = reflective(progress, loader);
         result.diagnostics.put("fullMediaProgress", progress.getDescriptor());
-        MethodData thumbnail = one("mediaThumbnail", find(dex, MethodMatcher.create()
-                .usingNumbers(1454845343).paramCount(5).returnType("void")));
-        if (!Modifier.isStatic(thumbnail.getModifiers())
-                || !thumbnail.getClassName().equals(result.mediaContentSlot.getDeclaringClass().getName())
-                || !thumbnail.getParamTypeNames().get(0).equals("android.graphics.Bitmap")
-                || !thumbnail.getParamTypeNames().get(3).equals(result.mediaContentSlot.getParameterTypes()[17].getName()))
+        String slotClass = result.mediaContentSlot.getDeclaringClass().getName();
+        String slotModifier = result.mediaContentSlot.getParameterTypes()[12].getName();
+        String slotComposer = mediaContentSlotComposerType(result.mediaContentSlot);
+        MethodData thumbnail = resolveMediaThumbnail(dex, slotClass, slotModifier, slotComposer);
+        if (!thumbnail.getClassName().equals(slotClass)
+                || !matchesMediaThumbnailSignature(thumbnail.getModifiers(), thumbnail.getParamTypeNames(),
+                        thumbnail.getReturnTypeName(), slotModifier, slotComposer))
             throw new IllegalStateException("Compact thumbnail shape changed");
         result.mediaThumbnail = reflective(thumbnail, loader);
         result.diagnostics.put("mediaThumbnail", thumbnail.getDescriptor());
+    }
+
+    private static MethodData resolveFullMediaProgress(DexKitBridge dex, String progressModelType,
+                                                       String modifierType, String composerType) {
+        List<MethodData> tagged = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create().usingStrings("slider")
+                .paramTypes(progressModelType, modifierType, composerType, "int").returnType("void"))) {
+            if (matchesFullMediaProgressSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), progressModelType, modifierType, composerType)) {
+                tagged.add(method);
+            }
+        }
+        if (!tagged.isEmpty()) return one("fullMediaProgress", tagged);
+        List<MethodData> typed = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create()
+                .paramTypes(progressModelType, modifierType, composerType, "int").returnType("void"))) {
+            if (matchesFullMediaProgressSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), progressModelType, modifierType, composerType)) {
+                typed.add(method);
+            }
+        }
+        if (!typed.isEmpty()) return one("fullMediaProgress", typed);
+        return one("fullMediaProgress", find(dex, MethodMatcher.create()
+                .usingStrings("slider").usingNumbers(1804370868).paramCount(4).returnType("void")));
+    }
+
+    private static MethodData resolveMediaThumbnail(DexKitBridge dex, String slotClass,
+                                                    String modifierType, String composerType) {
+        List<MethodData> structural = new ArrayList<>();
+        for (MethodData method : find(dex, MethodMatcher.create()
+                .declaredClass(slotClass).paramCount(5).returnType("void"))) {
+            if (matchesMediaThumbnailSignature(method.getModifiers(), method.getParamTypeNames(),
+                    method.getReturnTypeName(), modifierType, composerType)) {
+                structural.add(method);
+            }
+        }
+        if (!structural.isEmpty()) return one("mediaThumbnail", structural);
+        return one("mediaThumbnail", find(dex, MethodMatcher.create()
+                .usingNumbers(1454845343).paramCount(5).returnType("void")));
     }
 
     private static void mediaBadges(DexKitBridge dex, ClassLoader loader, int explicitId, Results result) throws Exception {
@@ -664,31 +1202,67 @@ public final class AndroidAutoResolver {
     }
 
     private static void compactBadge(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
-        MethodData content = one("mediaBadgeContent", find(dex, MethodMatcher.create()
-                .usingNumbers(-1612190263, 168862689)));
+        if (result.mediaContentSlot == null || result.mediaTextContainer == null)
+            throw new IllegalStateException("Media content slot unresolved");
+        String composer = mediaContentSlotComposerType(result.mediaContentSlot);
+        MethodData content = resolveCompactBadgeContent(dex, result.mediaTextContainer, composer);
         if (!content.getParamTypeNames().equals(Arrays.asList("java.lang.Object", "java.lang.Object", "java.lang.Object"))
                 || !"java.lang.Object".equals(content.getReturnTypeName()))
             throw new IllegalStateException("Media badge callback shape changed");
-        List<MethodData> readers = new ArrayList<>(), text = new ArrayList<>();
-        String composer = result.mediaContentSlot.getParameterTypes()[17].getName();
+        Map<String, MethodData> readers = new LinkedHashMap<>(), text = new LinkedHashMap<>();
         for (MethodData call : content.getInvokes()) {
-            if (call.getParamCount() == 1 && "java.util.List".equals(call.getReturnTypeName())) readers.add(call);
+            if (call.getParamCount() == 1 && "java.util.List".equals(call.getReturnTypeName()))
+                readers.put(call.getDescriptor(), call);
             if (call.getParamCount() == 6 && call.getParamTypeNames().get(0).equals("java.lang.String")
-                    && call.getParamTypeNames().get(3).equals(composer) && "void".equals(call.getReturnTypeName())) text.add(call);
+                    && call.getParamTypeNames().get(3).equals(composer) && "void".equals(call.getReturnTypeName()))
+                text.put(call.getDescriptor(), call);
         }
         Method callback = reflective(content, loader);
-        Method reader = reflective(one("mediaBadgeListRead", readers), loader);
-        Class<?> textScope = reflective(one("mediaBadgeText", text), loader).getDeclaringClass();
+        Method reader = reflective(one("mediaBadgeListRead", new ArrayList<>(readers.values())), loader);
+        Class<?> textScope = reflective(one("mediaBadgeText", new ArrayList<>(text.values())), loader).getDeclaringClass();
         result.mediaBadgeContent = callback;
         result.mediaBadgeListRead = reader;
         result.mediaBadgeTextScope = textScope;
         result.diagnostics.put("mediaBadgeContent", content.getDescriptor());
     }
 
+    private static MethodData resolveCompactBadgeContent(DexKitBridge dex, Method mediaTextContainer, String composer) {
+        Class<?>[] paramClasses = mediaTextContainer.getParameterTypes();
+        String[] paramNames = new String[paramClasses.length];
+        for (int i = 0; i < paramClasses.length; i++) paramNames[i] = paramClasses[i].getName();
+        MethodData container = one("mediaTextContainerData", find(dex, MethodMatcher.create()
+                .declaredClass(mediaTextContainer.getDeclaringClass().getName())
+                .name(mediaTextContainer.getName())
+                .paramTypes(paramNames)
+                .returnType("void")));
+        Map<String, MethodData> candidates = new LinkedHashMap<>();
+        for (MethodData call : container.getInvokes()) {
+            if (!call.isConstructor()) continue;
+            for (MethodData scopeMethod : call.getDeclaredClass().getMethods()) {
+                if (scopeMethod.getParamCount() != 6 || !"void".equals(scopeMethod.getReturnTypeName())
+                        || !"java.lang.String".equals(scopeMethod.getParamTypeNames().get(0))
+                        || !composer.equals(scopeMethod.getParamTypeNames().get(3))) continue;
+                for (MethodData caller : scopeMethod.getCallers()) {
+                    if (!caller.getParamTypeNames().equals(Arrays.asList("java.lang.Object", "java.lang.Object", "java.lang.Object"))
+                            || !"java.lang.Object".equals(caller.getReturnTypeName())) continue;
+                    for (MethodData invoked : caller.getInvokes()) {
+                        if (invoked.getParamCount() == 1 && "java.util.List".equals(invoked.getReturnTypeName())) {
+                            candidates.put(caller.getDescriptor(), caller);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!candidates.isEmpty()) return one("mediaBadgeContent", new ArrayList<>(candidates.values()));
+        return one("mediaBadgeContent", find(dex, MethodMatcher.create().usingNumbers(-1612190263, 168862689)));
+    }
+
     private static void fullBadge(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
-        String composer = result.mediaContentSlot.getParameterTypes()[17].getName();
-        MethodData painter = one("fullBadgePainter", find(dex, MethodMatcher.create().usingNumbers(-1585463547)));
-        if (!painter.getParamTypeNames().equals(Arrays.asList("int", composer, "int")))
+        String composer = mediaContentSlotComposerType(result.mediaContentSlot);
+        MethodData painter = resolveFullBadgePainter(dex, composer);
+        if (!matchesFullBadgePainterSignature(painter.getModifiers(), painter.getParamTypeNames(),
+                painter.getReturnTypeName(), composer))
             throw new IllegalStateException("Car icon painter shape changed");
         List<FieldData> icons = new ArrayList<>();
         for (FieldData field : painter.getDeclaredClass().getFields())
@@ -700,16 +1274,54 @@ public final class AndroidAutoResolver {
                 .declaredClass(getIcon.getReturnType().getName()).usingStrings("called getResId() on "))), loader);
         Method resourcePackage = reflective(one("iconResourcePackage", find(dex, MethodMatcher.create()
                 .declaredClass(getIcon.getReturnType().getName()).usingStrings("called getResPackage() on "))), loader);
-        List<MethodData> drawables = new ArrayList<>();
-        for (MethodData call : painter.getInvokes())
-            if (call.getReturnTypeName().equals("android.graphics.drawable.Drawable") && call.getParamCount() == 3
-                    && call.getParamTypeNames().get(1).equals("androidx.car.app.model.CarIcon")) drawables.add(call);
-        Method drawable = reflective(one("fullBadgeDrawable", drawables), loader);
+        Method drawable = reflective(one("fullBadgeDrawable", findCarIconDrawableInvokes(painter)), loader);
         result.fullBadgePainter = reflective(painter, loader);
         result.fullBadgeDrawable = drawable;
         result.fullBadgeIcon = icon; result.carIconRead = getIcon;
         result.iconResourceId = resourceId; result.iconResourcePackage = resourcePackage;
         result.diagnostics.put("fullBadgePainter", painter.getDescriptor());
+    }
+
+    private static MethodData resolveFullBadgePainter(DexKitBridge dex, String composer) {
+        Map<String, MethodData> anchored = new LinkedHashMap<>();
+        for (MethodData anchor : find(dex, MethodMatcher.create()
+                .usingStrings("No painter was provided when rendering an inline car icon."))) {
+            for (MethodData call : anchor.getInvokes()) {
+                if (isFullBadgePainter(call, composer)) anchored.put(call.getDescriptor(), call);
+            }
+        }
+        if (!anchored.isEmpty()) return one("fullBadgePainter", new ArrayList<>(anchored.values()));
+        Map<String, MethodData> structural = new LinkedHashMap<>();
+        for (MethodData drawable : find(dex, MethodMatcher.create()
+                .returnType("android.graphics.drawable.Drawable").paramCount(3))) {
+            if (!matchesCarIconDrawableSignature(drawable.getParamTypeNames(), drawable.getReturnTypeName())) continue;
+            for (MethodData caller : drawable.getCallers()) {
+                if (isFullBadgePainter(caller, composer)) structural.put(caller.getDescriptor(), caller);
+            }
+        }
+        if (!structural.isEmpty()) return one("fullBadgePainter", new ArrayList<>(structural.values()));
+        return one("fullBadgePainter", find(dex, MethodMatcher.create().usingNumbers(-1585463547)));
+    }
+
+    private static boolean isFullBadgePainter(MethodData method, String composer) {
+        if (!matchesFullBadgePainterSignature(method.getModifiers(), method.getParamTypeNames(),
+                method.getReturnTypeName(), composer)) {
+            return false;
+        }
+        ClassData owner = method.getDeclaredClass();
+        return owner != null
+                && countFieldsOfType(owner, "androidx.car.app.model.CarIcon") == 1
+                && findCarIconDrawableInvokes(method).size() == 1;
+    }
+
+    private static List<MethodData> findCarIconDrawableInvokes(MethodData method) {
+        Map<String, MethodData> drawables = new LinkedHashMap<>();
+        for (MethodData call : method.getInvokes()) {
+            if (matchesCarIconDrawableSignature(call.getParamTypeNames(), call.getReturnTypeName())) {
+                drawables.put(call.getDescriptor(), call);
+            }
+        }
+        return new ArrayList<>(drawables.values());
     }
 
     private static void expanded(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {

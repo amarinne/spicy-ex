@@ -4,6 +4,8 @@ import com.eza.spicyex.lyrics.session.LayerKind;
 
 import java.util.EnumMap;
 
+import static com.eza.spicyex.lyrics.ai.AiText.nz;
+
 /** Process-local monitor data for recent paid attempts per layer. */
 public final class AiRequestLiveState {
     public enum Phase { NONE, PREPARING, RUNNING, COMPLETE, FAILED, CANCELLED }
@@ -248,9 +250,5 @@ public final class AiRequestLiveState {
         return entry != null
                 && nz(canonicalDigest).equals(entry.canonicalDigest)
                 && nz(runId).equals(entry.runId) ? entry : null;
-    }
-
-    private static String nz(String value) {
-        return value == null ? "" : value;
     }
 }

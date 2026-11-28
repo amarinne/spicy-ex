@@ -2,7 +2,7 @@ package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.SpicyOrgAttribution;
+import com.eza.spicyex.lyrics.render.SpicyOrgAttribution;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 

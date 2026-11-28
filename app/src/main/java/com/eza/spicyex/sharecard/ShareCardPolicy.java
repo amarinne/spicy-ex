@@ -2,9 +2,9 @@ package com.eza.spicyex.sharecard;
 
 import android.content.Context;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.SpicyOrgAttribution;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
-import com.eza.spicyex.lyrics.providers.SpicyOrgAccessState;
+import com.eza.spicyex.lyrics.render.SpicyOrgAttribution;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState;
 
 /** Share cards retain response credit without exporting org lyrics as plain text. */
 final class ShareCardPolicy {

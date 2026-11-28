@@ -1,13 +1,13 @@
 package com.eza.spicyex.hooks;
 
-import static com.eza.spicyex.hooks.NativeLyricsUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
 
 import android.content.Context;
 
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
@@ -90,13 +90,13 @@ final class LyricsFetchCoordinator {
                 : null;
         String operationKey = fetchKey(track, sendToken, authorized)
                 + "|scope=" + (scope == null ? "none" : scope.key())
-                + "|spicyOrgEpoch=" + com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.epoch(context)
-                + "|orgAccessRevision=" + com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.revision(context);
+                + "|spicyOrgEpoch=" + com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context)
+                + "|orgAccessRevision=" + com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context);
         // The upgrade window follows Apple availability, never Spotify token presence: a
         // credential-free Apple request can still upgrade a native baseline, so a tokenless
         // fetch must stay open for it the same way a token-bound one does.
         boolean appleEnabled = scope != null && scope.allows(
-                com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId.APPLE);
+                com.eza.spicyex.lyrics.CatalogSource.SourceId.APPLE);
         Subscriber subscriber = subscribe(operationKey,
                 CatalogRequestIdentity.upgradeExpected(authorized != null, appleEnabled),
                 foreground, callback);
@@ -123,30 +123,30 @@ final class LyricsFetchCoordinator {
 
     /** One strict provider request shared by every picker/surface caller for this track. */
     void fetchCatalogSource(Context context, SpotifyTrack track, int generation,
-                            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId source,
+                            com.eza.spicyex.lyrics.CatalogSource.SourceId source,
                             NativeSpicyLyricsHook.LyricsResultCallback callback) {
         fetchCatalogSource(context, track, generation, source, false, true, callback);
     }
 
     void fetchCatalogSource(Context context, SpotifyTrack track, int generation,
-                            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId source,
+                            com.eza.spicyex.lyrics.CatalogSource.SourceId source,
                             boolean explicitAccessCheck, NativeSpicyLyricsHook.LyricsResultCallback callback) {
         fetchCatalogSource(context, track, generation, source, explicitAccessCheck, true, callback);
     }
 
     void fetchCatalogSource(Context context, SpotifyTrack track, int generation,
-                            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId source,
+                            com.eza.spicyex.lyrics.CatalogSource.SourceId source,
                             boolean explicitAccessCheck, boolean foreground,
                             NativeSpicyLyricsHook.LyricsResultCallback callback) {
-        com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source repositorySource =
+        com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source repositorySource =
                 repositorySource(source);
         boolean karaokeOriginalLyrics = com.eza.spicyex.lyrics.catalog.CatalogPolicy.read(context)
                 .karaokeOriginalLyrics;
         String bare = fetchTrackKey(track);
         String key = pickerKey(bare, source, karaokeOriginalLyrics);
-        if (!key.isEmpty() && source == com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId.SPICY_ORG) {
-            key += "|spicyOrgEpoch=" + com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.epoch(context)
-                    + "|orgAccessRevision=" + com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.revision(context)
+        if (!key.isEmpty() && source == com.eza.spicyex.lyrics.CatalogSource.SourceId.SPICY_ORG) {
+            key += "|spicyOrgEpoch=" + com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context)
+                    + "|orgAccessRevision=" + com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context)
                     + "|accessCheck=" + explicitAccessCheck;
         }
         if (repositorySource == null || key.isEmpty() || callback == null) {
@@ -161,7 +161,7 @@ final class LyricsFetchCoordinator {
         LyricsRepository.ResultCallback resultCallback = delivery(started);
         started.fetchFuture = NativeRuntime.LYRICS_IO.submit(() -> {
                 if (explicitAccessCheck && repositorySource
-                        == com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.SPICY)
+                        == com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.SPICY)
                     repository.fetchSpicyOrgAccessCheck(context, track, resultCallback);
                 else repository.fetchSource(context, track, generation, repositorySource,
                         karaokeOriginalLyrics, resultCallback);
@@ -220,7 +220,7 @@ final class LyricsFetchCoordinator {
     }
 
     static String pickerKey(String bareTrackId,
-                            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId source,
+                            com.eza.spicyex.lyrics.CatalogSource.SourceId source,
                             boolean karaokeOriginalLyrics) {
         String base = CatalogRequestIdentity.key(bareTrackId, source, "picker-v1",
                 CatalogRequestIdentity.authEpoch(source,
@@ -229,24 +229,24 @@ final class LyricsFetchCoordinator {
         return base + (karaokeOriginalLyrics ? "|karaoke-original" : "|karaoke-verbatim");
     }
 
-    static com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source repositorySource(
-            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId source) {
+    static com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source repositorySource(
+            com.eza.spicyex.lyrics.CatalogSource.SourceId source) {
         if (source == null) return null;
         switch (source) {
             case SPICY_ORG:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.SPICY;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.SPICY;
             case APPLE:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.APPLE_MUSIC;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.APPLE_MUSIC;
             case SPOTIFY_NATIVE:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.SPOTIFY;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.SPOTIFY;
             case AMLL:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.AMLL;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.AMLL;
             case LRCLIB:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.LRCLIB;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.LRCLIB;
             case QQ:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.QQ;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.QQ;
             case NETEASE:
-                return com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source.NETEASE;
+                return com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.NETEASE;
             default:
                 return null;
         }

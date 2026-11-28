@@ -1,9 +1,12 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.ScriptClassifier;
+
+
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 import org.junit.Test;
 

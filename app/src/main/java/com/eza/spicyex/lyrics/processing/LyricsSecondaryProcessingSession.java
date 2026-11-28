@@ -5,8 +5,8 @@ import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import android.content.Context;
 
 import com.eza.spicyex.Diagnostics;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.TranslationConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.ai.TranslationConfig;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.DerivedLayerArtifact;
 import com.eza.spicyex.lyrics.session.MeaningArtifact;
@@ -16,7 +16,7 @@ import com.eza.spicyex.lyrics.session.LayerFailure;
 import com.eza.spicyex.lyrics.session.LyricsSourcePolicy;
 import com.eza.spicyex.lyrics.ai.AiSettings;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import com.eza.spicyex.lyrics.LyricsDocument;
 
 /**

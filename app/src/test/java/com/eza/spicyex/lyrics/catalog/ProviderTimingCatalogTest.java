@@ -3,7 +3,7 @@ package com.eza.spicyex.lyrics.catalog;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.*;
+import com.eza.spicyex.lyrics.CatalogSource.*;
 import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
 import org.junit.Test;
 import java.util.Arrays;

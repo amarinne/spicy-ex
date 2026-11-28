@@ -1,11 +1,12 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import android.content.Context;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,16 +59,16 @@ public final class CatalogPolicy {
                 : LyricsSourcePreferences.enabledSourceOrder(context)) {
             SourceId mapped = sourceId(source);
             if (mapped == SourceId.SPICY_ORG
-                    && !com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.canAcquire(context)) continue;
+                    && !com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.canAcquire(context)) continue;
             if (mapped != null && !order.contains(mapped)) order.add(mapped);
         }
         return new CatalogPolicy(order, LyricsSourcePreferences.rankingMode(context)
                 == LyricsSourcePreferences.RankingMode.SOURCE_ORDER,
                 context != null && SpotifyPlusConfig.from(context)
                         .get(Settings.KARAOKE_ORIGINAL_LYRICS),
-                com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.epoch(context),
-                com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.isTerminated(context),
-                com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.revision(context));
+                com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context),
+                com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.isTerminated(context),
+                com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context));
     }
 
     public boolean enabled(SourceId source) {
@@ -88,10 +89,10 @@ public final class CatalogPolicy {
     }
 
     public boolean hasCurrentOrgAccess(Context context) {
-        synchronized (com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.class) {
-            return spicyOrgKeyEpoch == com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.epoch(context)
-                    && spicyOrgAccessRevision == com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.revision(context)
-                    && spicyOrgTerminated == com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.isTerminated(context);
+        synchronized (com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.class) {
+            return spicyOrgKeyEpoch == com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context)
+                    && spicyOrgAccessRevision == com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context)
+                    && spicyOrgTerminated == com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.isTerminated(context);
         }
     }
 

@@ -1,8 +1,10 @@
 package com.eza.spicyex.lyrics.language;
 
-import com.eza.spicyex.lyrics.session.DetectionResult;
-import com.eza.spicyex.lyrics.session.DetectionEvidence;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.lyrics.ScriptClassifier;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+import com.eza.spicyex.lyrics.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionEvidence;
+import com.eza.spicyex.xposed.platform.XpLog;
 import org.apache.tika.langdetect.charsoup.core.CharSoupModel;
 import org.apache.tika.langdetect.charsoup.core.FeatureExtractor;
 import java.util.HashMap;
@@ -27,6 +29,9 @@ final class LanguageDetectorManager {
     }
     private static final class Holder {
         static final LanguageDetectorManager INSTANCE = new LanguageDetectorManager(CharSoupHandle::new);
+        static {
+            com.eza.spicyex.lyrics.session.LyricsMemoryPressure.addReclaimer(level -> INSTANCE.trimMemory());
+        }
     }
     static LanguageDetectorManager shared() { return Holder.INSTANCE; }
 

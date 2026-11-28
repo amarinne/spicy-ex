@@ -1,19 +1,24 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
+
+
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.LyricsDisplayMode;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.processing.SpicyProcessing;
 import com.eza.spicyex.lyrics.SyllableSegment;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 import java.util.ArrayList;
 import java.util.List;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
@@ -50,7 +55,7 @@ public final class LyricsLocalRomanizer {
                 if (opts == null || isBlank(opts.chineseMode)) return "";
                 // Chinese mode changes must discard the previous plan and segment output. Otherwise
                 // an aligned row can keep displaying the prior mode before fallback resolution runs.
-                line.japaneseReading = new SpicyJapaneseChineseProcessor.JapaneseReading("", "", new ArrayList<>());
+                line.japaneseReading = new JapaneseReading("", "", new ArrayList<>());
                 line.readingRenderPlan = null;
                 line.romanizedText = "";
                 String selectedMode = opts.chineseMode
@@ -68,7 +73,7 @@ public final class LyricsLocalRomanizer {
             }
             if (doc != null && isJapaneseLine(doc, line)) {
                 line.chineseMode = "";
-                SpicyJapaneseChineseProcessor.JapaneseReading local =
+                JapaneseReading local =
                         SpicyJapaneseChineseProcessor.analyzeJapaneseLine(
                                 line.text, null, japaneseAnalysisBoundaries(line));
                 if (local != null) {
@@ -76,7 +81,7 @@ public final class LyricsLocalRomanizer {
                             && line.japaneseReading.furigana != null
                             && !line.japaneseReading.furigana.isEmpty();
                     if (hasProviderFurigana) {
-                        SpicyJapaneseChineseProcessor.JapaneseReading providerAware =
+                        JapaneseReading providerAware =
                                 SpicyJapaneseChineseProcessor.analyzeJapaneseLineWithProviderFurigana(
                                 line.text, line.japaneseReading.furigana,
                                 japaneseAnalysisBoundaries(line));
@@ -211,12 +216,6 @@ public final class LyricsLocalRomanizer {
         return isBlank(line.romanizedText) || SpicyTextDetection.hasRomanizableScript(line.romanizedText);
     }
 
-    public static boolean shouldGoogleTranslate(LyricsDocument doc, LyricsLine line) {
-        if (line == null || isBlank(line.text) || !isBlank(line.translatedText)) return false;
-        return SpicyProcessing.shouldTranslateLine(line.text, doc == null ? "" : doc.language, "en",
-                line.detection);
-    }
-
     public static String normalizeChineseMode(String mode) {
         if (mode != null && mode.toLowerCase(java.util.Locale.ROOT).endsWith("-eza")) {
             String base = mode.substring(0, mode.length() - 4);
@@ -234,7 +233,7 @@ public final class LyricsLocalRomanizer {
 
     private static String romanizeText(RomanizationOptions opts, LyricsDocument doc, String text,
             String fullText, String lineChineseMode,
-            com.eza.spicyex.lyrics.session.DetectionResult detection) {
+            com.eza.spicyex.lyrics.DetectionResult detection) {
         try {
             String language = ReadingLanguagePolicy.language(text, detection, doc == null ? "" : doc.language);
             if (SpicyTextDetection.hasCjkIdeograph(text) && language.isEmpty()) return "";
@@ -247,7 +246,7 @@ public final class LyricsLocalRomanizer {
                                 : ChineseOutputStyle.fromSetting(lineChineseMode));
             }
             if ("ja".equals(language)) {
-                SpicyJapaneseChineseProcessor.JapaneseReading local =
+                JapaneseReading local =
                         SpicyJapaneseChineseProcessor.analyzeJapaneseLine(text, null);
                 return local == null ? "" : safe(local.romaji);
             }

@@ -11,7 +11,7 @@ import android.view.animation.Interpolator;
 
 import java.util.WeakHashMap;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.settings.values.StoredValues;
 import com.eza.spicyex.settings.values.TransitionFeel;
 

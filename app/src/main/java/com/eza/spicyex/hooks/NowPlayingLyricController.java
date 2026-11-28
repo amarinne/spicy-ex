@@ -9,29 +9,29 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Choreographer;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.ArtworkLyricsOverlayView;
-import com.eza.spicyex.lyrics.LiveLyricCardView;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.ArtworkLyricsOverlayView;
+import com.eza.spicyex.lyrics.render.LiveLyricCardView;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.providers.LyricsFetchErrors;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.language.LyricsLocalRomanizer;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
-import com.eza.spicyex.lyrics.LyricsRenderConfig;
-import com.eza.spicyex.lyrics.LyricsRenderMode;
-import com.eza.spicyex.lyrics.LyricsRowViewFactory;
-import com.eza.spicyex.lyrics.ResponseCreditOutro;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
+import com.eza.spicyex.lyrics.render.LyricsRenderMode;
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.ResponseCreditOutro;
 import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
-import com.eza.spicyex.lyrics.LyricsShellLifecycle;
+import com.eza.spicyex.lyrics.render.LyricsShellLifecycle;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
@@ -135,7 +135,7 @@ final class NowPlayingLyricController {
             if (!running || snapshot == null) return;
             if (snapshot.generation != observedGeneration) observedGeneration = snapshot.generation;
             if ("no_lyrics".equals(snapshot.status) && cardDocument == null) {
-                String id = NativeLyricsUtils.trackIdFromUri(snapshot.trackUri);
+                String id = LyricUtils.trackIdFromUri(snapshot.trackUri);
                 if (id.equals(currentId)) {
                     loadingId = "";
                     failedId = id;
@@ -156,7 +156,7 @@ final class NowPlayingLyricController {
     };
 
     private void retireSessionDocument(LyricsSessionManager.Snapshot snapshot) {
-        String id = NativeLyricsUtils.trackIdFromUri(snapshot.trackUri);
+        String id = LyricUtils.trackIdFromUri(snapshot.trackUri);
         if (!id.equals(currentId)) return;
         projectionRevision.incrementAndGet();
         loadedId = "";
@@ -378,7 +378,7 @@ final class NowPlayingLyricController {
 
     private void synchronizeTrackBeforeSubscription() {
         SpotifyTrack liveTrack = hook.getCurrentTrackSafely();
-        String liveId = liveTrack == null ? "" : NativeLyricsUtils.trackIdFromUri(liveTrack.uri);
+        String liveId = liveTrack == null ? "" : LyricUtils.trackIdFromUri(liveTrack.uri);
         if (liveId.equals(currentId)) return;
         currentId = liveId;
         projectionRevision.incrementAndGet();
@@ -427,7 +427,7 @@ final class NowPlayingLyricController {
         framePlaying = hook.isPlayerActuallyPlaying();
         SpotifyTrack track = currentTrackThrottled(nowMs);
         if (track == null) return;
-        String id = NativeLyricsUtils.trackIdFromUri(track.uri);
+        String id = LyricUtils.trackIdFromUri(track.uri);
 
         evaluatePendingCanvasTransfer(id, nowMs);
 
@@ -768,9 +768,9 @@ final class NowPlayingLyricController {
     }
 
     private void acceptSessionDocument(LyricsSessionManager.Snapshot snapshot, LyricsDocument doc) {
-        String id = NativeLyricsUtils.trackIdFromUri(snapshot.trackUri);
+        String id = LyricUtils.trackIdFromUri(snapshot.trackUri);
         SpotifyTrack liveTrack = hook.getCurrentTrackSafely();
-        String liveId = liveTrack == null ? "" : NativeLyricsUtils.trackIdFromUri(liveTrack.uri);
+        String liveId = liveTrack == null ? "" : LyricUtils.trackIdFromUri(liveTrack.uri);
         if (!NowPlayingSessionGuard.matchesCurrentTrack(id, liveId, currentId)) return;
         int generation = snapshot.generation;
         final boolean replayRequired = authoritativeReplayRequired;
@@ -917,7 +917,7 @@ final class NowPlayingLyricController {
         if (!running || revision != projectionRevision.get() || generation != observedGeneration) return;
         SpotifyTrack currentTrack = hook.getCurrentTrackSafely();
         String currentTrackId = currentTrack == null ? ""
-                : NativeLyricsUtils.trackIdFromUri(currentTrack.uri);
+                : LyricUtils.trackIdFromUri(currentTrack.uri);
         if (!NowPlayingSessionGuard.matchesCurrentTrack(id, currentTrackId, currentId)) return;
         loadingId = "";
         refreshConfig();

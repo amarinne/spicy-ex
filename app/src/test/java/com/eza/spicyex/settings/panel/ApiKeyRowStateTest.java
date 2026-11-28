@@ -1,6 +1,6 @@
 package com.eza.spicyex.settings.panel;
 
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 
 
 import static org.junit.Assert.assertEquals;
@@ -9,8 +9,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-
-import com.eza.spicyex.lyrics.ai.AiCredentialStore;
+import com.eza.spicyex.settings.AiCredentialStore;
 import com.eza.spicyex.lyrics.ai.AiSettings;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 

@@ -1,5 +1,9 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsSyllableViewState;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
+
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;

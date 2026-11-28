@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.reading.ReadingModels.Boundary;
 import com.eza.spicyex.lyrics.reading.ReadingModels.BoundaryKind;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
@@ -208,7 +207,7 @@ public final class ProviderBoundaryResolver {
     }
 
     private static String normalize(String value) {
-        return LyricUtils.cleanInvisiblesPreserveEdges(
+        return CodePointRanges.cleanInvisiblesPreserveEdges(
                 Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFKC));
     }
 

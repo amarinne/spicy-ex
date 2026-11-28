@@ -17,7 +17,7 @@ import com.eza.spicyex.lyrics.catalog.CatalogPickerState;
 import com.eza.spicyex.settings.RowSyncPlan;
 import com.eza.spicyex.ui.ActionIconDrawable;
 import com.eza.spicyex.ui.PanelDialog;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -312,8 +312,8 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
         view.title.setText((row.selected ? "✓ " : "") + row.title);
         view.title.setTextColor(row.selected ? PanelDialog.COL_ACCENT : PanelDialog.COL_TITLE);
         String subtitle = row.kind == CatalogPickerModel.RowKind.SOURCE && !shown.pending && !row.stored
-                && row.sourceId == com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId.SPICY_ORG
-                && !com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore.has(activity)
+                && row.sourceId == com.eza.spicyex.lyrics.CatalogSource.SourceId.SPICY_ORG
+                && !com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.has(activity)
                 ? text(strings, "source_picker_spicy_key_required", "Add your personal client key in Settings")
                 : row.subtitle;
         view.subtitle.setText(subtitle);
@@ -542,7 +542,7 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
             final String key = CatalogPickerState.key(row);
             final String candidateId = row.candidateId;
             PanelDialog menu = new PanelDialog(activity, row.title);
-            if (row.sourceId != com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId.LOCAL) {
+            if (row.sourceId != com.eza.spicyex.lyrics.CatalogSource.SourceId.LOCAL) {
                 menu.add(menuRow(text(strings, "source_picker_reject_wrong_match",
                         "Reject wrong match"), () -> {
                     menu.dismiss();

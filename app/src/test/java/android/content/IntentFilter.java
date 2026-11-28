@@ -1,9 +1,29 @@
 package android.content;
 
-/** JVM fixture for the authenticated Auto host receiver registration. */
+import java.util.ArrayList;
+import java.util.List;
+
+/** JVM fixture for receiver registration filters. */
 public final class IntentFilter {
-    public final String action;
+    public String action;
+    public final List<String> actions = new ArrayList<>();
     public String scheme;
-    public IntentFilter(String action) { this.action = action; }
+    public final List<String> schemeSpecificParts = new ArrayList<>();
+
+    public IntentFilter() { }
+
+    public IntentFilter(String action) {
+        addAction(action);
+    }
+
+    public void addAction(String action) {
+        if (this.action == null) this.action = action;
+        actions.add(action);
+    }
+
     public void addDataScheme(String scheme) { this.scheme = scheme; }
+
+    public void addDataSchemeSpecificPart(String ssp, int type) {
+        schemeSpecificParts.add(ssp);
+    }
 }

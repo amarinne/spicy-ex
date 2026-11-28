@@ -1,7 +1,7 @@
 package com.eza.spicyex.hooks;
 
 import static com.eza.spicyex.hooks.NativeLyricsUtils.dp;
-import static com.eza.spicyex.hooks.NativeLyricsUtils.isBlank;
+import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 
 import android.app.Activity;
 import android.graphics.Rect;
@@ -14,8 +14,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import com.eza.spicyex.Diagnostics;
-import com.eza.spicyex.lyrics.ArtworkLyricsOverlayView;
-import com.eza.spicyex.lyrics.LiveLyricCardView;
+import com.eza.spicyex.lyrics.render.ArtworkLyricsOverlayView;
+import com.eza.spicyex.lyrics.render.LiveLyricCardView;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.WeakHashMap;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Owns injection and lifecycle for the now-playing live lyric card. */
 final class NowPlayingInjector {

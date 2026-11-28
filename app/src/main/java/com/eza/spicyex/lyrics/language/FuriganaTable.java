@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -60,14 +62,14 @@ final class FuriganaTable {
     }
 
     /** Segments for {@code key}, or null when the key is absent. */
-    List<SpicyJapaneseChineseProcessor.FuriganaSegment> lookup(String key) {
+    List<JapaneseReading.FuriganaSegment> lookup(String key) {
         int entry = find(key);
         if (entry < 0) return null;
         int from = entryOffset[entry];
         int to = entryOffset[entry + 1];
-        ArrayList<SpicyJapaneseChineseProcessor.FuriganaSegment> out = new ArrayList<>(to - from);
+        ArrayList<JapaneseReading.FuriganaSegment> out = new ArrayList<>(to - from);
         for (int i = from; i < to; i++) {
-            out.add(new SpicyJapaneseChineseProcessor.FuriganaSegment(
+            out.add(new JapaneseReading.FuriganaSegment(
                     spanStart[i], spanEnd[i],
                     new String(readingBlob, readingOffset[i],
                             readingOffset[i + 1] - readingOffset[i])));
@@ -125,12 +127,12 @@ final class FuriganaTable {
         private int entryCount;
         private int[] index = new int[1 << 12];
 
-        void add(String key, List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments) {
+        void add(String key, List<JapaneseReading.FuriganaSegment> segments) {
             if (key == null || key.isEmpty() || segments == null || segments.isEmpty()) return;
             // Spans are character offsets inside one word, so short is ample; an entry that
             // somehow does not fit is dropped rather than silently truncated into a wrong span.
             for (int i = 0; i < segments.size(); i++) {
-                SpicyJapaneseChineseProcessor.FuriganaSegment segment = segments.get(i);
+                JapaneseReading.FuriganaSegment segment = segments.get(i);
                 if (segment == null) return;
                 if (segment.start < 0 || segment.start > Short.MAX_VALUE) return;
                 if (segment.end < 0 || segment.end > Short.MAX_VALUE) return;
@@ -146,7 +148,7 @@ final class FuriganaTable {
             keyLength += key.length();
 
             for (int i = 0; i < segments.size(); i++) {
-                SpicyJapaneseChineseProcessor.FuriganaSegment segment = segments.get(i);
+                JapaneseReading.FuriganaSegment segment = segments.get(i);
                 String text = segment.reading;
                 readings = ensure(readings, readingLength + text.length());
                 text.getChars(0, text.length(), readings, readingLength);

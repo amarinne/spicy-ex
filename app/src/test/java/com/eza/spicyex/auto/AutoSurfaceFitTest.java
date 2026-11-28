@@ -24,7 +24,7 @@ public class AutoSurfaceFitTest {
     }
 
     @Test public void dotsFollowThreeCalculatedStepsAndStayLitInsteadOfRepeating() {
-        AppliedLine gap = com.eza.spicyex.lyrics.LyricTimeline.createAppliedDotRow(1000, 10550, false);
+        AppliedLine gap = com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(1000, 10550, false);
         assertEquals(4000, gap.words.get(0).endMs);
         assertEquals(7000, gap.words.get(1).endMs);
         assertEquals(10000, gap.words.get(2).endMs);
@@ -40,10 +40,10 @@ public class AutoSurfaceFitTest {
         assertEquals(0f, AutoSurfaceFit.dotAlpha(gap, 10550, 2), .001f);
     }
     @Test public void dotSpeedChangesWithGapLengthAndPlayheadNotWallTime() {
-        AppliedLine shortGap = com.eza.spicyex.lyrics.LyricTimeline.createAppliedDotRow(0, 6550, false);
-        AppliedLine longGap = com.eza.spicyex.lyrics.LyricTimeline.createAppliedDotRow(0, 18550, false);
+        AppliedLine shortGap = com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(0, 6550, false);
+        AppliedLine longGap = com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(0, 18550, false);
         assertTrue(AutoSurfaceFit.dotAlpha(shortGap, 1000, 0) > AutoSurfaceFit.dotAlpha(longGap, 1000, 0));
-        AppliedLine shifted = com.eza.spicyex.lyrics.LyricTimeline.createAppliedDotRow(50000, 56550, false);
+        AppliedLine shifted = com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(50000, 56550, false);
         assertEquals(AutoSurfaceFit.dotAlpha(shortGap, 1000, 0), AutoSurfaceFit.dotAlpha(shifted, 51000, 0), .001f);
     }
     @Test public void readableSentenceCapTracksContentWidthAndFontScale() {
@@ -88,7 +88,7 @@ public class AutoSurfaceFitTest {
         assertEquals("繋いだ", last.text);
         assertEquals(0, last.displayLayoutGroups.get(0).start);
         assertEquals(3, last.displayLayoutGroups.get(0).end);
-        assertSame(last.displayLayoutGroups, com.eza.spicyex.lyrics.DisplayLayoutGroup.forLine(last));
+        assertSame(last.displayLayoutGroups, com.eza.spicyex.lyrics.render.DisplayLayoutGroupPlanner.forLine(last));
         String before = AutoLyricsView.contentSignature(last);
         last.displayLayoutGroups = java.util.Collections.emptyList();
         assertNotEquals(before, AutoLyricsView.contentSignature(last));
@@ -179,7 +179,7 @@ public class AutoSurfaceFitTest {
     }
     @Test public void projectedPresetSuppressesMotionWithoutChangingOtherSurfaces() throws Exception {
         java.lang.reflect.Constructor<?> constructor = java.util.Arrays.stream(
-                com.eza.spicyex.lyrics.LyricsRenderConfig.class.getDeclaredConstructors())
+                com.eza.spicyex.lyrics.render.LyricsRenderConfig.class.getDeclaredConstructors())
                 .max(java.util.Comparator.comparingInt(java.lang.reflect.Constructor::getParameterCount)).get();
         constructor.setAccessible(true);
         Class<?>[] types = constructor.getParameterTypes(); Object[] values = new Object[types.length];
@@ -187,18 +187,18 @@ public class AutoSurfaceFitTest {
             if (types[i] == boolean.class) values[i] = true;
             else if (types[i] == int.class) values[i] = 0;
             else if (types[i] == float.class) values[i] = 1f;
-            else if (types[i] == com.eza.spicyex.lyrics.LyricsMotionConfig.class) {
-                values[i] = com.eza.spicyex.lyrics.LyricsMotionConfig.read(null);
+            else if (types[i] == com.eza.spicyex.lyrics.render.LyricsMotionConfig.class) {
+                values[i] = com.eza.spicyex.lyrics.render.LyricsMotionConfig.read(null);
             }
-            else if (types[i] == com.eza.spicyex.lyrics.TranslationConfig.class) {
-                values[i] = com.eza.spicyex.lyrics.TranslationConfig.read(null);
+            else if (types[i] == com.eza.spicyex.lyrics.ai.TranslationConfig.class) {
+                values[i] = com.eza.spicyex.lyrics.ai.TranslationConfig.read(null);
             }
             else if (types[i].isEnum()) values[i] = enumValue(types[i]);
             else values[i] = "Word lift";
         }
-        com.eza.spicyex.lyrics.LyricsRenderConfig original =
-                (com.eza.spicyex.lyrics.LyricsRenderConfig) constructor.newInstance(values);
-        com.eza.spicyex.lyrics.LyricsRenderConfig auto = original.forAndroidAuto();
+        com.eza.spicyex.lyrics.render.LyricsRenderConfig original =
+                (com.eza.spicyex.lyrics.render.LyricsRenderConfig) constructor.newInstance(values);
+        com.eza.spicyex.lyrics.render.LyricsRenderConfig auto = original.forAndroidAuto();
         assertFalse(auto.wordBounceEnabled); assertFalse(auto.appleLift); assertFalse(auto.appleStyle);
         assertFalse(auto.glowBlurEnabled); assertFalse(auto.lineBlurEnabled);
         assertTrue(auto.lineGradientEnabled); assertFalse(auto.lineSyncFillTopDown());

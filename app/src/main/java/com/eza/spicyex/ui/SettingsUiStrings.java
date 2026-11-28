@@ -157,7 +157,7 @@ public final class SettingsUiStrings {
         // (zh, enumerated last while building the language picker's native labels) won
         // for every previously built Resources and flipped dialogs to Chinese on read
         // alone. A null return fails closed into the literal fallbacks in get().
-        return com.eza.spicyex.xposed.XpRes.resourcesForLanguage(language);
+        return com.eza.spicyex.xposed.platform.XpRes.resourcesForLanguage(language);
     }
 
     private String localeName(String language) {

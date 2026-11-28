@@ -8,7 +8,7 @@ import android.view.View;
 import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.References;
 import com.eza.spicyex.SpotifyTrack;
-import com.eza.spicyex.lyrics.providers.LyricsResponseCache;
+import com.eza.spicyex.lyrics.cache.LyricsResponseCache;
 import com.eza.spicyex.ui.VsyncFrameScheduler;
 import org.json.JSONArray;
 import org.json.JSONObject;
