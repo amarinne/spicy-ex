@@ -1,8 +1,12 @@
 package com.eza.spicyex.hooks;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
+import com.eza.spicyex.lyrics.CatalogDelivery;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.catalog.*;
+import com.eza.spicyex.lyrics.processing.LyricsDetectionSession;
 import com.eza.spicyex.lyrics.session.*;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.lang.reflect.*;

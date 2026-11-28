@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.cache;
 
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -43,8 +43,8 @@ public class ReadingRenderPlanCacheTest {
                 new ReadingUnit(new TextRange(0, 1), "kimi", ReadingUnitKind.TRANSFORMED,
                         "jp-0", Collections.singletonList("s0"))), Collections.singletonList(
                 new TimedReadingUnit("s0", new TextRange(0, 1), "kimi", "jp-0")), "kimi", null);
-        SpicyJapaneseChineseProcessor.JapaneseReading stale =
-                new SpicyJapaneseChineseProcessor.JapaneseReading("君", "kun", Collections.emptyList());
+        JapaneseReading stale =
+                new JapaneseReading("君", "kun", Collections.emptyList());
 
         assertFalse(ProcessedLyricsCache.validPlanForLine(line, plan, stale));
     }

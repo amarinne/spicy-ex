@@ -1,7 +1,7 @@
 package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.io.File;
 import java.lang.reflect.Proxy;

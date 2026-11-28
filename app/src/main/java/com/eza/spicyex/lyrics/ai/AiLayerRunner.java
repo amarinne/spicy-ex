@@ -149,9 +149,10 @@ public final class AiLayerRunner {
         try {
             boolean durable = store == null || stored != null;
             boolean anyChunkFellBack = false;
+            String[] committedAddress = new String[]{""};
             for (AiPlannedChunk chunk : plan.chunks) {
                 ChunkRunResult result = runChunk(args, input, store, config, record,
-                        chunk, durable);
+                        chunk, durable, committedAddress);
                 durable = result.durable;
                 anyChunkFellBack |= result.fellBack;
                 if (result.cancelReason != null) {
@@ -220,7 +221,7 @@ public final class AiLayerRunner {
     private static ChunkRunResult runChunk(Args args, AiChunkPlanner.Input plannerInput,
                                            AiRecordStore store, AiRunConfig config,
                                            AiPaidRecord record, AiPlannedChunk chunk,
-                                           boolean durable) {
+                                           boolean durable, String[] committedAddress) {
         AiChunkRecord previous = record.chunk(chunk.id);
         if (previous != null && previous.isTerminal()) {
             if (!record.hasProvenTerminalChunk(chunk)) {
@@ -246,7 +247,8 @@ public final class AiLayerRunner {
             }
             AiChunkExecution execution;
             try {
-                execution = AiChunkRuntime.executeChunk(chunkArgs(args, chunk, previous));
+                execution = AiChunkRuntime.executeChunk(
+                        chunkArgs(args, chunk, previous, committedAddress[0]));
             } catch (AiCancelledException cancelled) {
                 return new ChunkRunResult(durable, false, null, cancelled.reason);
             }
@@ -271,6 +273,9 @@ public final class AiLayerRunner {
             } else {
                 record.putChunk(chunk.id, execution.record);
                 if (!execution.ok) return new ChunkRunResult(durable, false, execution.failure, null);
+                if (committedAddress[0].isEmpty() && !execution.committedAddress.isEmpty()) {
+                    committedAddress[0] = execution.committedAddress;
+                }
                 for (AiResponseItem item : execution.items) record.putItem(item.id, item.text);
                 boolean fellBack = !execution.fallbackRowIds.isEmpty();
                 record.status = AiPaidRecord.Status.PARTIAL;
@@ -293,7 +298,7 @@ public final class AiLayerRunner {
         boolean fellBack = false;
         for (AiPlannedChunk child : children) {
             ChunkRunResult childResult = runChunk(args, plannerInput, store, config, record, child,
-                    durable);
+                    durable, committedAddress);
             durable = childResult.durable;
             fellBack |= childResult.fellBack;
             if (childResult.cancelReason != null || childResult.failure != null) {
@@ -396,7 +401,8 @@ public final class AiLayerRunner {
     }
 
     private static AiChunkRuntime.Args chunkArgs(Args args, AiPlannedChunk chunk,
-                                                 AiChunkRecord previous) {
+                                                 AiChunkRecord previous,
+                                                 String committedAddress) {
         AiChunkRuntime.Args runtimeArgs = new AiChunkRuntime.Args();
         runtimeArgs.provider = args.provider;
         runtimeArgs.chunk = chunk;
@@ -405,6 +411,7 @@ public final class AiLayerRunner {
         runtimeArgs.previous = previous;
         runtimeArgs.wait = args.wait;
         runtimeArgs.monitor = args.monitor;
+        runtimeArgs.committedAddress = committedAddress;
         return runtimeArgs;
     }
 }

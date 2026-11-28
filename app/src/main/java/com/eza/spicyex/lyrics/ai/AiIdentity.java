@@ -2,7 +2,6 @@ package com.eza.spicyex.lyrics.ai;
 
 import com.eza.spicyex.lyrics.session.Digests;
 import com.eza.spicyex.lyrics.session.LayerKind;
-import com.eza.spicyex.lyrics.session.PaidArtifactIdentity;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

@@ -6,9 +6,9 @@ import android.content.SharedPreferences;
 
 import com.eza.spicyex.References;
 
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 /**
  * Process-wide owner of the captured Spotify access-token lifecycle (packet M2).

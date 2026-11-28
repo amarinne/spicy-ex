@@ -16,7 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.GlyphIconDrawable;
+import com.eza.spicyex.lyrics.render.GlyphIconDrawable;
 import com.eza.spicyex.ui.ActionIconDrawable;
 import com.eza.spicyex.ui.ActionIconDrawable.Kind;
 

@@ -128,8 +128,8 @@ public final class AutoPerformanceInstrumentation {
         }
         /** Diagnostic only: software glyph draw plus moving shader, excluding fitting and IPC. */
         void shaderProbe() throws ReflectiveOperationException {
-            com.eza.spicyex.lyrics.SpicyAnimatedTextView text =
-                    com.eza.spicyex.lyrics.SpicyAnimatedTextView.unstyled(view.getContext());
+            com.eza.spicyex.lyrics.render.SpicyAnimatedTextView text =
+                    com.eza.spicyex.lyrics.render.SpicyAnimatedTextView.unstyled(view.getContext());
             text.setText("Smooth"); text.setTextSize(48); text.setTextColor(android.graphics.Color.WHITE);
             int exact = android.view.View.MeasureSpec.EXACTLY;
             text.measure(android.view.View.MeasureSpec.makeMeasureSpec(240, exact),
@@ -159,8 +159,8 @@ public final class AutoPerformanceInstrumentation {
         }
         double percentile(double fraction) { return count == 0 ? 0 : intervals[Math.max(0, (int) Math.ceil(count * fraction) - 1)] / 1e6; }
         float gradientSum(android.view.View leaf) throws ReflectiveOperationException {
-            if (leaf instanceof com.eza.spicyex.lyrics.SpicyAnimatedTextView) {
-                Field field = com.eza.spicyex.lyrics.SpicyAnimatedTextView.class.getDeclaredField("gradientPosition");
+            if (leaf instanceof com.eza.spicyex.lyrics.render.SpicyAnimatedTextView) {
+                Field field = com.eza.spicyex.lyrics.render.SpicyAnimatedTextView.class.getDeclaredField("gradientPosition");
                 field.setAccessible(true); return field.getFloat(leaf);
             }
             float total = 0;

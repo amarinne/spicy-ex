@@ -1,5 +1,9 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
+import com.eza.spicyex.lyrics.reading.JapaneseReadingPolicyModels;
+
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -95,7 +99,7 @@ final class JapaneseReadingPolicyRunner {
                     if (start < 0 || token.displayEnd <= start || token.displayStart >= end) continue;
                     kana.append(token.selectedReading);
                 }
-                for (SpicyJapaneseChineseProcessor.ReadingGroup group : snapshot.groups) {
+                for (JapaneseReading.ReadingGroup group : snapshot.groups) {
                     if (start < 0 || group.end <= start || group.start >= end || group.start < start) continue;
                     if (romaji.length() > 0) romaji.append(' ');
                     romaji.append(group.romaji);

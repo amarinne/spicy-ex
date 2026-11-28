@@ -1,12 +1,15 @@
 package com.eza.spicyex.hooks;
 
+import com.eza.spicyex.lyrics.DetectionResult;
+
 import static org.junit.Assert.*;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
+import com.eza.spicyex.lyrics.ScriptClassifier;
+import com.eza.spicyex.lyrics.processing.LyricsDetectionSession;
 import com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessingSession;
 import com.eza.spicyex.lyrics.session.*;
 import com.eza.spicyex.testsupport.FakeAndroidContext;

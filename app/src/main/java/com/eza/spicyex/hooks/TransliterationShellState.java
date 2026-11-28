@@ -3,10 +3,12 @@ package com.eza.spicyex.hooks;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.values.CyrillicMode;
 import com.eza.spicyex.lyrics.LyricsDisplayMode;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.settings.SettingsReader;
 import com.eza.spicyex.settings.SettingsWriter;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * The fullscreen shell's own reading state: its show/hide flags and the last mode each language
@@ -116,9 +118,5 @@ public final class TransliterationShellState {
         if (!CyrillicMode.AUTO.storedLabel().equals(cyrillicMode)) {
             writer.put(Settings.LAST_CYRILLIC_CYCLE_MODE, cyrillicMode);
         }
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 }

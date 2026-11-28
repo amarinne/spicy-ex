@@ -26,19 +26,19 @@ public class PipAlbumArtPolicyTest {
 
     @Test
     public void pipTwoColumnNeedsLandscapeAdaptiveAndAlbumArt() {
-        assertTrue(NativeSpicyShellViewImpl.pipTwoColumnEngaged(
-                NativeSpicyShellViewImpl.PIP_LAYOUT_LANDSCAPE, true, true));
+        assertTrue(NativeSpicyShellView.pipTwoColumnEngaged(
+                NativeSpicyShellView.PIP_LAYOUT_LANDSCAPE, true, true));
         // Toggle off: lyrics-only, no metadata and no blank column.
-        assertFalse(NativeSpicyShellViewImpl.pipTwoColumnEngaged(
-                NativeSpicyShellViewImpl.PIP_LAYOUT_LANDSCAPE, true, false));
+        assertFalse(NativeSpicyShellView.pipTwoColumnEngaged(
+                NativeSpicyShellView.PIP_LAYOUT_LANDSCAPE, true, false));
         // Adaptive off still wins, even with art on.
-        assertFalse(NativeSpicyShellViewImpl.pipTwoColumnEngaged(
-                NativeSpicyShellViewImpl.PIP_LAYOUT_LANDSCAPE, false, true));
+        assertFalse(NativeSpicyShellView.pipTwoColumnEngaged(
+                NativeSpicyShellView.PIP_LAYOUT_LANDSCAPE, false, true));
         // Portrait and fullscreen shells never take the PiP column path.
-        assertFalse(NativeSpicyShellViewImpl.pipTwoColumnEngaged(
-                NativeSpicyShellViewImpl.PIP_LAYOUT_PORTRAIT, true, true));
-        assertFalse(NativeSpicyShellViewImpl.pipTwoColumnEngaged(
-                NativeSpicyShellViewImpl.PIP_LAYOUT_NONE, true, true));
+        assertFalse(NativeSpicyShellView.pipTwoColumnEngaged(
+                NativeSpicyShellView.PIP_LAYOUT_PORTRAIT, true, true));
+        assertFalse(NativeSpicyShellView.pipTwoColumnEngaged(
+                NativeSpicyShellView.PIP_LAYOUT_NONE, true, true));
     }
 
     @Test
@@ -54,9 +54,9 @@ public class PipAlbumArtPolicyTest {
     @Test
     public void fullscreenTwoColumnIgnoresThePipToggle() {
         // The fullscreen adaptive layout never consults the PiP art flag.
-        assertTrue(NativeSpicyShellViewImpl.twoColumnEngaged(800f, 400f, true));
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(800f, 400f, false));
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(400f, 860f, true));
+        assertTrue(NativeSpicyShellView.twoColumnEngaged(800f, 400f, true));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(800f, 400f, false));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(400f, 860f, true));
     }
 
     @Test

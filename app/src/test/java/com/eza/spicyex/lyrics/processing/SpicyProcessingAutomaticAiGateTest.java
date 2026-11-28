@@ -1,8 +1,8 @@
 package com.eza.spicyex.lyrics.processing;
 
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.ScriptClassifier;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 import org.junit.Test;
 

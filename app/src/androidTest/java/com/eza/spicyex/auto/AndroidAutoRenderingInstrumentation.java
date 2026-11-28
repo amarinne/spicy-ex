@@ -8,7 +8,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import com.eza.spicyex.lyrics.SpicyAnimatedTextView;
+import com.eza.spicyex.lyrics.render.SpicyAnimatedTextView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;

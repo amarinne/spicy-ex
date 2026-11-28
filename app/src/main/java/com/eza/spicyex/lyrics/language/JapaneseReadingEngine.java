@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.atilika.kuromoji.unidic.Tokenizer;
 
 import java.io.BufferedReader;
@@ -26,6 +28,13 @@ import java.util.zip.GZIPInputStream;
  */
 public final class JapaneseReadingEngine {
     private static volatile JapaneseReadingEngine shared;
+
+    static {
+        com.eza.spicyex.lyrics.session.LyricsMemoryPressure.addReclaimer(level -> {
+            JapaneseReadingEngine current = shared;
+            if (current != null) current.trimMemory();
+        });
+    }
 
     private volatile Tokenizer tokenizer;
     private volatile FuriganaTable jmdictFurigana;
@@ -164,7 +173,7 @@ public final class JapaneseReadingEngine {
             int first = line.indexOf('|');
             int second = first < 0 ? -1 : line.indexOf('|', first + 1);
             if (first <= 0 || second <= first + 1 || second >= line.length() - 1) return;
-            List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments =
+            List<JapaneseReading.FuriganaSegment> segments =
                     parseJmdictSpanSpec(line.substring(second + 1));
             if (segments.isEmpty()) return;
             // Builder.add keeps the first entry for a key.
@@ -202,8 +211,8 @@ public final class JapaneseReadingEngine {
         }
     }
 
-    static List<SpicyJapaneseChineseProcessor.FuriganaSegment> parseJmdictSpanSpec(String spec) {
-        ArrayList<SpicyJapaneseChineseProcessor.FuriganaSegment> segments = new ArrayList<>();
+    static List<JapaneseReading.FuriganaSegment> parseJmdictSpanSpec(String spec) {
+        ArrayList<JapaneseReading.FuriganaSegment> segments = new ArrayList<>();
         if (spec == null || spec.trim().isEmpty()) return segments;
         String[] parts = spec.split(";");
         for (String part : parts) {
@@ -224,7 +233,7 @@ public final class JapaneseReadingEngine {
                     end = start + 1;
                 }
                 if (start >= 0 && end > start && !reading.isEmpty()) {
-                    segments.add(new SpicyJapaneseChineseProcessor.FuriganaSegment(start, end, reading));
+                    segments.add(new JapaneseReading.FuriganaSegment(start, end, reading));
                 }
             } catch (NumberFormatException ignored) {
             }

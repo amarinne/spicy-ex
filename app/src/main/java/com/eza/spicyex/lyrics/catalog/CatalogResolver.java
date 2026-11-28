@@ -1,8 +1,8 @@
 package com.eza.spicyex.lyrics.catalog;
 
-import com.eza.spicyex.lyrics.catalog.CatalogSource.MatchMethod;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SelectionMode;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
+import com.eza.spicyex.lyrics.CatalogSource.SelectionMode;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import java.util.ArrayList;
 import java.util.Collections;

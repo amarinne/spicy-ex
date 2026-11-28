@@ -7,11 +7,11 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.lyrics.catalog.CatalogResolver.Resolution;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.MatchMethod;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SelectionMode;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.TimingLevel;
+import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SelectionMode;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.TimingLevel;
 
 import org.junit.Test;
 
@@ -42,7 +42,7 @@ public class CatalogDecisionsTest {
                 false, digest, "", "[]", new byte[0], 2, 1, NOW);
     }
 
-    static CatalogCandidate apple(String digest) {
+    public static CatalogCandidate apple(String digest) {
         return cand(SourceId.APPLE, TRACK, digest, TimingLevel.SYLLABLE, MatchMethod.EXACT_SPOTIFY_ID);
     }
 
@@ -56,7 +56,7 @@ public class CatalogDecisionsTest {
     }
 
     /** Applies a change to a state exactly as {@link CatalogStore#apply} would. */
-    static CatalogState apply(CatalogState state, CatalogChange change) {
+    public static CatalogState apply(CatalogState state, CatalogChange change) {
         if (!change.accepted) return state;
         List<CatalogCandidate> candidates = new ArrayList<>();
         for (CatalogCandidate candidate : state.candidates) {
@@ -84,7 +84,7 @@ public class CatalogDecisionsTest {
                 state.known || change.track != null);
     }
 
-    static CatalogState success(CatalogState state, CatalogPolicy policy, CatalogCandidate candidate) {
+    public static CatalogState success(CatalogState state, CatalogPolicy policy, CatalogCandidate candidate) {
         return apply(state, CatalogDecisions.providerSuccess(state, policy, candidate, null, NOW));
     }
 

@@ -39,15 +39,16 @@ public class AiHarnessEpochTest {
     }
 
     @Test
-    public void theMeaningLayerRunsAtEpochThreeAndSoundStaysLegacy() {
+    public void theMeaningLayerRunsAtEpochFourAndSoundStaysLegacy() {
         assertEquals(0, AiHarnessEpoch.LEGACY);
-        assertEquals(3, AiHarnessEpoch.MEANING);
+        assertEquals(4, AiHarnessEpoch.MEANING);
         assertEquals(AiHarnessEpoch.MEANING, AiHarnessEpoch.forLayer(LayerKind.MEANING));
         assertEquals(AiHarnessEpoch.LEGACY, AiHarnessEpoch.forLayer(LayerKind.SOUND));
         assertTrue(AiHarnessEpoch.isLegacy(0, LayerKind.MEANING));
         assertTrue("epoch-1 output is older output", AiHarnessEpoch.isLegacy(1, LayerKind.MEANING));
         assertTrue(AiHarnessEpoch.isLegacy(2, LayerKind.MEANING));
-        assertFalse(AiHarnessEpoch.isLegacy(3, LayerKind.MEANING));
+        assertTrue(AiHarnessEpoch.isLegacy(3, LayerKind.MEANING));
+        assertFalse(AiHarnessEpoch.isLegacy(4, LayerKind.MEANING));
         assertFalse("an unknown epoch is not legacy output", AiHarnessEpoch.isLegacy(-1, LayerKind.MEANING));
         assertFalse(AiHarnessEpoch.isLegacy(0, LayerKind.SOUND));
     }
@@ -128,11 +129,11 @@ public class AiHarnessEpochTest {
     public void artifactProvenanceCarriesTheEpochOnlyWhenItIsPositive() {
         assertEquals(AiIdentity.promptContractId(LayerKind.MEANING, "cfg-a"),
                 AiIdentity.artifactContractId(LayerKind.MEANING, "cfg-a", AiHarnessEpoch.LEGACY));
-        assertEquals(AiIdentity.promptContractId(LayerKind.MEANING, "cfg-a") + "|epoch=3",
+        assertEquals(AiIdentity.promptContractId(LayerKind.MEANING, "cfg-a") + "|epoch=4",
                 AiIdentity.artifactContractId(LayerKind.MEANING, "cfg-a", AiHarnessEpoch.MEANING));
         assertEquals(AiHarnessEpoch.LEGACY, AiHarnessEpoch.ofContractId("ai|schema=1|cfg=x"));
         assertEquals(AiHarnessEpoch.MEANING,
-                AiHarnessEpoch.ofContractId("ai|schema=1|cfg=x|epoch=3"));
+                AiHarnessEpoch.ofContractId("ai|schema=1|cfg=x|epoch=4"));
         assertEquals(AiHarnessEpoch.LEGACY, AiHarnessEpoch.ofContractId(null));
     }
 
@@ -178,7 +179,7 @@ public class AiHarnessEpochTest {
     @Test
     public void aPositiveEpochSurvivesTheRoundTrip() {
         String payload = AiPaidRecordCodec.encode(record(AiHarnessEpoch.MEANING));
-        assertTrue(payload.contains("\"harnessEpoch\":3"));
+        assertTrue(payload.contains("\"harnessEpoch\":4"));
         AiPaidRecord decoded = AiPaidRecordCodec.decode(payload);
         assertEquals(AiHarnessEpoch.MEANING, decoded.harnessEpoch);
     }

@@ -1,6 +1,8 @@
 package com.eza.spicyex.lyrics.language;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;

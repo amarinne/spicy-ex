@@ -2,9 +2,9 @@ package com.eza.spicyex.lyrics.catalog;
 
 import com.eza.spicyex.lyrics.catalog.CatalogLegacyImport.LegacyPick;
 import com.eza.spicyex.lyrics.catalog.CatalogResolver.Resolution;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SelectionMode;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SelectionMode;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -104,7 +104,7 @@ public final class CatalogDecisions {
         if (candidate.sourceId == SourceId.SPICY_ORG) {
             if (policy != null && policy.spicyOrgTerminated)
                 return CatalogChange.refused(render(state, policy), "org-access-terminated");
-            if (com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expiredAt(candidate.fetchedAtMs, nowMs)) {
+            if (com.eza.spicyex.lyrics.SpicyOrgPolicy.expiredAt(candidate.fetchedAtMs, nowMs)) {
                 return CatalogChange.refused(render(state, policy), "expired-org-response");
             }
             for (CatalogCandidate existing : state.candidates) {

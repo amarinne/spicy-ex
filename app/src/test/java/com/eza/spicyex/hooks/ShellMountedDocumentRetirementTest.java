@@ -4,10 +4,10 @@ import android.widget.LinearLayout;
 
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.LyricsLineViewState;
-import com.eza.spicyex.lyrics.SpicyAnimatedTextView;
+import com.eza.spicyex.lyrics.render.LyricsLineViewState;
+import com.eza.spicyex.lyrics.render.SpicyAnimatedTextView;
 import com.eza.spicyex.lyrics.ai.AiRequestFeedbackState;
-import com.eza.spicyex.lyrics.processing.LyricsSecondaryRowUpdater;
+import com.eza.spicyex.lyrics.render.LyricsSecondaryRowUpdater;
 
 import org.junit.Test;
 
@@ -126,7 +126,7 @@ public class ShellMountedDocumentRetirementTest {
     }
 
     private static final class Fixture {
-        final NativeSpicyShellViewImpl shell = allocate(NativeSpicyShellViewImpl.class);
+        final NativeSpicyShellView shell = allocate(NativeSpicyShellView.class);
         final FakeHost host = allocate(FakeHost.class);
         final List<AppliedLine> invalidated = new ArrayList<>();
 
@@ -170,7 +170,7 @@ public class ShellMountedDocumentRetirementTest {
         }
 
         void call(String name, Class<?>[] types, Object... args) throws Exception {
-            Method method = NativeSpicyShellViewImpl.class.getDeclaredMethod(name, types);
+            Method method = NativeSpicyShellView.class.getDeclaredMethod(name, types);
             method.setAccessible(true);
             method.invoke(shell, args);
         }
@@ -184,7 +184,7 @@ public class ShellMountedDocumentRetirementTest {
         }
 
         private static Field field(String name) throws Exception {
-            Field field = NativeSpicyShellViewImpl.class.getDeclaredField(name);
+            Field field = NativeSpicyShellView.class.getDeclaredField(name);
             field.setAccessible(true);
             return field;
         }

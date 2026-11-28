@@ -1,16 +1,20 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
+import com.eza.spicyex.lyrics.CatalogDelivery;
+
 import com.eza.spicyex.lyrics.LyricUtils;
 import android.content.Context;
 
+import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.MatchMethod;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.TimingLevel;
+import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.TimingLevel;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
 
@@ -73,20 +77,22 @@ public final class CatalogAdapters {
                                                   int adapterRevision, long fetchedAtMs) {
         if (source == null || doc == null || doc.lines.isEmpty()) return null;
         if (source == SourceId.SPOTIFY_NATIVE
-                && com.eza.spicyex.lyrics.providers.NativeLyricsContent.isLayoutDocument(doc)) return null;
+                && com.eza.spicyex.lyrics.NativeLyricsContent.isLayoutDocument(doc)) return null;
         String bareId = CatalogSource.bareTrackId(track == null ? "" : track.uri);
         if (bareId.isEmpty()) return null;
         CanonicalBase base;
         try {
-            base = LyricsDocumentProcessor.canonicalBaseOf(doc);
-        } catch (Throwable ignored) {
+            base = CanonicalBase.fromDocument(doc == null ? "" : doc.trackId, doc);
+        } catch (Throwable error) {
+            Diagnostics.warn("CatalogAdapters", "canonicalBase", error);
             return null;
         }
         if (base == null || base.isEmpty()) return null;
         String normalized;
         try {
             normalized = CanonicalSourceCodec.encode(doc, 1, base.digest, fetchedAtMs, "");
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            Diagnostics.warn("CatalogAdapters", "encodeCandidate", error);
             return null;
         }
         if (normalized == null || normalized.isEmpty()) return null;

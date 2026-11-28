@@ -1,5 +1,8 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
+
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -10,8 +13,8 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.FuriganaSegment;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.JapaneseReading;
+import com.eza.spicyex.lyrics.reading.JapaneseReading.FuriganaSegment;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
 
 /** Native regression checks for the shared fullscreen and Android Auto word renderer. */
 public final class TimedWordSpacingInstrumentation extends Instrumentation {
@@ -77,7 +80,7 @@ public final class TimedWordSpacingInstrumentation extends Instrumentation {
             return;
         }
         if (paidLinkageSuite) {
-            com.eza.spicyex.lyrics.session.AiLinkageMigrationInstrumentation.run(this);
+            com.eza.spicyex.lyrics.ai.AiLinkageMigrationInstrumentation.run(this);
             return;
         }
         if (unknownSuite) {

@@ -8,24 +8,24 @@ import android.os.SystemClock;
 
 import com.eza.spicyex.References;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.providers.LyricsFetchDiagnosticsState;
-import com.eza.spicyex.lyrics.LyricsRenderConfig;
+import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
 import com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessingSession;
 import com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessor;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.CanonicalBaseAdoption;
-import com.eza.spicyex.lyrics.session.CanonicalSourceCache;
-import com.eza.spicyex.lyrics.session.AIPaidArtifactCache;
+import com.eza.spicyex.lyrics.catalog.CanonicalSourceCache;
+import com.eza.spicyex.lyrics.ai.AIPaidArtifactCache;
 import com.eza.spicyex.lyrics.session.DetectionArtifact;
-import com.eza.spicyex.lyrics.session.LyricsDetectionSession;
+import com.eza.spicyex.lyrics.processing.LyricsDetectionSession;
 import com.eza.spicyex.lyrics.session.LyricsMemoryPressure;
-import com.eza.spicyex.lyrics.providers.LyricsResponseCache;
+import com.eza.spicyex.lyrics.cache.LyricsResponseCache;
 import com.eza.spicyex.lyrics.cache.CacheClearKind;
 import com.eza.spicyex.lyrics.cache.LyricCaches;
 import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
@@ -36,7 +36,7 @@ import com.eza.spicyex.lyrics.session.LayerState;
 import com.eza.spicyex.lyrics.session.LayerStatus;
 import com.eza.spicyex.lyrics.session.LegacyDocumentComposer;
 import com.eza.spicyex.lyrics.session.LyricSession;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences;
 import com.eza.spicyex.lyrics.session.MeaningArtifact;
 import com.eza.spicyex.lyrics.providers.NativeLyricsSource;
 import com.eza.spicyex.lyrics.catalog.AcquisitionPlanner;
@@ -46,7 +46,7 @@ import com.eza.spicyex.lyrics.catalog.CatalogDecisions;
 import com.eza.spicyex.lyrics.catalog.CatalogPickerModel;
 import com.eza.spicyex.lyrics.catalog.CatalogPolicy;
 import com.eza.spicyex.lyrics.catalog.CatalogResolver;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.eza.spicyex.lyrics.catalog.CatalogState;
 import com.eza.spicyex.lyrics.catalog.CatalogStore;
 import com.eza.spicyex.lyrics.catalog.LyricsCatalog;
@@ -237,7 +237,7 @@ final class LyricsSessionManager {
         context.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(prefetchSettingListener);
         updatePrefetchDemand();
-        com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.addListener(() -> handler.post(() -> {
+        com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.addListener(() -> handler.post(() -> {
             if (orgAccessBlocked(document)) {
                 retireDisplayedBase(true, policy.generation(), "org-access-terminated");
             }
@@ -404,7 +404,7 @@ final class LyricsSessionManager {
         queueHeadAttempted = true;
         upcoming = new LyricsSessionManager(hook, fetchCoordinator, context, this);
         upcoming.adoptTrack(queueHead);
-        com.eza.spicyex.xposed.XpLog.log("[SpotifyPlusPrefetch] started");
+        com.eza.spicyex.xposed.platform.XpLog.log("[SpotifyPlusPrefetch] started");
     }
 
     private boolean stillQueuedFor(LyricsSessionManager worker) {
@@ -430,7 +430,7 @@ final class LyricsSessionManager {
     private void prepareWhenSettled() {
         if (preparingUpcoming || document == null || !isSettledForPrefetch()
                 || orgAccessBlocked(document)
-                || com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) {
+                || com.eza.spicyex.lyrics.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) {
             return;
         }
         preparingUpcoming = true;
@@ -483,12 +483,12 @@ final class LyricsSessionManager {
                 if (!reused.contains(LayerKind.SOUND)) document.romanizationPending = soundPending;
                 if (!reused.contains(LayerKind.MEANING)) document.translationPending = meaningPending;
                 publishProcessed(document, policy.generation());
-                com.eza.spicyex.xposed.XpLog.log("[SpotifyPlusPrefetch] reused=" + reused
+                com.eza.spicyex.xposed.platform.XpLog.log("[SpotifyPlusPrefetch] reused=" + reused
                         + " inFlight=" + joinedUpcomingLayers);
             }
         }
         if (reused.isEmpty()) {
-            com.eza.spicyex.xposed.XpLog.log("[SpotifyPlusPrefetch] use live pipeline reason="
+            com.eza.spicyex.xposed.platform.XpLog.log("[SpotifyPlusPrefetch] use live pipeline reason="
                     + (mismatch.isEmpty() ? "no-usable-layers" : mismatch));
         }
         if (joinedUpcomingLayers.isEmpty()) stopUpcoming(false);
@@ -746,7 +746,7 @@ final class LyricsSessionManager {
     private void maybeFetch() {
         if (foreground != null && (preparingUpcoming || !foreground.stillQueuedFor(this))) return;
         if (orgAccessBlocked(document)
-                || com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) {
+                || com.eza.spicyex.lyrics.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) {
             retireDisplayedBase(true, policy.generation(), "spicy-org-expired");
             loadedPolicy = null;
             reconcileSources();
@@ -1195,7 +1195,7 @@ final class LyricsSessionManager {
         NativeRuntime.LYRICS_IO.execute(() -> {
             com.eza.spicyex.lyrics.catalog.CatalogCandidate candidate;
             try {
-                candidate = com.eza.spicyex.lyrics.catalog.LocalLyricsImport.read(current,
+                candidate = com.eza.spicyex.lyrics.providers.LocalLyricsImport.read(current,
                         context.getContentResolver().openInputStream(file), System.currentTimeMillis());
             } catch (Exception error) {
                 completeCatalogAction(completion, false, "Could not read a supported TTML file (maximum 4 MiB)");
@@ -2123,7 +2123,7 @@ final class LyricsSessionManager {
     private LyricsDocument publishedProjection(LyricsDocument value) {
         if (value == null) return null;
         if (orgAccessBlocked(value)) return null;
-        if (com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expires(value, System.currentTimeMillis())) return null;
+        if (com.eza.spicyex.lyrics.SpicyOrgPolicy.expires(value, System.currentTimeMillis())) return null;
         LyricsDocument composed;
         try {
             composed = session == null || canonicalSource == null ? LyricsDocument.copyOf(value)
@@ -2139,8 +2139,8 @@ final class LyricsSessionManager {
     }
 
     private boolean orgAccessBlocked(LyricsDocument value) {
-        return com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.isRestricted(value)
-                && com.eza.spicyex.lyrics.providers.SpicyOrgAccessState.isTerminated(context);
+        return com.eza.spicyex.lyrics.SpicyOrgPolicy.isRestricted(value)
+                && com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.isTerminated(context);
     }
 
     private List<RequestRecord> takeRequests(int generation) {

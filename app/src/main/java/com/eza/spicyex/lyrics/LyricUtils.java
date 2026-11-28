@@ -1,7 +1,29 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.reading.CodePointRanges;
+
+import java.util.Locale;
+import java.util.regex.Pattern;
+
 /** Shared tiny helpers used across the lyrics + hook code (consolidated from per-file copies). */
 public final class LyricUtils {
+    // Endpoints can change brackets, padding, token spacing, and Unicode whitespace in markers.
+    private static final String MARKER_SPACE = "[\\s\\p{Z}\\uFEFF]*";
+    private static final String MARKER_TOKEN = "[SＳ]" + MARKER_SPACE + "[PＰ]"
+            + MARKER_SPACE + "[XＸ]" + MARKER_SPACE + "[_＿\\-‐‑‒–—]?" + MARKER_SPACE;
+    private static final String MARKER_PREFIX = "[\\[［【〖〔]" + MARKER_SPACE
+            + "(?:[\\[［【〖〔]" + MARKER_SPACE + ")?" + MARKER_TOKEN;
+    private static final String MARKER_END = MARKER_SPACE + "[\\]］】〗〕]?"
+            + MARKER_SPACE + "[\\]］】〗〕]?";
+    public static final Pattern BATCH_MARKER_PATTERN = Pattern.compile(
+            MARKER_PREFIX + "([0-9０-９]{1,4})(?![0-9０-９])" + MARKER_END,
+            Pattern.CASE_INSENSITIVE);
+    // Unreadable numbers and lost opening brackets cannot be assigned safely to any row.
+    private static final Pattern MARKER_RESIDUE_PATTERN = Pattern.compile(
+            MARKER_PREFIX + "[0-9０-９零〇一二三四五六七八九十百千]*" + MARKER_END
+                    + "|" + MARKER_TOKEN + "[0-9０-９]+" + MARKER_SPACE + "[\\]］】〗〕]",
+            Pattern.CASE_INSENSITIVE);
+
     private LyricUtils() {
     }
 
@@ -23,12 +45,81 @@ public final class LyricUtils {
 
     /** Remove invisible markers without destroying timing-span edge whitespace. */
     public static String cleanInvisiblesPreserveEdges(String value) {
-        if (value == null) return "";
-        return value
-                .replace("\u200B", "")
-                .replace("\uFEFF", "")
-                .replace('\u00A0', ' ')
-                .replaceAll("[ \t]{2,}", " ");
+        return CodePointRanges.cleanInvisiblesPreserveEdges(value);
+    }
+
+    /** Reject wire-marker residue rather than guessing which row a contaminated value belongs to. */
+    public static boolean hasMarkerResidue(String text) {
+        return text != null && MARKER_RESIDUE_PATTERN.matcher(text).find();
+    }
+
+    /** Reject wire text rather than guessing which row a contaminated value belongs to. */
+    public static String sanitizeTranslation(String text) {
+        return text == null || MARKER_RESIDUE_PATTERN.matcher(text).find() ? "" : text.trim();
+    }
+
+    /** Normalize an ISO-639-1/2/3 tag, locale tag, or English language name to lower-case ISO-2. */
+    public static String toIso2(String sourceLang) {
+        String source = safe(sourceLang).trim().replace('_', '-').toLowerCase(Locale.ROOT);
+        if (source.length() == 2) return source;
+        if (source.length() > 2 && source.charAt(2) == '-') return source.substring(0, 2);
+        switch (source) {
+            case "english": return "en";
+            case "spanish": return "es";
+            case "french": return "fr";
+            case "german": return "de";
+            case "italian": return "it";
+            case "portuguese": return "pt";
+            case "japanese": return "ja";
+            case "korean": return "ko";
+            case "chinese": return "zh";
+            case "eng": return "en";
+            case "spa": return "es";
+            case "fra":
+            case "fre": return "fr";
+            case "deu":
+            case "ger": return "de";
+            case "ita": return "it";
+            case "por": return "pt";
+            case "nld":
+            case "dut": return "nl";
+            case "pol": return "pl";
+            case "swe": return "sv";
+            case "dan": return "da";
+            case "nor": return "no";
+            case "fin": return "fi";
+            case "tur": return "tr";
+            case "ind": return "id";
+            case "msa":
+            case "may": return "ms";
+            case "vie": return "vi";
+            case "rus": return "ru";
+            case "ukr": return "uk";
+            case "bul": return "bg";
+            case "srp": return "sr";
+            case "mkd": return "mk";
+            case "bel": return "be";
+            case "ell":
+            case "gre": return "el";
+            case "hin": return "hi";
+            case "pan":
+            case "pun": return "pa";
+            case "ben": return "bn";
+            case "mar": return "mr";
+            case "tam": return "ta";
+            case "tel": return "te";
+            case "urd": return "ur";
+            case "guj": return "gu";
+            case "kan": return "kn";
+            case "mal": return "ml";
+            case "jpn": return "ja";
+            case "kor": return "ko";
+            case "cmn":
+            case "yue":
+            case "zho":
+            case "chi": return "zh";
+            default: return source;
+        }
     }
 
     /** Extract the bare track id from a Spotify "spotify:track:ID" URI; "" if not a track URI. */

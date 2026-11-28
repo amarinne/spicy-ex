@@ -2,7 +2,7 @@ package com.eza.spicyex.auto;
 
 import android.os.Bundle;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.values.SecondaryTextMode;
 import com.eza.spicyex.settings.values.StoredValues;
 

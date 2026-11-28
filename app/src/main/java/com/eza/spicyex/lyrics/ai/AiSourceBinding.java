@@ -1,7 +1,7 @@
 package com.eza.spicyex.lyrics.ai;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 
 /** Source provenance only. A routed provider never changes the acquisition retention policy. */

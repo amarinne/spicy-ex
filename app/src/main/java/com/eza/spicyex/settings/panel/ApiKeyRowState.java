@@ -1,6 +1,5 @@
 package com.eza.spicyex.settings.panel;
-
-import com.eza.spicyex.lyrics.ai.AiCredentialStore;
+import com.eza.spicyex.settings.AiCredentialStore;
 import com.eza.spicyex.lyrics.ai.AiSettings;
 
 /**

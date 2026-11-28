@@ -174,7 +174,7 @@ public class AutoRepeatedLineTest {
     }
 
     private static float gradient(AppliedLine line, long position) throws Exception {
-        Class<?> planner = Class.forName("com.eza.spicyex.lyrics.SentenceGradientPlanner");
+        Class<?> planner = Class.forName("com.eza.spicyex.lyrics.render.SentenceGradientPlanner");
         Method method = planner.getDeclaredMethod("gradientPosition", AppliedLine.class, long.class);
         method.setAccessible(true);
         return (Float) method.invoke(null, line, position);

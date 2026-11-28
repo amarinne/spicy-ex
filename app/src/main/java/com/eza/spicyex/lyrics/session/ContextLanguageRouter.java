@@ -1,7 +1,10 @@
 package com.eza.spicyex.lyrics.session;
 
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
-import com.eza.spicyex.lyrics.processing.SpicyProcessing;
+import com.eza.spicyex.lyrics.DetectionEvidence;
+import com.eza.spicyex.lyrics.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionStatus;
+import com.eza.spicyex.lyrics.LyricUtils;
+import com.eza.spicyex.lyrics.ScriptClassifier;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -93,7 +96,7 @@ public final class ContextLanguageRouter {
         String after = anchor(base, evidence, index, 1, ScriptClassifier.ScriptClass.CHINESE);
         if (!before.isEmpty() && before.equals(after)) return before;
 
-        String hint = SpicyProcessing.toIso2(base.language);
+        String hint = LyricUtils.toIso2(base.language);
         if (("ja".equals(hint) || "zh".equals(hint))
                 && (hint.equals(before) && after.isEmpty()
                     || hint.equals(after) && before.isEmpty())) {

@@ -8,8 +8,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.Display;
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -40,25 +40,28 @@ public final class AndroidAutoPrototype {
     private static volatile Bundle hostStatus = new Bundle();
     private static AndroidAutoResolver.Results symbols = new AndroidAutoResolver.Results();
     private static final AutoHookInstallation installation = new AutoHookInstallation();
-    private static volatile boolean sharedCoreInstalled, compactInstalled, fullInstalled;
+    private static volatile boolean sharedCoreInstalled, compactInstalled, fullInstalled, symbolCacheHit;
     private static long modernWeatherCalls, legacyWeatherCalls, modernWeatherEmissions, legacyWeatherEmissions;
     private static long modernWeatherErrors, legacyWeatherErrors;
     private static String lastWeatherError = "";
     private static boolean started;
     private static int weatherCallersDeoptimized;
     private static long weatherCalls, mediaCalls, contentCalls, artSuppressed;
-    private static volatile long connectionWeatherEmissions;
+    private static volatile long connectionWeatherEmissions, connectionWeatherObserved;
+    private static volatile WeakReference<Object> observedWeatherScope = new WeakReference<>(null);
+    private static long weatherReadySinceMs;
     private static long weatherDispatchCalls;
     private static boolean weatherInstalled, weatherDeoptimized;
     private static final List<WeakReference<Object>> weatherOwners =
             new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile long installCompletedAtMs, firstWeatherCallAtMs, firstWeatherDispatchAtMs;
-    private static Object weatherFactory, playerFactory, fullFactory, update, lyricSlot, lyricTextSlot, emptySlot, unit;
+    private static volatile Object weatherFactory, playerFactory, fullFactory, update, lyricSlot, lyricTextSlot, emptySlot, unit;
     private static Object weatherSizeObserver, weatherObserverCheck;
     private static AutoWeatherSizeObserver weatherObserverAttachment;
     private static long weatherSizeErrors;
     private static String lastWeatherSizeError = "";
     private static Object compactInteraction;
+    private static Object compactHorizontalAlignment;
     private static float compactWidth;
     private static float fullContentHeightDp;
     private static final ThreadLocal<Boolean> compactFocusDepth = new ThreadLocal<>();
@@ -89,39 +92,64 @@ public final class AndroidAutoPrototype {
     public static synchronized void install(Context context, ClassLoader loader) {
         if (started || !android.app.Application.getProcessName().endsWith(":projection")) return;
         started = true;
+        int temperatureId = context.getResources().getIdentifier("temperature_unavailable", "string", context.getPackageName());
+        explicitBadgeId = context.getResources().getIdentifier("gs_explicit_fill1_vd_theme_24", "drawable", context.getPackageName());
+        java.io.File cacheFile = AutoSymbolCache.cacheFile(context);
+        String cacheIdentity = AutoSymbolCache.identity(context, temperatureId, explicitBadgeId);
+        // Warm startup: re-hydrate validated symbols synchronously in Application.attach so every
+        // hook (including weatherFactory) is live before the host composes its first dashboard frame.
+        long cacheStarted = android.os.SystemClock.elapsedRealtime();
+        AndroidAutoResolver.Results cached = AndroidAutoResolver.loadCached(cacheFile, cacheIdentity, loader);
+        if (cached != null) {
+            symbolCacheHit = true;
+            symbols = cached;
+            XpLog.log("[SpicyAuto] symbol cache hit in "
+                    + (android.os.SystemClock.elapsedRealtime() - cacheStarted) + "ms");
+            installResolvedStages(context);
+            return;
+        }
+        // Cold startup (first launch after a Gearhead or resolver update): scan off the main thread
+        // and persist validated symbols so subsequent launches take the synchronous warm path.
         new Thread(() -> {
-            sharedCoreInstalled = installStage("shared-core", () -> {
-                int id = context.getResources().getIdentifier("temperature_unavailable", "string", context.getPackageName());
-                explicitBadgeId = context.getResources().getIdentifier("gs_explicit_fill1_vd_theme_24", "drawable", context.getPackageName());
-                symbols = AndroidAutoResolver.resolve(context.getApplicationInfo().sourceDir, loader, id, explicitBadgeId,
-                        AndroidAutoPrototype::installWeatherEarly);
-                XpLog.log("[SpicyAuto] discovery " + symbols.diagnostics);
-                if (symbols.androidViewEmitter == null || symbols.androidViewNoOp == null
-                        || symbols.emptyModifier == null || symbols.currentScope == null
-                        || symbols.markScopeUsed == null || symbols.invalidateScope == null
-                        || symbols.mediaComposeEntry == null || symbols.mediaModelDump == null
-                        || symbols.mediaObservableRead == null || symbols.mediaModelGetters.length == 0)
-                    throw new IllegalStateException("Shared Compose/Spotify owner prerequisites unresolved");
-                Class<?> function = symbols.androidViewEmitter.getParameterTypes()[0];
-                Method invoke = function.getMethod("invoke", Object.class);
-                unit = invoke.invoke(symbols.androidViewNoOp, new Object[]{null});
-                weatherFactory = factory(function, "weather");
-                playerFactory = factory(function, "player");
-                fullFactory = factory(function, "player-full");
-                update = callback(function, args -> {
-                    Bundle s = state;
-                    if (wantsLyrics()) ((AutoLyricsView) args[0]).update(s);
-                    return unit;
-                });
-                XpHooks.hookBefore(symbols.mediaComposeEntry, "auto:media-owner", p -> {
-                    rememberScope(p.args[p.args.length - 4]);
-                    mediaCalls++;
-                    Class<?> type = symbols.mediaModelDump.getDeclaringClass();
-                    for (Object arg : p.args) if (type.isInstance(arg)) mediaModel = new WeakReference<>(arg);
-                });
+            symbols = AndroidAutoResolver.resolve(context.getApplicationInfo().sourceDir, loader,
+                    temperatureId, explicitBadgeId, cacheFile, cacheIdentity,
+                    AndroidAutoPrototype::installWeatherEarly);
+            installResolvedStages(context);
+        }, "SpicyAutoDiscovery").start();
+    }
+
+    private static void installResolvedStages(Context context) {
+        XpLog.log("[SpicyAuto] discovery " + symbols.diagnostics);
+        sharedCoreInstalled = installStage("shared-core", () -> {
+            if (symbols.androidViewEmitter == null || symbols.androidViewNoOp == null
+                    || symbols.emptyModifier == null || symbols.currentScope == null
+                    || symbols.markScopeUsed == null || symbols.invalidateScope == null
+                    || symbols.mediaComposeEntry == null || symbols.mediaModelDump == null
+                    || symbols.mediaObservableRead == null || symbols.mediaModelGetters.length == 0)
+                throw new IllegalStateException("Shared Compose/Spotify owner prerequisites unresolved");
+            Class<?> function = symbols.androidViewEmitter.getParameterTypes()[0];
+            Method invoke = function.getMethod("invoke", Object.class);
+            unit = invoke.invoke(symbols.androidViewNoOp, new Object[]{null});
+            weatherFactory = factory(function, "weather");
+            playerFactory = factory(function, "player");
+            fullFactory = factory(function, "player-full");
+            update = callback(function, args -> {
+                Bundle s = state;
+                if (wantsLyrics()) ((AutoLyricsView) args[0]).update(s);
+                return unit;
             });
-            if (sharedCoreInstalled) {
-                installStage("navigation", () -> {
+            XpHooks.hookBefore(symbols.mediaComposeEntry, "auto:media-owner", p -> {
+                rememberScope(p.args[p.args.length - 4]);
+                mediaCalls++;
+                Class<?> type = symbols.mediaModelDump.getDeclaringClass();
+                for (Object arg : p.args) if (type.isInstance(arg)) mediaModel = new WeakReference<>(arg);
+            });
+        });
+        if (sharedCoreInstalled) {
+            // On warm starts, sharedCoreInstalled and weatherFactory are already live right here,
+            // so installing weather immediately captures the very first native frame directly.
+            if (!weatherInstalled) installWeatherEarly(symbols);
+            installStage("navigation", () -> {
                     if (symbols.dashboardCardsRead == null || symbols.dashboardLayout == null) throw new IllegalStateException("navigation unresolved");
                     XpHooks.hookBefore(symbols.dashboardLayout, "auto:dashboard-layout", p -> {
                         rememberWeatherOwner(p.args[6]);
@@ -261,11 +289,17 @@ public final class AndroidAutoPrototype {
                     });
                 });
                 compactInstalled = installStage("compact-slot", () -> {
+                    boolean hasHorizontalAlignment = symbols.mediaContentSlot != null
+                            && AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(symbols.mediaContentSlot.getParameterCount());
                     if (symbols.mediaContentSlot == null || symbols.mediaTextContainer == null
                             || symbols.mediaWrapHeightModifier == null || symbols.fillContentModifier == null
                             || symbols.columnWeightModifier == null || symbols.zeroMediaPadding == null
-                            || symbols.mediaTextAlignment == null || symbols.mediaArtwork == null)
+                            || symbols.mediaTextAlignment == null || symbols.mediaArtwork == null
+                            || (hasHorizontalAlignment && symbols.mediaHorizontalAlignment == null))
                         throw new IllegalStateException("Compact-player slot unresolved");
+                    int composerIndex = AndroidAutoResolver.mediaContentSlotComposerIndex(symbols.mediaContentSlot);
+                    int changed0Index = composerIndex + 1;
+                    int defaultMaskIndex = composerIndex + 3;
                     Class<?> slotType = symbols.mediaContentSlot.getParameterTypes()[0];
                     emptySlot = callback(slotType, args -> unit);
                     lyricTextSlot = callback(slotType, args -> {
@@ -277,9 +311,12 @@ public final class AndroidAutoPrototype {
                     });
                     lyricSlot = callback(slotType, args -> {
                         // Reuse native metadata focus inside the bounded artwork space.
+                        Object horizontalAlignment = compactHorizontalAlignment != null
+                                ? compactHorizontalAlignment : symbols.mediaHorizontalAlignment;
                         symbols.mediaTextContainer.invoke(null, lyricTextSlot, emptySlot, compactInteraction, compactWidth,
                                 symbols.fillContentModifier.invoke(null, symbols.emptyModifier, 1.0f), true,
-                                symbols.zeroMediaPadding, null, null, false, symbols.mediaTextAlignment, args[1], 0, 0, 128 | 256);
+                                symbols.zeroMediaPadding, null, horizontalAlignment, false, symbols.mediaTextAlignment, args[1],
+                                0, 0, AndroidAutoResolver.mediaTextContainerDefaultMask(horizontalAlignment));
                         return unit;
                     });
                     XpHooks.hook(symbols.mediaTextContainer, "auto:metadata-space", p -> {
@@ -294,23 +331,27 @@ public final class AndroidAutoPrototype {
                         if (compactFocusDepth.get() != null) p.args[2] = false;
                     });
                     XpHooks.hookBefore(symbols.mediaContentSlot, "auto:content-slot", p -> {
-                        rememberScope(p.args[17]);
+                        rememberScope(p.args[composerIndex]);
                         float width = (Float) p.args[5];
                         if (width != compactWidth) surfaceReadiness.layoutChanged("player");
                         compactWidth = width;
                         if (compactInstalled && !surfaceReady("player") && nativeAlpha < 1f && isSpotifySelected()) {
                             p.args[12] = nativeFadeModifier(p.args[12]);
-                            p.args[20] = ((Integer) p.args[20]) & ~4096;
+                            p.args[defaultMaskIndex] = ((Integer) p.args[defaultMaskIndex]) & ~4096;
                         }
                         if (!compactInstalled || !surfaceReady("player") || !isSpotifySelected() || weatherVisible()) return;
                         contentCalls++;
                         compactInteraction = p.args[3];
+                        if (hasHorizontalAlignment) {
+                            Object alignment = p.args[17];
+                            compactHorizontalAlignment = alignment != null ? alignment : symbols.mediaHorizontalAlignment;
+                        }
                         // Use the native weighted artwork space. The text-only branch is
                         // measured with unbounded height and collapses an AndroidView to padding.
                         p.args[0] = emptySlot;
                         p.args[1] = emptySlot;
                         p.args[2] = lyricSlot;
-                        p.args[18] = ((Integer) p.args[18]) & ~0x3fe;
+                        p.args[changed0Index] = ((Integer) p.args[changed0Index]) & ~0x3fe;
                     });
                 });
                 installStage("compact-background", () -> {
@@ -331,8 +372,8 @@ public final class AndroidAutoPrototype {
                             if (!compactInstalled || !isSpotifySelected() || weatherVisible()) alpha = 1f;
                             else if (!surfaceReady("player")) alpha = nativeAlpha;
                             if (backgroundFadeSamples.length() < 200) backgroundFadeSamples += alpha + ",";
-                            p.args[1] = symbols.graphicsLayer.invoke(null, p.args[1], 0f, 0f, alpha,
-                                    0f, 0f, null, false, 0, 131067);
+                            p.args[1] = symbols.graphicsLayer.invoke(null, AndroidAutoResolver.graphicsLayerArgs(
+                                    symbols.graphicsLayer.getParameterCount(), p.args[1], alpha));
                             artSuppressed++;
                         });
                     } else XpHooks.hookBefore(symbols.mediaArtwork, "auto:background-art", p -> {
@@ -340,9 +381,6 @@ public final class AndroidAutoPrototype {
                         if (compactInstalled && surfaceReady("player") && isSpotifySelected() && !weatherVisible()) { artSuppressed++; p.setResult(null); }
                     });
                 });
-                // The weather hook usually installs from the resolver callback, before the
-                // unrelated families delay it. Retry here if that earlier stage failed.
-                if (!weatherInstalled) installWeatherEarly(symbols);
             }
             installCompletedAtMs = android.os.SystemClock.elapsedRealtime();
             if (symbols.compositionSlots != null && sharedCoreInstalled
@@ -353,7 +391,8 @@ public final class AndroidAutoPrototype {
                 for (WeakReference<Object> ref : weatherOwners) weatherBootstrap.remember(ref.get());
             }
             XpLog.log("[SpicyAuto] install complete after "
-                    + (installCompletedAtMs - android.os.Process.getStartElapsedRealtime()) + "ms");
+                    + (installCompletedAtMs - android.os.Process.getStartElapsedRealtime()) + "ms"
+                    + " cache=" + (symbolCacheHit ? "hit" : "miss"));
             if (!sharedCoreInstalled || (!weatherInstalled && !compactInstalled && !fullInstalled)) return;
             AutoPrototypeClient client = new AutoPrototypeClient(context);
             java.util.concurrent.ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
@@ -410,7 +449,6 @@ public final class AndroidAutoPrototype {
                 displays.registerDisplayListener(connection, main);
                 connection.onDisplayChanged(Display.DEFAULT_DISPLAY);
             });
-        }, "SpicyAutoDiscovery").start();
     }
 
     /**
@@ -486,10 +524,14 @@ public final class AndroidAutoPrototype {
             if (legacy) legacyWeatherCalls++; else modernWeatherCalls++;
             try {
                 rememberWeatherOwner(p.args[composerIndex]);
-                // The hook installs before the shared Compose core finishes resolving. Until the
-                // factory exists the module cannot emit, so the native card must draw instead.
-                if (weatherFactory == null || update == null) return;
-                rememberScope(p.args[composerIndex]);
+                // On cold startup the weather hook can install before the shared Compose core
+                // finishes resolving. Until sharedCoreInstalled is live, let the native card draw.
+                if (!sharedCoreInstalled || weatherFactory == null || update == null) return;
+                Object scope = rememberScope(p.args[composerIndex]);
+                if (scope != null) {
+                    observedWeatherScope = new WeakReference<>(scope);
+                    connectionWeatherObserved++;
+                }
                 if (symbols.weatherSizeModifier != null) {
                     if (weatherSizeObserver == null) {
                         weatherObserverAttachment = new AutoWeatherSizeObserver(symbols.weatherModifierAll,
@@ -574,12 +616,13 @@ public final class AndroidAutoPrototype {
     private static void emit(Object factory, Object modifier, Object composer) throws Exception {
         symbols.androidViewEmitter.invoke(null, factory, modifier == null ? symbols.emptyModifier : modifier, update, composer, 0, 0);
     }
-    private static void rememberScope(Object composer) throws Exception {
+    private static Object rememberScope(Object composer) throws Exception {
         Object scope = symbols.currentScope.invoke(composer);
-        if (scope == null) return;
+        if (scope == null) return null;
         symbols.markScopeUsed.invoke(scope);
-        for (WeakReference<Object> ref : scopes) if (ref.get() == scope) return;
+        for (WeakReference<Object> ref : scopes) if (ref.get() == scope) return scope;
         scopes.add(new WeakReference<>(scope));
+        return scope;
     }
     private static void recompose() {
         for (int i = scopes.size() - 1; i >= 0; i--) {
@@ -592,6 +635,9 @@ public final class AndroidAutoPrototype {
     /** A new car connection starts a fresh, bounded recovery chance. */
     private static void onConnection() {
         connectionWeatherEmissions = 0;
+        connectionWeatherObserved = 0;
+        observedWeatherScope = new WeakReference<>(null);
+        weatherReadySinceMs = 0;
         AutoCompositionRecovery bootstrap = weatherBootstrap;
         if (bootstrap != null) bootstrap.reset();
     }
@@ -617,8 +663,9 @@ public final class AndroidAutoPrototype {
     }
     private static Object nativeFadeModifier(Object modifier) throws Exception {
         if (symbols.graphicsLayer == null) return modifier;
-        return symbols.graphicsLayer.invoke(null, modifier == null ? symbols.emptyModifier : modifier,
-                0f, 0f, nativeAlpha, 0f, 0f, null, false, 0, 131067);
+        return symbols.graphicsLayer.invoke(null, AndroidAutoResolver.graphicsLayerArgs(
+                symbols.graphicsLayer.getParameterCount(),
+                modifier == null ? symbols.emptyModifier : modifier, nativeAlpha));
     }
     private static boolean wantsLyrics() {
         Bundle s = state;
@@ -718,12 +765,10 @@ public final class AndroidAutoPrototype {
         main.removeCallbacks(releaseFrame);
         if (artworkRelease.running()) main.postDelayed(releaseFrame, 32);
         boolean active = ready(), weather = weatherVisible(), fullActive = fullReady(), playerActive = surfaceReady("player");
-        AutoCompositionRecovery bootstrap = weatherBootstrap;
-        if (bootstrap != null && connectionWeatherEmissions == 0 && active && spotify) {
-            long before = bootstrap.compositions;
-            bootstrap.recover();
-            if (bootstrap.compositions != before) XpLog.log("[SpicyAuto] weather bootstrap compositions="
-                    + bootstrap.compositions + " scopeInvalidations=" + bootstrap.scopes + " errors=" + bootstrap.errors);
+        if (active && spotify && connectionWeatherEmissions == 0) {
+            if (weatherReadySinceMs == 0) weatherReadySinceMs = now;
+        } else {
+            weatherReadySinceMs = 0;
         }
         boolean compactEntering = compactArtwork.update(playerActive, spotify, weather);
         boolean weatherReadyChanged = surfaceReadiness.changed("weather", AutoLyricsView.sampleKey(sample), active);
@@ -754,9 +799,20 @@ public final class AndroidAutoPrototype {
             recompose();
         }
         if (artworkRelease.running() || wasReleasing) recompose();
+        // Run the full slot-table recovery pass only as a cold-start or missed-scope fallback,
+        // after targeted recomposition has had its turn.
+        AutoCompositionRecovery bootstrap = weatherBootstrap;
+        if (bootstrap != null && AutoPrototypePolicy.shouldRecoverWeather(
+                active, spotify, connectionWeatherEmissions, observedWeatherScope.get() != null, weatherReadySinceMs, now)) {
+            long before = bootstrap.compositions;
+            bootstrap.recover();
+            if (bootstrap.compositions != before) XpLog.log("[SpicyAuto] weather bootstrap compositions="
+                    + bootstrap.compositions + " scopeInvalidations=" + bootstrap.scopes + " errors=" + bootstrap.errors);
+        }
         Bundle status = new Bundle();
         status.putString("process", android.app.Application.getProcessName());
         status.putString("hostBuild", com.eza.spicyex.BuildStamp.FULL);
+        status.putBoolean("symbolCacheHit", symbolCacheHit);
         status.putBoolean("sharedCoreInstalled", sharedCoreInstalled);
         status.putBoolean("compactInstalled", compactInstalled);
         status.putBoolean("fullInstalled", fullInstalled);
@@ -782,6 +838,7 @@ public final class AndroidAutoPrototype {
         status.putLong("weatherDispatchCalls", weatherDispatchCalls);
         status.putLong("firstWeatherDispatchAgeMs", firstWeatherDispatchAtMs == 0 ? -1 : now - firstWeatherDispatchAtMs);
         status.putLong("connectionWeatherEmissions", connectionWeatherEmissions);
+        status.putLong("connectionWeatherObserved", connectionWeatherObserved);
         status.putInt("weatherOwners", weatherOwners.size());
         status.putBoolean("weatherBootstrapResolved", bootstrap != null);
         status.putLong("weatherBootstrapCompositions", bootstrap == null ? 0 : bootstrap.compositions);

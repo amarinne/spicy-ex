@@ -1,15 +1,16 @@
 package com.eza.spicyex.hooks;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.DisplayLayoutGroup;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.SyllableSegment;
-import com.eza.spicyex.lyrics.SpicyOrgAttribution;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.render.SpicyOrgAttribution;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.session.Digests;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
 import com.eza.spicyex.lyrics.reading.CodePointRanges;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.google.gson.JsonArray;
@@ -78,7 +79,7 @@ final class SpicyLyricBridgeDocumentSerializer {
             JsonArray furigana = new JsonArray();
             if (com.eza.spicyex.lyrics.LyricsDisplayMode.isJapaneseLine(row)
                     && row.japaneseReading != null && row.japaneseReading.furigana != null) {
-                for (SpicyJapaneseChineseProcessor.FuriganaSegment segment : row.japaneseReading.furigana) {
+                for (JapaneseReading.FuriganaSegment segment : row.japaneseReading.furigana) {
                     if (segment == null || segment.reading == null || segment.reading.trim().isEmpty()) continue;
                     JsonObject ruby = new JsonObject();
                     ruby.addProperty("start", Math.max(0, segment.start));
@@ -90,7 +91,7 @@ final class SpicyLyricBridgeDocumentSerializer {
             encoded.add("furigana", furigana);
 
             JsonArray layoutGroups = new JsonArray();
-            for (DisplayLayoutGroup group : DisplayLayoutGroup.forLine(
+            for (DisplayLayoutGroup group : com.eza.spicyex.lyrics.render.DisplayLayoutGroupPlanner.forLine(
                     com.eza.spicyex.lyrics.language.ReadingLanguagePolicy.layoutLanguage(row), row.text, row.japaneseReading)) {
                 if (group == null || group.end <= group.start) continue;
                 JsonObject layout = new JsonObject();

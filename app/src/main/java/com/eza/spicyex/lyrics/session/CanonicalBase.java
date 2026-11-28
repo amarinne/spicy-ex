@@ -86,7 +86,7 @@ public final class CanonicalBase {
         }
         return new CanonicalBase(trackUri, document.trackId, document.language, document.provider,
                 document.fetchSource, document.type, document.durationMs, rows,
-                com.eza.spicyex.lyrics.catalog.CatalogSource.upstream(document));
+                com.eza.spicyex.lyrics.SpicyOrgPolicy.upstreamSource(document));
     }
 
     public boolean isEmpty() {

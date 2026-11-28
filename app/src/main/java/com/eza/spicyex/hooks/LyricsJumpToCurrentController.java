@@ -19,8 +19,8 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.eza.spicyex.ui.SettingsUiStrings;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.LyricsTextFactory;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.settings.values.ChipPosition;
 import com.eza.spicyex.settings.values.ChipStyle;
 import com.eza.spicyex.settings.values.FollowChipIcon;

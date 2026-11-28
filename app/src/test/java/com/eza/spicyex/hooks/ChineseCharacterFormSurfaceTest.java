@@ -1,15 +1,15 @@
 package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
+import com.eza.spicyex.lyrics.ScriptClassifier;
+import com.eza.spicyex.lyrics.DetectionResult;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 
 import org.junit.Test;
 

@@ -2,7 +2,7 @@ package com.eza.spicyex.lyrics.language;
 
 
 import com.eza.spicyex.lyrics.language.ChineseCharacterConverter;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
 
 import org.junit.Test;
 

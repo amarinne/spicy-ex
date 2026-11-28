@@ -234,7 +234,7 @@ public final class AiContract {
      */
     public static final long MAX_CALL_DEADLINE_MS = 600_000L;
     /** A provider key past this is a pasted document, not a key. Refuse it at the input. */
-    public static final int MAX_CREDENTIAL_BYTES = 512;
+    public static final int MAX_CREDENTIAL_BYTES = com.eza.spicyex.settings.AiCredentialStore.MAX_CREDENTIAL_BYTES;
 
     /** Accepted Sound target orthographies. Anything else is not a target the validator knows. */
     public static final String ORTHOGRAPHY_LATIN = "Latin";
@@ -291,8 +291,17 @@ public final class AiContract {
     public static final String SYSTEM_PROMPT = "You translate song lyrics. The user message "
             + "gives song details, the target language, optional instructions, and numbered "
             + "lyric lines.\n"
-            + "Reply with the translation only: one line per number, written as the number, a "
-            + "period, a space, and the translated line, in the same order. Write nothing else.\n"
+            + "When lines carry a layout voice tag such as (A), (B), or (BG), use it only to "
+            + "track speaker turns across the song. Never invent singer gender or identity from "
+            + "a tag, and never include any voice tag in your output.\n"
+            + "Decide speaker, addressee, and target-language address forms for the whole song "
+            + "before line 1, following source grammar > voice turn > lyric persona pronoun > "
+            + "track performer only when the text is neutral > target song default. When a "
+            + "committed address line is provided, keep it consistent.\n"
+            + "Before line 1, write one unnumbered line starting with Address: naming the chosen "
+            + "speaker/addressee forms in the target language (under 20 words). Then reply with "
+            + "the translation only: one line per number, written as the number, a period, a "
+            + "space, and the translated line, in the same order. Write nothing else.\n"
             + "Each translated line carries only the meaning of its own source line. When a "
             + "sentence continues across lines, translate each part where it is, even as a "
             + "fragment.\n"

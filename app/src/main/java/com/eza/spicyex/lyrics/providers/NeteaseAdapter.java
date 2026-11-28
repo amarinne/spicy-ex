@@ -10,7 +10,7 @@ import com.eza.spicyex.lyrics.Json;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.catalog.CatalogAdapters;
 import com.eza.spicyex.lyrics.catalog.ProviderFailure;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

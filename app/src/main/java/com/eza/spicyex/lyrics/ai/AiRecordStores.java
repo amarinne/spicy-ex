@@ -2,7 +2,7 @@ package com.eza.spicyex.lyrics.ai;
 
 import android.content.Context;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 
 import java.util.function.Function;
 

@@ -1,9 +1,9 @@
 package com.eza.spicyex.hooks;
 
 import static com.eza.spicyex.hooks.NativeLyricsUtils.dp;
-import static com.eza.spicyex.hooks.NativeLyricsUtils.isBlank;
-import static com.eza.spicyex.hooks.NativeLyricsUtils.safe;
-import static com.eza.spicyex.hooks.NativeLyricsUtils.trackIdFromUri;
+import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -24,7 +24,7 @@ import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.R;
 import com.eza.spicyex.References;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 
 import java.util.ArrayDeque;
@@ -34,9 +34,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
 
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
 
 /** Owns Spotify activity takeover, entry injection, keepalive, and native shell root mount. */
 final class LyricsActivityTakeoverHook {

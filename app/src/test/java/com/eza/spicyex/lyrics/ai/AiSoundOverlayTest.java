@@ -10,7 +10,7 @@ import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TimedReadingUnit;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 import com.eza.spicyex.lyrics.session.SoundEntry;
 
 import org.junit.Test;

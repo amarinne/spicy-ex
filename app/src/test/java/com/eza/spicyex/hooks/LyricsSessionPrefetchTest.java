@@ -1,6 +1,6 @@
 package com.eza.spicyex.hooks;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessingSession;
@@ -11,7 +11,7 @@ import com.eza.spicyex.lyrics.session.LayerKind;
 import com.eza.spicyex.lyrics.session.LayerProvenance;
 import com.eza.spicyex.lyrics.session.LayerStatus;
 import com.eza.spicyex.lyrics.session.LyricSession;
-import com.eza.spicyex.lyrics.session.LyricsDetectionSession;
+import com.eza.spicyex.lyrics.processing.LyricsDetectionSession;
 import com.eza.spicyex.lyrics.session.MeaningArtifact;
 import com.eza.spicyex.lyrics.session.MeaningEntry;
 import com.eza.spicyex.testsupport.FakeAndroidContext;

@@ -1,5 +1,9 @@
 package com.eza.spicyex.diagnostics;
 
+
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore;
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticEventBuffer;
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticReportContract;
 import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageInfo;
@@ -11,7 +15,7 @@ import com.eza.spicyex.BuildStamp;
 import com.eza.spicyex.CurrentLyricState;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.lyrics.providers.LyricsFetchDiagnosticsState;
 import com.eza.spicyex.lyrics.ai.AiEndpoint;
 import com.eza.spicyex.lyrics.session.LayerKind;
@@ -24,7 +28,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonElement;
 
 import java.time.Instant;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Maps allowlisted Spotify-process state to the shared product-neutral intake envelope. */
 public final class SpicyDiagnosticReportFactory {
@@ -323,7 +327,7 @@ public final class SpicyDiagnosticReportFactory {
     /** Gathers the live AI state for {@link #aiBlock}; thin on purpose and untestable off-device. */
     private static JsonObject aiDiagnostics(Context context, SettingsStore settings) {
         com.eza.spicyex.lyrics.ai.AiSettings ai = new com.eza.spicyex.lyrics.ai.AiSettings(
-                settings, com.eza.spicyex.lyrics.ai.AiCredentialStore.create(context));
+                settings, com.eza.spicyex.settings.AiCredentialStore.create(context));
         com.eza.spicyex.lyrics.ai.AiModelProbe.Result lastProbe =
                 com.eza.spicyex.lyrics.ai.AiLastProbe.get();
         String durableToken = ai.lastProbeFailureToken();

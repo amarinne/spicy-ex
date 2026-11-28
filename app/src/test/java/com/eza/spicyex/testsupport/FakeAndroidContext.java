@@ -77,8 +77,29 @@ public final class FakeAndroidContext extends ContextWrapper {
 
     /** Registered host receivers, including the sender permission required by the platform. */
     public final List<android.content.BroadcastReceiver> receivers = new ArrayList<>();
+    public final List<android.content.IntentFilter> receiverFilters = new ArrayList<>();
+    public final List<Integer> receiverFlags = new ArrayList<>();
     public String receiverPermission;
     public RuntimeException receiverRegistrationError;
+    public final List<String> grantedUriPermissions = new ArrayList<>();
+    public final Set<String> failingGrantPackages = new HashSet<>();
+
+    @Override public void grantUriPermission(String toPackage, android.net.Uri uri, int modeFlags) {
+        if (failingGrantPackages.contains(toPackage)) {
+            throw new SecurityException("grant failed for " + toPackage);
+        }
+        grantedUriPermissions.add(toPackage + "|" + uri + "|" + modeFlags);
+    }
+
+    @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver receiver,
+            android.content.IntentFilter filter) {
+        return registerReceiver(receiver, filter, null, null, -1);
+    }
+
+    @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver receiver,
+            android.content.IntentFilter filter, int flags) {
+        return registerReceiver(receiver, filter, null, null, flags);
+    }
 
     @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver receiver,
             android.content.IntentFilter filter, String permission, android.os.Handler scheduler) {
@@ -89,6 +110,8 @@ public final class FakeAndroidContext extends ContextWrapper {
             android.content.IntentFilter filter, String permission, android.os.Handler scheduler, int flags) {
         if (receiverRegistrationError != null) throw receiverRegistrationError;
         receivers.add(receiver);
+        receiverFilters.add(filter);
+        receiverFlags.add(flags);
         receiverPermission = permission;
         return null;
     }

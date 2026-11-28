@@ -15,18 +15,18 @@ public class LandscapeLayoutRulesTest {
     @Test
     public void twoColumnNeedsAdaptiveWideLandscape() {
         // Landscape phones.
-        assertTrue(NativeSpicyShellViewImpl.twoColumnEngaged(800f, 400f, true));
-        assertTrue(NativeSpicyShellViewImpl.twoColumnEngaged(480f, 400f, true));
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(476f, 400f, true));
+        assertTrue(NativeSpicyShellView.twoColumnEngaged(800f, 400f, true));
+        assertTrue(NativeSpicyShellView.twoColumnEngaged(480f, 400f, true));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(476f, 400f, true));
         // Portrait phones stay stacked.
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(400f, 860f, true));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(400f, 860f, true));
         // Unfolded foldables are near-square and large: two columns either way round.
-        assertTrue(NativeSpicyShellViewImpl.twoColumnEngaged(840f, 900f, true));
-        assertTrue(NativeSpicyShellViewImpl.twoColumnEngaged(900f, 840f, true));
+        assertTrue(NativeSpicyShellView.twoColumnEngaged(840f, 900f, true));
+        assertTrue(NativeSpicyShellView.twoColumnEngaged(900f, 840f, true));
         // Tall tablets in portrait stay stacked.
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(800f, 1280f, true));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(800f, 1280f, true));
         // The setting still turns it off.
-        assertFalse(NativeSpicyShellViewImpl.twoColumnEngaged(800f, 400f, false));
+        assertFalse(NativeSpicyShellView.twoColumnEngaged(800f, 400f, false));
     }
 
     @Test
@@ -61,14 +61,14 @@ public class LandscapeLayoutRulesTest {
     public void landscapeHonoursExplicitFocusAndCentresAuto() {
         float d = 0.0001f;
         // Auto: centred in landscape even with line-slide on; raised in portrait with it on.
-        assertEquals(0.5f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, true, true), d);
-        assertEquals(0.28f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, false, true), d);
-        assertEquals(0.5f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, false, false), d);
+        assertEquals(0.5f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, true, true), d);
+        assertEquals(0.28f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, false, true), d);
+        assertEquals(0.5f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.AUTO, 50, false, false), d);
         // Explicit choices hold in landscape too.
-        assertEquals(0.28f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.TOP, 50, true, false), d);
-        assertEquals(0.72f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.BOTTOM, 50, true, false), d);
-        assertEquals(0.35f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.CUSTOM, 35, true, false), d);
-        assertEquals(1f, NativeSpicyShellViewImpl.focusAnchorFraction(LyricsFocusPosition.CUSTOM, 140, true, false), d);
+        assertEquals(0.28f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.TOP, 50, true, false), d);
+        assertEquals(0.72f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.BOTTOM, 50, true, false), d);
+        assertEquals(0.35f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.CUSTOM, 35, true, false), d);
+        assertEquals(1f, NativeSpicyShellView.focusAnchorFraction(LyricsFocusPosition.CUSTOM, 140, true, false), d);
     }
 
     @Test
@@ -127,7 +127,7 @@ public class LandscapeLayoutRulesTest {
         // Scroll: [100, 900], Rail: [800, 20, 850, 220] (width 50, height 200 -> vertical rail)
         // Overlaps scroll view horizontally. Near edge is railLeft = 800.
         // Expected rightPad: (900 - 800) + 12 = 112, leftPad: 0.
-        int[] pads = NativeSpicyShellViewImpl.railClearancePx(100, 900, 800, 20, 850, 220, gapPx, fallbackPx);
+        int[] pads = NativeSpicyShellView.railClearancePx(100, 900, 800, 20, 850, 220, gapPx, fallbackPx);
         assertEquals(0, pads[0]);
         assertEquals(112, pads[1]);
     }
@@ -139,7 +139,7 @@ public class LandscapeLayoutRulesTest {
         // Scroll: [100, 900], Rail: [150, 20, 200, 220] (width 50, height 200 -> vertical rail on left in RTL)
         // Overlaps scroll view horizontally. Near edge is railRight = 200.
         // Expected leftPad: (200 - 100) + 12 = 112, rightPad: 0.
-        int[] pads = NativeSpicyShellViewImpl.railClearancePx(100, 900, 150, 20, 200, 220, gapPx, fallbackPx);
+        int[] pads = NativeSpicyShellView.railClearancePx(100, 900, 150, 20, 200, 220, gapPx, fallbackPx);
         assertEquals(112, pads[0]);
         assertEquals(0, pads[1]);
     }
@@ -149,12 +149,12 @@ public class LandscapeLayoutRulesTest {
         int gapPx = 12;
         int fallbackPx = 60;
         // Horizontal row (height 40 <= width 200) on right side: falls back to fixed right padding
-        int[] padsRight = NativeSpicyShellViewImpl.railClearancePx(100, 900, 650, 20, 850, 60, gapPx, fallbackPx);
+        int[] padsRight = NativeSpicyShellView.railClearancePx(100, 900, 650, 20, 850, 60, gapPx, fallbackPx);
         assertEquals(0, padsRight[0]);
         assertEquals(fallbackPx, padsRight[1]);
 
         // Horizontal row on left side: falls back to fixed left padding
-        int[] padsLeft = NativeSpicyShellViewImpl.railClearancePx(100, 900, 150, 20, 350, 60, gapPx, fallbackPx);
+        int[] padsLeft = NativeSpicyShellView.railClearancePx(100, 900, 150, 20, 350, 60, gapPx, fallbackPx);
         assertEquals(fallbackPx, padsLeft[0]);
         assertEquals(0, padsLeft[1]);
     }
@@ -164,12 +164,12 @@ public class LandscapeLayoutRulesTest {
         int gapPx = 12;
         int fallbackPx = 60;
         // Rail completely to the right of scroll view (railLeft >= scrollRight)
-        int[] padsRight = NativeSpicyShellViewImpl.railClearancePx(100, 500, 600, 20, 650, 220, gapPx, fallbackPx);
+        int[] padsRight = NativeSpicyShellView.railClearancePx(100, 500, 600, 20, 650, 220, gapPx, fallbackPx);
         assertEquals(0, padsRight[0]);
         assertEquals(fallbackPx, padsRight[1]);
 
         // Rail completely to the left of scroll view (railRight <= scrollLeft)
-        int[] padsLeft = NativeSpicyShellViewImpl.railClearancePx(500, 900, 100, 20, 150, 220, gapPx, fallbackPx);
+        int[] padsLeft = NativeSpicyShellView.railClearancePx(500, 900, 100, 20, 150, 220, gapPx, fallbackPx);
         assertEquals(fallbackPx, padsLeft[0]);
         assertEquals(0, padsLeft[1]);
     }
@@ -179,12 +179,12 @@ public class LandscapeLayoutRulesTest {
         int gapPx = 12;
         int fallbackPx = 60;
         // Zero dimensions / unmeasured
-        int[] padsZero = NativeSpicyShellViewImpl.railClearancePx(100, 900, 0, 0, 0, 0, gapPx, fallbackPx);
+        int[] padsZero = NativeSpicyShellView.railClearancePx(100, 900, 0, 0, 0, 0, gapPx, fallbackPx);
         assertEquals(0, padsZero[0]);
         assertEquals(fallbackPx, padsZero[1]);
 
         // Invalid / inverted dimensions
-        int[] padsInvalid = NativeSpicyShellViewImpl.railClearancePx(100, 900, 500, 50, 500, 20, gapPx, fallbackPx);
+        int[] padsInvalid = NativeSpicyShellView.railClearancePx(100, 900, 500, 50, 500, 20, gapPx, fallbackPx);
         assertEquals(0, padsInvalid[0]);
         assertEquals(fallbackPx, padsInvalid[1]);
     }

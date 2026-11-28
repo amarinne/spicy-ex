@@ -1,9 +1,11 @@
 package com.eza.spicyex.lyrics.catalog;
 
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SelectionMode;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.SelectionMode;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import java.util.Objects;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * What a track renders: Auto with the persisted automatic winner, or one manual pick. The stable
@@ -20,12 +22,12 @@ public final class CatalogSelection {
 
     public CatalogSelection(String trackId, SelectionMode mode, String candidateId,
                             SourceId sourceId, String providerItemId, String lastAcceptedDigest) {
-        this.trackId = nz(trackId);
+        this.trackId = safe(trackId);
         this.mode = mode == null ? SelectionMode.AUTO : mode;
-        this.candidateId = nz(candidateId);
+        this.candidateId = safe(candidateId);
         this.sourceId = sourceId;
-        this.providerItemId = nz(providerItemId);
-        this.lastAcceptedDigest = nz(lastAcceptedDigest);
+        this.providerItemId = safe(providerItemId);
+        this.lastAcceptedDigest = safe(lastAcceptedDigest);
     }
 
     public static CatalogSelection auto(String trackId) {
@@ -42,9 +44,5 @@ public final class CatalogSelection {
 
     @Override public int hashCode() {
         return Objects.hash(trackId, mode, candidateId, sourceId, providerItemId, lastAcceptedDigest);
-    }
-
-    private static String nz(String value) {
-        return value == null ? "" : value;
     }
 }

@@ -9,9 +9,9 @@ import static org.junit.Assert.assertTrue;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.MatchMethod;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import org.junit.Test;
 

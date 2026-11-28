@@ -2,7 +2,7 @@ package com.eza.spicyex.hooks;
 
 import android.content.Intent;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;

@@ -1,14 +1,16 @@
 package com.eza.spicyex.lyrics.processing;
 
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
 
 import java.util.ArrayList;
 import java.util.List;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * Main-thread patch for derived-layer changes computed off-thread.
@@ -79,7 +81,7 @@ public final class LyricsProcessingPatch {
         private final int index;
         private String romanizedText;
         private String translatedText;
-        private SpicyJapaneseChineseProcessor.JapaneseReading japaneseReading;
+        private JapaneseReading japaneseReading;
         private String chineseMode;
         private List<String> syllableRomanizedText;
         private RenderPlan readingRenderPlan;
@@ -113,9 +115,5 @@ public final class LyricsProcessingPatch {
                 }
             }
         }
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 }

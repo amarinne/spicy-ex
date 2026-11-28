@@ -1,11 +1,11 @@
 package com.eza.spicyex.auto;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.providers.SpicyOrgPolicy;
+import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 
 /** Response credit uses the current document and its original retention clock. */
 public final class AutoResponseCredit {
-    public static final long OUTRO_VISIBLE_MS = com.eza.spicyex.lyrics.ResponseCreditOutro.VISIBLE_MS;
+    public static final long OUTRO_VISIBLE_MS = com.eza.spicyex.lyrics.render.ResponseCreditOutro.VISIBLE_MS;
     private AutoResponseCredit() { }
 
     public static boolean documentAllowed(LyricsDocument document, long nowMs) {
@@ -17,14 +17,14 @@ public final class AutoResponseCredit {
     }
 
     public static boolean outro(boolean synced, long lastVocalEndMs, long positionMs, boolean hasCredit) {
-        return com.eza.spicyex.lyrics.ResponseCreditOutro.outro(synced, lastVocalEndMs, positionMs, hasCredit);
+        return com.eza.spicyex.lyrics.render.ResponseCreditOutro.outro(synced, lastVocalEndMs, positionMs, hasCredit);
     }
 
     /** The bounded credit episode, including its hold and visible window. */
     public static boolean outroWindow(boolean synced, long lastVocalEndMs, long positionMs, boolean hasCredit) {
-        long start = lastVocalEndMs + com.eza.spicyex.lyrics.ResponseCreditOutro.HOLD_MS;
+        long start = lastVocalEndMs + com.eza.spicyex.lyrics.render.ResponseCreditOutro.HOLD_MS;
         return hasCredit && synced && lastVocalEndMs > 0 && positionMs >= start
-                && positionMs < start + com.eza.spicyex.lyrics.ResponseCreditOutro.VISIBLE_MS;
+                && positionMs < start + com.eza.spicyex.lyrics.render.ResponseCreditOutro.VISIBLE_MS;
     }
 
     public static boolean hasCredit(String writers, java.util.List<String> labels) {
@@ -43,5 +43,5 @@ public final class AutoResponseCredit {
     }
 
     /** One host-owned clock survives packet refreshes and view replacement for an outro episode. */
-    public static final class Window extends com.eza.spicyex.lyrics.ResponseCreditOutro.Window { }
+    public static final class Window extends com.eza.spicyex.lyrics.render.ResponseCreditOutro.Window { }
 }

@@ -4,8 +4,6 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.ContextWrapper;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.LyricsShellSettings;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import org.junit.Test;

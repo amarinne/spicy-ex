@@ -42,7 +42,7 @@ public class LyricsSessionRestoreLayerTest {
                         new okhttp3.OkHttpClient(), null, null, null, null, null, 1);
         com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessingSession processing =
                 new com.eza.spicyex.lyrics.processing.LyricsSecondaryProcessingSession(context,
-                        com.eza.spicyex.SpotifyPlusConfig.from(context), processor, 1, "test");
+                        com.eza.spicyex.settings.SpotifyPlusConfig.from(context), processor, 1, "test");
         LyricsSessionManager manager = new LyricsSessionManager(context, null, processing,
                 null, () -> 0L);
         LyricsDocument input = new LyricsDocument();

@@ -342,22 +342,43 @@ public final class AiHarnessModelComparisonTool {
         final String name, lang, target;
         final LayerKind layer;
         final boolean refinement;
+        final AiLyricContext context;
         final List<LabRow> rows = new ArrayList<>();
 
         LabFixture(String name, String lang, String target, LayerKind layer,
                    boolean refinement) {
+            this(name, lang, target, layer, refinement, AiLyricContext.EMPTY);
+        }
+
+        LabFixture(String name, String lang, String target, LayerKind layer,
+                   boolean refinement, AiLyricContext context) {
             this.name = name; this.lang = lang; this.target = target; this.layer = layer;
-            this.refinement = refinement;
+            this.refinement = refinement; this.context = AiLyricContext.normalize(context);
         }
     }
 
-    /** Raw usage JSON of the last successful wire response, for reasoning-token extraction. */
+    /** Per-call wire telemetry and raw usage JSON for reasoning-token and stream extraction. */
     static final class RawUsage {
         JsonObject usage;
+        int wireCalls;
+        boolean streamed;
+        long firstEventMs = -1L;
+        long firstContentMs = -1L;
+        long lastContentMs = -1L;
+
+        void reset() {
+            usage = null;
+            wireCalls = 0;
+            streamed = false;
+            firstEventMs = -1L;
+            firstContentMs = -1L;
+            lastContentMs = -1L;
+        }
     }
 
     static final class LabCallLog {
         final List<JsonObject> calls = new ArrayList<>();
+        final List<String> reasoningTraces = new ArrayList<>();
         final Map<String, String> rowFailures = new LinkedHashMap<>();
         int wireCalls;
         boolean stopped;
@@ -474,7 +495,8 @@ public final class AiHarnessModelComparisonTool {
             throw new IllegalArgumentException("fixture lang must be a short tag");
         }
         boolean refinement = value.has("refine") && value.get("refine").getAsBoolean();
-        LabFixture fixture = new LabFixture(name, lang, target, layer, refinement);
+        AiLyricContext context = readLabContext(value);
+        LabFixture fixture = new LabFixture(name, lang, target, layer, refinement, context);
         JsonArray rows = value.has("rows") ? value.getAsJsonArray("rows")
                 : value.has("items") ? value.getAsJsonArray("items") : null;
         if (rows == null || rows.size() == 0) {
@@ -518,6 +540,28 @@ public final class AiHarnessModelComparisonTool {
         return fixture;
     }
 
+    private static AiLyricContext readLabContext(JsonObject fixture) {
+        JsonObject source = fixture.has("context") && fixture.get("context").isJsonObject()
+                ? fixture.getAsJsonObject("context") : fixture;
+        String title = labString(source, "title", null);
+        String album = labString(source, "album", null);
+        List<String> artists = new ArrayList<>();
+        if (source.has("artists") && !source.get("artists").isJsonNull()) {
+            JsonElement element = source.get("artists");
+            if (element.isJsonArray()) {
+                for (JsonElement entry : element.getAsJsonArray()) {
+                    if (entry != null && entry.isJsonPrimitive()) artists.add(entry.getAsString());
+                }
+            } else if (element.isJsonPrimitive()) {
+                artists.add(element.getAsString());
+            }
+        } else {
+            String single = labString(source, "artist", null);
+            if (single != null) artists.add(single);
+        }
+        return new AiLyricContext(title, artists, album);
+    }
+
     private static String labString(JsonObject object, String key, String fallback) {
         if (!object.has(key) || object.get(key).isJsonNull()) return fallback;
         return object.get(key).getAsString();
@@ -551,12 +595,14 @@ public final class AiHarnessModelComparisonTool {
         identity.targetLang = fixture.target;
         identity.instructions = options.instructions;
         identity.promptVersion = promptVersion;
+        identity.harnessEpoch = AiHarnessEpoch.forLayer(fixture.layer);
         return AiIdentity.buildConfigId(identity);
     }
 
     private static AiProviderConfig labProviderConfig(LabFixture fixture, LabOptions options,
                                                      int promptVersion) {
-        AiModelDescriptor descriptor = new AiModelDescriptor(options.model, "", 32768, 8192,
+        AiModelDescriptor descriptor = new AiModelDescriptor(options.model, "",
+                AiContract.MAX_REQUEST_BYTES, AiContract.MAX_CONFIGURED_OUTPUT_TOKENS,
                 Collections.singletonList("chat.completions"));
         AiProviderConfig config = new AiProviderConfig(fixture.layer,
                 options.live ? options.endpoint : "https://example.invalid/v1",
@@ -591,6 +637,12 @@ public final class AiHarnessModelComparisonTool {
         @Override
         public AiProviderResult generateChunk(AiProviderRequest request, AiProviderConfig config,
                                              AiSignal signal) {
+            return generateChunk(request, config, signal, null);
+        }
+
+        @Override
+        public AiProviderResult generateChunk(AiProviderRequest request, AiProviderConfig config,
+                                             AiSignal signal, StreamListener listener) {
             if (maxCalls > 0 && log.calls.size() >= maxCalls) {
                 log.stopped = true;
                 log.stopReason = "max_calls";
@@ -598,10 +650,9 @@ public final class AiHarnessModelComparisonTool {
                 return AiProviderResult.failed(AiProviderFailure.deliveryUnknown(
                         AiProviderFailure.Cause.NONE, 0));
             }
-            if (raw != null) raw.usage = null;
-            AiProviderResult result = delegate.generateChunk(request, config, signal);
-            log.calls.add(labCallRecord(log, request, config, result,
-                    raw == null ? null : raw.usage));
+            if (raw != null) raw.reset();
+            AiProviderResult result = delegate.generateChunk(request, config, signal, listener);
+            log.calls.add(labCallRecord(log, request, config, result, raw));
             return result;
         }
 
@@ -613,11 +664,15 @@ public final class AiHarnessModelComparisonTool {
 
     private static JsonObject labCallRecord(LabCallLog log, AiProviderRequest request,
                                             AiProviderConfig config, AiProviderResult result,
-                                            JsonObject rawUsage) {
+                                            RawUsage raw) {
+        log.wireCalls += raw == null ? 1 : Math.max(1, raw.wireCalls);
+        if (result != null && result.hasReasoning()) {
+            log.reasoningTraces.add(result.reasoning);
+        }
         JsonObject call = new JsonObject();
         call.addProperty("n", log.calls.size() + 1);
         call.addProperty("items", request.items.size());
-        call.addProperty("requestBytes", AiText.utf8Bytes(request.toJson()));
+        call.addProperty("requestBytes", AiText.utf8Bytes(AiTextWire.userTurn(request, config.layer)));
         call.addProperty("instructionsBytes", AiText.utf8Bytes(request.instructions));
         call.addProperty("outputTokenCap", config.callOutputTokens());
         call.addProperty("rawBytes", result.rawBytes);
@@ -635,15 +690,22 @@ public final class AiHarnessModelComparisonTool {
         } else {
             call.addProperty("outputTokens", result.usage.output);
         }
-        call.add("reasoningTokens", labReasoningTokens(rawUsage));
+        call.add("reasoningTokens", labReasoningTokens(raw == null ? null : raw.usage));
+        call.addProperty("reasoningChars", result.reasoning == null ? 0 : result.reasoning.length());
+        if (raw != null) {
+            call.addProperty("streamed", raw.streamed);
+            call.addProperty("firstEventMs", raw.firstEventMs);
+            call.addProperty("firstContentMs", raw.firstContentMs);
+            call.addProperty("lastContentMs", raw.lastContentMs);
+        }
         int accepted = 0, failed = 0;
         String structural = "";
         Map<String, Integer> categories = new LinkedHashMap<>();
         if (result.ok && result.rawText != null) {
             try {
                 AiResponseValidator.Partition partition = AiResponseValidator.partition(
-                        AiResponseReader.readItems(result.rawText), request.items,
-                        config.layer, config.targetLang);
+                        AiTextWire.readItems(result.rawText, request.items, config.layer),
+                        request.items, config.layer, config.targetLang);
                 accepted = partition.accepted.size();
                 failed = partition.failed.size();
                 structural = partition.structural;
@@ -700,7 +762,16 @@ public final class AiHarnessModelComparisonTool {
                     texts.add(canned[(item.source.hashCode() & 0x7fffffff) % canned.length]);
                 }
             }
-            String raw = FakeAiProvider.itemsJson(request, texts);
+            String raw;
+            if (AiTextWire.usesText(config.layer)) {
+                StringBuilder out = new StringBuilder();
+                for (int i = 0; i < texts.size(); i++) {
+                    out.append(i + 1).append(". ").append(texts.get(i)).append('\n');
+                }
+                raw = out.toString();
+            } else {
+                raw = FakeAiProvider.itemsJson(request, texts);
+            }
             int input = 64 + request.items.size() * 12;
             int output = Math.max(1, raw.length() / 4);
             return AiProviderResult.ok(raw, AiUsage.of(input, output), AiFinishReason.STOP,
@@ -726,7 +797,9 @@ public final class AiHarnessModelComparisonTool {
         }
 
         OkHttpClient client = new OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(180, TimeUnit.SECONDS).callTimeout(180, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(AiContract.MAX_CALL_DEADLINE_MS, TimeUnit.MILLISECONDS)
+                .callTimeout(AiContract.MAX_CALL_DEADLINE_MS, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(false).followRedirects(false)
                 .followSslRedirects(false).build();
         RawUsage raw = new RawUsage();
@@ -800,7 +873,7 @@ public final class AiHarnessModelComparisonTool {
         report.add("fixtures", reports);
         JsonObject totals = new JsonObject();
         int totalRows = 0, totalSent = 0, totalAccepted = 0, totalFailed = 0;
-        int totalCalls = 0, totalWire = 0, totalInput = 0, totalOutput = 0;
+        int totalCalls = 0, totalWire = 0, totalInput = 0, totalOutput = 0, totalReasoningChars = 0;
         boolean anyReported = false, anyUnknown = false;
         int reasoningTotal = 0;
         for (JsonElement element : reports) {
@@ -813,6 +886,7 @@ public final class AiHarnessModelComparisonTool {
             totalWire += fixture.get("wireCalls").getAsInt();
             totalInput += fixture.get("callInputTokens").getAsInt();
             totalOutput += fixture.get("callOutputTokens").getAsInt();
+            totalReasoningChars += fixture.get("reasoningChars").getAsInt();
             JsonElement reasoning = fixture.get("reasoningTokens");
             if (reasoning.isJsonPrimitive() && reasoning.getAsJsonPrimitive().isNumber()) {
                 anyReported = true;
@@ -830,6 +904,7 @@ public final class AiHarnessModelComparisonTool {
         totals.addProperty("wireCalls", totalWire);
         totals.addProperty("inputTokens", totalInput);
         totals.addProperty("outputTokens", totalOutput);
+        totals.addProperty("reasoningChars", totalReasoningChars);
         if (anyReported && !anyUnknown) totals.addProperty("reasoningTokens", reasoningTotal);
         else totals.addProperty("reasoningTokens", "unknown");
         totals.addProperty("stopped", stopped);
@@ -858,12 +933,12 @@ public final class AiHarnessModelComparisonTool {
         List<AiLine> rows = labLines(fixture);
         int promptVersion = labPromptVersion(fixture);
         String configId = labConfigId(fixture, options, promptVersion);
-        String docDigest = AiIdentity.buildDocDigest(rows, AiLyricContext.EMPTY,
+        String docDigest = AiIdentity.buildDocDigest(rows, fixture.context,
                 fixture.refinement);
         AiRunConfig config = new AiRunConfig(fixture.layer, docDigest, configId,
-                provider.id(), AiLyricContext.EMPTY,
+                provider.id(), fixture.context,
                 labProviderConfig(fixture, options, promptVersion), options.instructions,
-                null, null);
+                null, null, AiHarnessEpoch.forLayer(fixture.layer));
         AiLayerRunner.Args run = new AiLayerRunner.Args();
         run.config = config;
         run.rows = rows;
@@ -899,6 +974,9 @@ public final class AiHarnessModelComparisonTool {
         report.addProperty("configId", configId);
         report.addProperty("docDigest", docDigest);
         report.addProperty("promptVersion", promptVersion);
+        report.addProperty("harnessEpoch", AiHarnessEpoch.forLayer(fixture.layer));
+        report.addProperty("hasTrackContext", fixture.context.title != null
+                || !fixture.context.artists.isEmpty() || fixture.context.album != null);
         report.addProperty("rows", rows.size());
         int sentRows = 0;
         for (AiLine row : rows) if (row.isSent()) sentRows++;
@@ -947,9 +1025,11 @@ public final class AiHarnessModelComparisonTool {
         report.addProperty("callOutputTokens", callOutput);
         boolean anyReported = false, anyUnknown = false;
         int reasoningTotal = 0;
+        int reasoningCharsTotal = 0;
         Set<String> finishes = new LinkedHashSet<>();
         for (JsonObject call : log.calls) {
             finishes.add(call.get("finish").getAsString());
+            reasoningCharsTotal += call.get("reasoningChars").getAsInt();
             JsonElement reasoning = call.get("reasoningTokens");
             if (reasoning.isJsonPrimitive() && reasoning.getAsJsonPrimitive().isNumber()) {
                 anyReported = true;
@@ -958,6 +1038,7 @@ public final class AiHarnessModelComparisonTool {
                 anyUnknown = true;
             }
         }
+        report.addProperty("reasoningChars", reasoningCharsTotal);
         if (anyReported && !anyUnknown) report.addProperty("reasoningTokens", reasoningTotal);
         else report.addProperty("reasoningTokens", "unknown");
         report.add("finishReasons", new Gson().toJsonTree(finishes));
@@ -1007,11 +1088,14 @@ public final class AiHarnessModelComparisonTool {
             rows.add(value);
         }
         record.add("rows", rows);
+        JsonArray reasoning = new JsonArray();
+        for (String trace : log.reasoningTraces) reasoning.add(trace);
+        record.add("reasoning", reasoning);
         return record;
     }
 
-    private static AiGeminiProvider.Transport labTransport(String endpoint, OkHttpClient client,
-                                                           RawUsage raw) {
+    static AiGeminiProvider.Transport labTransport(String endpoint, OkHttpClient client,
+                                                   RawUsage raw) {
         return new AiGeminiProvider.Transport() {
             public AiHttp.Result get(String url, Map<String, String> headers, AiSignal signal,
                                      int max) {
@@ -1020,45 +1104,124 @@ public final class AiHarnessModelComparisonTool {
 
             public AiHttp.Result postJson(String url, Map<String, String> headers, String json,
                                           AiSignal signal, int max) {
+                return post(url, headers, json, signal, max, null);
+            }
+
+            public AiHttp.Result postJsonStream(String url, Map<String, String> headers,
+                                                String json, AiSignal signal, int max,
+                                                AiHttp.StreamSink sink) {
+                return post(url, headers, json, signal, max, sink);
+            }
+
+            private AiHttp.Result post(String url, Map<String, String> headers, String json,
+                                       AiSignal signal, int max, AiHttp.StreamSink sink) {
                 if (!url.equals(endpoint + "/chat/completions")) {
                     throw new AssertionError("Unexpected endpoint");
                 }
-                try {
-                    Request.Builder builder = new Request.Builder().url(url);
-                    headers.forEach(builder::header);
-                    try (Response response = client.newCall(builder.post(RequestBody.create(
-                            json.getBytes(StandardCharsets.UTF_8),
-                            MediaType.get("application/json; charset=utf-8"))).build()).execute()) {
-                        byte[] bytes;
-                        if (response.body() == null) bytes = new byte[0];
-                        else {
-                            BufferedSource source = response.body().source();
-                            source.request((long) max + 1);
-                            bytes = source.readByteArray(Math.min(source.getBuffer().size(),
-                                    (long) max + 1));
-                        }
-                        if (bytes.length > max) {
-                            return AiHttp.Result.failed(AiProviderFailure.oversized(bytes.length));
-                        }
-                        String body = new String(bytes, StandardCharsets.UTF_8);
-                        if (response.code() < 400) {
-                            try {
-                                JsonObject parsed = JsonParser.parseString(body).getAsJsonObject();
-                                if (parsed.has("usage") && parsed.get("usage").isJsonObject()) {
-                                    raw.usage = parsed.getAsJsonObject("usage");
-                                }
-                            } catch (RuntimeException ignored) {
-                                // A body without parseable usage reports "unknown", never zero.
+                if (raw != null) raw.wireCalls++;
+                long startedAtMs = System.currentTimeMillis();
+                Request.Builder builder = new Request.Builder().url(url);
+                headers.forEach(builder::header);
+                if (sink != null) builder.header("Accept", "text/event-stream, application/json");
+                final Call call = client.newCall(builder.post(RequestBody.create(
+                        json.getBytes(StandardCharsets.UTF_8),
+                        MediaType.get("application/json; charset=utf-8"))).build());
+                AiSignal.Registration registration = signal == null ? null
+                        : signal.onAbort(call::cancel);
+                try (Response response = call.execute()) {
+                    ResponseBody responseBody = response.body();
+                    String type = responseBody == null || responseBody.contentType() == null
+                            ? "" : responseBody.contentType().toString().toLowerCase(Locale.ROOT);
+                    if (sink != null && response.isSuccessful()
+                            && type.contains("text/event-stream")) {
+                        if (raw != null) raw.streamed = true;
+                        BufferedSource source = responseBody.source();
+                        long bytes = 0L;
+                        String line;
+                        while ((line = source.readUtf8Line()) != null) {
+                            bytes += line.length() + 1L;
+                            if (bytes > AiHttp.MAX_STREAM_BYTES) {
+                                return AiHttp.Result.failed(AiProviderFailure.oversized(bytes));
                             }
+                            if (!line.startsWith("data:")) continue;
+                            String data = line.substring(5).trim();
+                            if (data.equals("[DONE]")) break;
+                            if (data.isEmpty()) continue;
+                            if (raw != null) {
+                                observeStreamEvent(raw, data,
+                                        System.currentTimeMillis() - startedAtMs);
+                            }
+                            sink.onData(data);
                         }
-                        return AiHttp.Result.of(response.code(), body, bytes.length);
+                        return AiHttp.Result.streamed(response.code(), bytes);
                     }
+                    byte[] bytes;
+                    if (responseBody == null) bytes = new byte[0];
+                    else {
+                        BufferedSource source = responseBody.source();
+                        source.request((long) max + 1);
+                        bytes = source.readByteArray(Math.min(source.getBuffer().size(),
+                                (long) max + 1));
+                    }
+                    if (bytes.length > max) {
+                        return AiHttp.Result.failed(AiProviderFailure.oversized(bytes.length));
+                    }
+                    String body = new String(bytes, StandardCharsets.UTF_8);
+                    if (response.code() < 400 && raw != null) {
+                        try {
+                            JsonObject parsed = JsonParser.parseString(body).getAsJsonObject();
+                            if (parsed.has("usage") && parsed.get("usage").isJsonObject()) {
+                                raw.usage = parsed.getAsJsonObject("usage");
+                            }
+                        } catch (RuntimeException ignored) {
+                            // A body without parseable usage reports "unknown", never zero.
+                        }
+                    }
+                    return AiHttp.Result.of(response.code(), body, bytes.length);
+                } catch (InterruptedIOException interrupted) {
+                    if (signal != null && signal.isAborted()) {
+                        throw new AiCancelledException(signal.reason(), interrupted);
+                    }
+                    return AiHttp.Result.failed(AiProviderFailure.deliveryUnknown(
+                            AiProviderFailure.Cause.TIMEOUT, 0));
                 } catch (IOException failure) {
+                    if (signal != null && signal.isAborted()) {
+                        throw new AiCancelledException(signal.reason(), failure);
+                    }
                     return AiHttp.Result.failed(AiProviderFailure.deliveryUnknown(
                             AiProviderFailure.Cause.NETWORK, 0));
+                } finally {
+                    if (registration != null) registration.remove();
                 }
             }
         };
+    }
+
+    private static void observeStreamEvent(RawUsage raw, String data, long elapsedMs) {
+        if (raw.firstEventMs < 0L) raw.firstEventMs = elapsedMs;
+        try {
+            JsonElement parsed = JsonParser.parseString(data);
+            if (!parsed.isJsonObject()) return;
+            JsonObject event = parsed.getAsJsonObject();
+            if (event.has("usage") && event.get("usage").isJsonObject()) {
+                raw.usage = event.getAsJsonObject("usage");
+            }
+            if (!event.has("choices") || !event.get("choices").isJsonArray()) return;
+            JsonArray choices = event.getAsJsonArray("choices");
+            if (choices.size() == 0 || !choices.get(0).isJsonObject()) return;
+            JsonObject choice = choices.get(0).getAsJsonObject();
+            if (!choice.has("delta") || !choice.get("delta").isJsonObject()) return;
+            JsonObject delta = choice.getAsJsonObject("delta");
+            if (delta.has("content") && !delta.get("content").isJsonNull()) {
+                JsonElement content = delta.get("content");
+                if (!content.isJsonPrimitive() || !content.getAsString().isEmpty()) {
+                    if (raw.firstContentMs < 0L) raw.firstContentMs = elapsedMs;
+                    raw.lastContentMs = elapsedMs;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Non-JSON event frame is ignored by the stream observer.
+        }
     }
 
     /** Isolated Meaning prompt assembly through the actual instruction and identity boundaries. */

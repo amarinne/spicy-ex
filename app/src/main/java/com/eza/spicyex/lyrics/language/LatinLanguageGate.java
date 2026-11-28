@@ -1,6 +1,5 @@
 package com.eza.spicyex.lyrics.language;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 /**
  * Flavor-facing language-detection seam.

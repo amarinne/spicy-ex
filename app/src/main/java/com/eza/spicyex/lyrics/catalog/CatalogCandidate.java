@@ -1,15 +1,19 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.MatchMethod;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.TimingLevel;
+import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.TimingLevel;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * One stored lyric candidate. A track may hold several, including several versions from one
@@ -50,7 +54,7 @@ public final class CatalogCandidate {
 
     /** Rechecks old provider candidates once without deleting their stored payload or manual pin. */
     public boolean hasValidProviderTiming() {
-        if (sourceId == SourceId.SPICY_ORG) return !com.eza.spicyex.lyrics.providers.SpicyOrgPolicy
+        if (sourceId == SourceId.SPICY_ORG) return !com.eza.spicyex.lyrics.SpicyOrgPolicy
                 .expiredAt(fetchedAtMs, System.currentTimeMillis());
         if (sourceId != SourceId.QQ && sourceId != SourceId.NETEASE
                 && sourceId != SourceId.SPOTIFY_NATIVE) return true;
@@ -59,7 +63,7 @@ public final class CatalogCandidate {
         if (valid == null) {
             CanonicalSourceCodec.Record record = CanonicalSourceCodec.decode(normalizedDocument);
             valid = record != null && (sourceId == SourceId.SPOTIFY_NATIVE
-                    ? !com.eza.spicyex.lyrics.providers.NativeLyricsContent.isLayoutDocument(record.document)
+                    ? !com.eza.spicyex.lyrics.NativeLyricsContent.isLayoutDocument(record.document)
                     : (ProviderTimingPolicy.appliesTo(record.document)
                     || ProviderTimingPolicy.normalizeAndValidate(record.document)));
             providerTimingValid = valid;
@@ -76,10 +80,10 @@ public final class CatalogCandidate {
                             String normalizedDocument, String providerTransliteration,
                             byte[] rawPayload, int parserRevision, int adapterRevision,
                             long fetchedAtMs) {
-        this.candidateId = nz(candidateId);
-        this.trackId = nz(trackId);
+        this.candidateId = safe(candidateId);
+        this.trackId = safe(trackId);
         this.sourceId = sourceId;
-        this.providerItemId = nz(providerItemId);
+        this.providerItemId = safe(providerItemId);
         this.matchMethod = matchMethod == null ? MatchMethod.STRONG_SEARCH : matchMethod;
         this.matchConfidence = Math.min(1.0, Math.max(0.0, matchConfidence));
         this.durationDeltaMs = durationDeltaMs;
@@ -91,9 +95,9 @@ public final class CatalogCandidate {
         this.hasBackgroundVocals = hasBackgroundVocals;
         this.hasDuet = hasDuet;
         this.hasCredits = hasCredits;
-        this.canonicalDigest = nz(canonicalDigest);
-        this.normalizedDocument = nz(normalizedDocument);
-        this.providerTransliteration = nz(providerTransliteration);
+        this.canonicalDigest = safe(canonicalDigest);
+        this.normalizedDocument = safe(normalizedDocument);
+        this.providerTransliteration = safe(providerTransliteration);
         this.rawPayload = rawPayload == null ? new byte[0] : rawPayload.clone();
         this.parserRevision = Math.max(0, parserRevision);
         this.adapterRevision = Math.max(0, adapterRevision);
@@ -159,9 +163,5 @@ public final class CatalogCandidate {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < Math.max(0, lines); i++) out.add("");
         return CatalogCodec.encodeProviderTransliteration(Collections.unmodifiableList(out));
-    }
-
-    private static String nz(String value) {
-        return value == null ? "" : value;
     }
 }

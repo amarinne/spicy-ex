@@ -8,7 +8,7 @@ import com.eza.spicyex.lyrics.cache.CacheClearKind;
 /**
  * The seam between lyric surfaces and their hosting Xposed hook.
  *
- * The shell ({@link NativeSpicyShellViewImpl}) renders and
+ * The shell ({@link NativeSpicyShellView}) renders and
  * orchestrates lyrics; it depends on the host only for playback/track access,
  * lyric fetching, and lifecycle signals — not on the hook's internals. This lets
  * the shell live as a standalone class (and, later, be hosted by an owned
@@ -126,7 +126,7 @@ public interface LyricsHost extends PlaybackTransportHost {
     void resetCatalogToAuto(CatalogActionCallback callback);
 
     /** Fetches exactly the requested provider and records its catalog result. */
-    void refreshCatalogSource(com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId sourceId,
+    void refreshCatalogSource(com.eza.spicyex.lyrics.CatalogSource.SourceId sourceId,
                               CatalogActionCallback callback);
 
     /** Runs the QQ and NetEase adapters for the current track. */

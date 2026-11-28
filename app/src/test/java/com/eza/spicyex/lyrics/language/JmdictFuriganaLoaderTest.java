@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
 
 import static org.junit.Assert.assertEquals;
@@ -15,7 +17,7 @@ import org.junit.Test;
 public class JmdictFuriganaLoaderTest {
     @Test
     public void bomOnFirstLineDoesNotPolluteFirstSurfaceKey() {
-        List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments =
+        List<JapaneseReading.FuriganaSegment> segments =
                 SpicyJapaneseChineseProcessor.kanaReadingSegmentsForTest("〃", "おなじ");
 
         assertEquals(1, segments.size());
@@ -30,7 +32,7 @@ public class JmdictFuriganaLoaderTest {
 
     @Test
     public void missingJmdictEntryFallsBackToWholeKanjiRunRuby() {
-        List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments =
+        List<JapaneseReading.FuriganaSegment> segments =
                 SpicyJapaneseChineseProcessor.kanaReadingSegmentsForTest("仮仮", "かりかり");
 
         assertEquals(1, segments.size());
@@ -41,7 +43,7 @@ public class JmdictFuriganaLoaderTest {
 
     @Test
     public void parseJmdictSpanSpecSupportsSingleIndexAndInclusiveRange() {
-        List<SpicyJapaneseChineseProcessor.FuriganaSegment> segments =
+        List<JapaneseReading.FuriganaSegment> segments =
                 SpicyJapaneseChineseProcessor.parseJmdictSpanSpecForTest("0:ヨミ;2-3:かな");
 
         assertEquals(2, segments.size());
@@ -54,11 +56,11 @@ public class JmdictFuriganaLoaderTest {
     }
 
     private static List<String> furigana(String line) {
-        SpicyJapaneseChineseProcessor.JapaneseReading reading =
+        JapaneseReading reading =
                 SpicyJapaneseChineseProcessor.analyzeJapaneseLine(line, null);
         assertNotNull(reading);
         ArrayList<String> out = new ArrayList<>();
-        for (SpicyJapaneseChineseProcessor.FuriganaSegment segment : reading.furigana) {
+        for (JapaneseReading.FuriganaSegment segment : reading.furigana) {
             out.add(reading.sourceText.substring(segment.start, Math.min(segment.end, reading.sourceText.length()))
                     + "=" + segment.reading);
         }

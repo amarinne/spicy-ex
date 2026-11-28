@@ -27,4 +27,22 @@ public final class AiRuntimeFailureLogTest {
         assertEquals("ExceptionInInitializerError>IllegalStateException",
                 AiRuntimeFailureLog.describe(failure));
     }
+
+    @Test
+    public void reportsCredentialStoreAndKeystoreCipherFramesInSettingsPackage() {
+        RuntimeException credFailure = new RuntimeException("secret-key");
+        credFailure.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("com.eza.spicyex.settings.SettingsStore", "get", "SettingsStore.java", 227),
+                new StackTraceElement("com.eza.spicyex.settings.AiCredentialStore", "load", "AiCredentialStore.java", 48)});
+
+        assertEquals("RuntimeException:at=AiCredentialStore.load",
+                AiRuntimeFailureLog.describe(credFailure));
+
+        IllegalStateException cipherFailure = new IllegalStateException("cipher-detail");
+        cipherFailure.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("com.eza.spicyex.settings.AiKeystoreCipher$Compat", "decrypt", "AiKeystoreCipher.java", 91)});
+
+        assertEquals("IllegalStateException:at=AiKeystoreCipher$Compat.decrypt",
+                AiRuntimeFailureLog.describe(cipherFailure));
+    }
 }

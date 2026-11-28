@@ -18,9 +18,9 @@ import android.widget.TextView;
 
 import com.eza.spicyex.R;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.ChipSpinnerDrawable;
-import com.eza.spicyex.lyrics.GlyphIconDrawable;
-import com.eza.spicyex.lyrics.LyricsTextFactory;
+import com.eza.spicyex.lyrics.render.ChipSpinnerDrawable;
+import com.eza.spicyex.lyrics.render.GlyphIconDrawable;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.ui.ActionIconDrawable;
 
 /**

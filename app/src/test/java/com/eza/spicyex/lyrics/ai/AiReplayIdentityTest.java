@@ -3,7 +3,7 @@ package com.eza.spicyex.lyrics.ai;
 import static org.junit.Assert.*;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.eza.spicyex.lyrics.session.*;
 import com.google.gson.*;
 import java.util.*;

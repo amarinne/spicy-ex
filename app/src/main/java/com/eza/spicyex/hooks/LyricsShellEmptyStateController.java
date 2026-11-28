@@ -1,7 +1,7 @@
 package com.eza.spicyex.hooks;
 
 import static com.eza.spicyex.hooks.NativeLyricsUtils.dp;
-import static com.eza.spicyex.hooks.NativeLyricsUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
@@ -16,13 +16,13 @@ import android.widget.TextView;
 
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.LyricsSkeletonView;
-import com.eza.spicyex.lyrics.LyricsTextFactory;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.render.LyricsSkeletonView;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.lyrics.providers.LyricsErrorSentences;
 import com.eza.spicyex.ui.SettingsUiStrings;
 import com.eza.spicyex.ui.UiLanguage;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Builds loading rows and quiet empty states for the fullscreen lyric surface. */
 final class LyricsShellEmptyStateController {

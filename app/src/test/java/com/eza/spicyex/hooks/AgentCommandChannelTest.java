@@ -6,7 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences;
 import org.junit.Test;
 
 

@@ -10,7 +10,7 @@ import com.eza.spicyex.lyrics.catalog.CatalogPickerModel.Row;
 import com.eza.spicyex.lyrics.catalog.CatalogPickerModel.RowKind;
 import com.eza.spicyex.lyrics.catalog.CatalogPickerState.Climb;
 import com.eza.spicyex.lyrics.catalog.CatalogPickerState.Shown;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 
 import org.junit.Test;
 

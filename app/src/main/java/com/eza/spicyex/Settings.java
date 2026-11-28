@@ -1,6 +1,6 @@
 package com.eza.spicyex;
 
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.settings.values.AiButtonBehavior;
 import com.eza.spicyex.settings.values.AiDeepSeekReasoning;
 import com.eza.spicyex.settings.values.AiPronunciationMode;
@@ -134,7 +134,7 @@ public final class Settings {
     );
 
     // Cooldown, in seconds, after a manual scroll settles before auto-resuming follow - see
-    // NativeSpicyShellViewImpl#maybeAutoResumeFollow. 3s is close to the old hardcoded 2.5s,
+    // NativeSpicyShellView#maybeAutoResumeFollow. 3s is close to the old hardcoded 2.5s,
     // rounded to a whole second so the stepper reads cleanly.
     public static final IntegerSetting AUTO_RESUME_FOLLOW_DELAY_SECONDS = intSetting(false,
             "lyric_auto_resume_follow_delay_seconds", LYRICS, "Auto-resume follow delay",
@@ -202,8 +202,8 @@ public final class Settings {
             StatusBarHiddenMode.class
     );
 
-    static final String LEGACY_STATUS_BAR_HIDDEN_PORTRAIT = "lyrics_status_bar_hidden_portrait";
-    static final String LEGACY_STATUS_BAR_HIDDEN_LANDSCAPE = "lyrics_status_bar_hidden_landscape";
+    public static final String LEGACY_STATUS_BAR_HIDDEN_PORTRAIT = "lyrics_status_bar_hidden_portrait";
+    public static final String LEGACY_STATUS_BAR_HIDDEN_LANDSCAPE = "lyrics_status_bar_hidden_landscape";
 
     // Holding a lyric line opens a share card for it (see LyricsShareCardController). Off by
     // default: long-pressing the lyrics did nothing before, and a held finger while reading
@@ -417,8 +417,8 @@ public final class Settings {
             "lyrics_show_fullscreen_back_button", INTERNAL, "Show back button", true
     );
 
-    static final String LEGACY_SHOW_SAVE_BUTTON = "lyric_show_save_button";
-    static final String LEGACY_SAVE_BUTTON_ICON = "lyric_save_button_icon";
+    public static final String LEGACY_SHOW_SAVE_BUTTON = "lyric_show_save_button";
+    public static final String LEGACY_SAVE_BUTTON_ICON = "lyric_save_button_icon";
 
     // Stored as a string to preserve the existing preference key and legacy values while allowing
     // every whole-second timeout from 1 through 30. Canonical values are "1 second", "N seconds",

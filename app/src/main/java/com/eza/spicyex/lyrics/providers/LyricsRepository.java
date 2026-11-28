@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.providers;
 
+
+import com.eza.spicyex.lyrics.cache.LyricsResponseCache;
 import com.eza.spicyex.lyrics.LyricResponseReader;
 
 import android.content.Context;
@@ -12,8 +14,8 @@ import com.eza.spicyex.lyrics.catalog.AcquisitionScope;
 import com.eza.spicyex.lyrics.catalog.CatalogAdapters;
 import com.eza.spicyex.lyrics.catalog.ProviderFailure;
 import com.eza.spicyex.lyrics.catalog.CatalogPolicy;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
+import com.eza.spicyex.lyrics.CatalogSource;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -24,7 +26,7 @@ import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.OkHttpClient;
@@ -105,10 +107,10 @@ public final class LyricsRepository {
             return;
         }
         if (scope.sourceOrderMode) {
-            java.util.List<com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source> order =
+            java.util.List<com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source> order =
                     new java.util.ArrayList<>();
             for (CatalogSource.SourceId source : scope.sources) {
-                com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source mapped =
+                com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source mapped =
                         CatalogPolicy.preferenceSource(source);
                 if (mapped != null) order.add(mapped);
             }
@@ -131,7 +133,7 @@ public final class LyricsRepository {
 
     /** Fetches exactly one picker source. This path never falls through to another provider. */
     public void fetchSource(Context context, SpotifyTrack track, int generation,
-                            com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source source,
+                            com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source source,
                             boolean karaokeOriginalLyrics,
                             ResultCallback callback) {
         if (source == null || callback == null) return;
@@ -151,7 +153,7 @@ public final class LyricsRepository {
 
     /** Source-order Auto: first enabled source in user order that yields lyrics wins. */
     private void fetchOrderedSources(Context context, SpotifyTrack track, int generation,
-                                     java.util.List<com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source> enabledOrder,
+                                     java.util.List<com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source> enabledOrder,
                                      String accessToken, boolean karaokeOriginalLyrics,
                                      ResultCallback callback) {
         if (enabledOrder == null || enabledOrder.isEmpty()) {
@@ -163,7 +165,7 @@ public final class LyricsRepository {
     }
 
     private void attemptOrderedSource(Context context, SpotifyTrack track, int generation,
-                                      java.util.List<com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source> enabledOrder,
+                                      java.util.List<com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source> enabledOrder,
                                       int index, String accessToken, boolean karaokeOriginalLyrics,
                                       ResultCallback callback) {
         if (index >= enabledOrder.size()) {
@@ -192,10 +194,10 @@ public final class LyricsRepository {
 
 
     private static boolean isStepEnabled(
-            java.util.List<com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source> enabledOrder,
-            com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source... anyOf) {
+            java.util.List<com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source> enabledOrder,
+            com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source... anyOf) {
         if (enabledOrder == null || anyOf == null) return false;
-        for (com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source source : anyOf) {
+        for (com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source source : anyOf) {
             if (enabledOrder.contains(source)) return true;
         }
         return false;

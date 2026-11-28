@@ -1,10 +1,8 @@
 package com.eza.spicyex.lyrics.processing;
-
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 
 import java.util.Locale;
-
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.ai.AiLineClass;
 import com.eza.spicyex.lyrics.ai.AiLineClassifier;
@@ -51,7 +49,7 @@ public final class SpicyProcessing {
         String trimmed = text == null ? "" : text.trim();
         if (trimmed.isEmpty() || trimmed.codePoints().noneMatch(Character::isLetter)
                 || isBlank(targetLang)) return false;
-        targetLang = toIso2(targetLang);
+        targetLang = com.eza.spicyex.lyrics.LyricUtils.toIso2(targetLang);
         if (hasObviousNonTargetScript(trimmed, targetLang)) return true;
         if (detection != null && detection.hasLanguage()) {
             // Detector truth wins over the source hint: a hint can be wrong or stale, and the
@@ -61,7 +59,7 @@ public final class SpicyProcessing {
 
         if (detection != null) return true; // Uncertainty or backend failure is never proof of sameness.
 
-        String sourceIso2 = toIso2(sourceLang);
+        String sourceIso2 = com.eza.spicyex.lyrics.LyricUtils.toIso2(sourceLang);
         boolean sourceMatchesTarget = targetLang != null
                 && (targetLang.equalsIgnoreCase(sourceIso2) || targetLang.equalsIgnoreCase(safe(sourceLang)));
 
@@ -142,7 +140,7 @@ public final class SpicyProcessing {
      */
     public static boolean hasConfidentTranslationWork(List<LyricsLine> lines, String targetLang) {
         if (lines == null || isBlank(targetLang)) return false;
-        String target = toIso2(targetLang);
+        String target = com.eza.spicyex.lyrics.LyricUtils.toIso2(targetLang);
         int confident = 0;
         int foreign = 0;
         for (LyricsLine line : lines) {
@@ -263,68 +261,4 @@ public final class SpicyProcessing {
         }
         return false;
     }
-
-    public static String toIso2(String sourceLang) {
-        String source = safe(sourceLang).trim().replace('_', '-').toLowerCase(Locale.ROOT);
-        if (source.length() == 2) return source;
-        if (source.length() > 2 && source.charAt(2) == '-') return source.substring(0, 2);
-        switch (source) {
-            case "english": return "en";
-            case "spanish": return "es";
-            case "french": return "fr";
-            case "german": return "de";
-            case "italian": return "it";
-            case "portuguese": return "pt";
-            case "japanese": return "ja";
-            case "korean": return "ko";
-            case "chinese": return "zh";
-            case "eng": return "en";
-            case "spa": return "es";
-            case "fra":
-            case "fre": return "fr";
-            case "deu":
-            case "ger": return "de";
-            case "ita": return "it";
-            case "por": return "pt";
-            case "nld":
-            case "dut": return "nl";
-            case "pol": return "pl";
-            case "swe": return "sv";
-            case "dan": return "da";
-            case "nor": return "no";
-            case "fin": return "fi";
-            case "tur": return "tr";
-            case "ind": return "id";
-            case "msa":
-            case "may": return "ms";
-            case "vie": return "vi";
-            case "rus": return "ru";
-            case "ukr": return "uk";
-            case "bul": return "bg";
-            case "srp": return "sr";
-            case "mkd": return "mk";
-            case "bel": return "be";
-            case "ell":
-            case "gre": return "el";
-            case "hin": return "hi";
-            case "pan":
-            case "pun": return "pa";
-            case "ben": return "bn";
-            case "mar": return "mr";
-            case "tam": return "ta";
-            case "tel": return "te";
-            case "urd": return "ur";
-            case "guj": return "gu";
-            case "kan": return "kn";
-            case "mal": return "ml";
-            case "jpn": return "ja";
-            case "kor": return "ko";
-            case "cmn":
-            case "yue":
-            case "zho":
-            case "chi": return "zh";
-            default: return source;
-        }
-    }
-
 }

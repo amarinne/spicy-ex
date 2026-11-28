@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.catalog;
 
+import com.eza.spicyex.lyrics.CatalogSource;
+
 import com.eza.spicyex.lyrics.catalog.CatalogResolver.Resolution;
 
 import java.util.ArrayList;

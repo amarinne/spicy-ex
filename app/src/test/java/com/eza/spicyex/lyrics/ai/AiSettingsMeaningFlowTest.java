@@ -17,7 +17,7 @@ import org.junit.Test;
 public final class AiSettingsMeaningFlowTest {
 
     @Test public void replayPublicationFingerprintTracksModelSteeringEndpointAndBaselineMode() {
-        com.eza.spicyex.SettingsStore store = new com.eza.spicyex.SettingsStore(
+        com.eza.spicyex.settings.SettingsStore store = new com.eza.spicyex.settings.SettingsStore(
                 new com.eza.spicyex.testsupport.FakeAndroidContext());
         store.put(com.eza.spicyex.Settings.AI_PROVIDER, AiSettings.PROVIDER_CUSTOM);
         store.put(com.eza.spicyex.Settings.AI_ENDPOINT, "https://first.invalid/v1");

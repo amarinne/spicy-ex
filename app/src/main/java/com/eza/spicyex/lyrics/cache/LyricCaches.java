@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.cache;
 
+import com.eza.spicyex.lyrics.catalog.SpicyCacheStore;
+
 import android.content.Context;
 
 import com.eza.spicyex.Diagnostics;
@@ -12,7 +14,6 @@ import java.util.Map;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 import com.eza.spicyex.lyrics.LyricUtils;
-import com.eza.spicyex.lyrics.processing.SpicyProcessing;
 
 /** Preference-backed caches used by native Spicy lyrics processing. */
 public final class LyricCaches {
@@ -128,7 +129,7 @@ public final class LyricCaches {
     public static String sourceLanguageForCache(String sourceLang) {
         return isBlank(sourceLang) || "unknown".equalsIgnoreCase(sourceLang)
                 ? "auto"
-                : SpicyProcessing.toIso2(sourceLang);
+                : LyricUtils.toIso2(sourceLang);
     }
 
     public static String romanizationKey(String trackId, String sourceLang, String text) {

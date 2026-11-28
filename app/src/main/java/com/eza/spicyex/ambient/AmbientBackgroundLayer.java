@@ -9,6 +9,14 @@ import android.view.View;
  * background is AGSL-only, so devices below API 33 get no layer rather than a lesser stand-in.
  */
 public interface AmbientBackgroundLayer {
+    /**
+     * The ambient background uses AGSL {@code RuntimeShader} (API 33+). Pre-33 devices get no
+     * animated background layer.
+     */
+    static boolean isSupported() {
+        return android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU;
+    }
+
     /** Returns false when the candidate is rejected and the previous effect remains installed. */
     boolean setEffect(AmbientShaderEffect effect);
 

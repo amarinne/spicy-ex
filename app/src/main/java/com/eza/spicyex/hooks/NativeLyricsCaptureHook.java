@@ -1,6 +1,6 @@
 package com.eza.spicyex.hooks;
 
-import static com.eza.spicyex.hooks.NativeLyricsUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.providers.NativeLyricsSource;
@@ -9,18 +9,23 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
-import com.eza.spicyex.xposed.SpotifySymbolResolver;
+import com.eza.spicyex.xposed.platform.ResolvedSymbolCache;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
+import com.eza.spicyex.xposed.platform.SpotifySymbolResolver;
 import java.util.ArrayList;
 import java.util.List;
 import org.luckypray.dexkit.query.FindClass;
@@ -166,15 +171,14 @@ final class NativeLyricsCaptureHook {
     private void installExplicitSpotifyRequest() {
         try {
             Class<?> single = XpReflect.findClass("io.reactivex.rxjava3.core.Single", classLoader);
-            Method endpoint = symbols.cache.method("lyrics.colorLyricsEndpoint", () ->
-                    symbols.dexKit().findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                                    .paramTypes(String.class, boolean.class, String.class, boolean.class)
-                                    .addAnnotation(AnnotationMatcher.create().addElement(
-                                            AnnotationElementMatcher.create().name("value").value(
-                                                    AnnotationEncodeValueMatcher.createString(
-                                                            COLOR_LYRICS_PATH))))))
-                            .get(0).getMethodInstance(classLoader));
-            if (!single.isAssignableFrom(endpoint.getReturnType())) return;
+            Method endpoint = symbols.cache.optionalMethod("lyrics.colorLyricsEndpoint",
+                    candidate -> isEligibleColorLyricsEndpoint(candidate, single),
+                    () -> discoverColorLyricsEndpoint(single));
+            if (endpoint == null) {
+                XpLog.log(NativeSpicyLyricsHook.TAG
+                        + " explicit Spotify request unavailable: endpoint absent");
+                return;
+            }
             Class<?> retrofit = endpoint.getDeclaringClass();
             List<Class<?>> owners = symbols.cache.classes("lyrics.colorLyricsService", () -> {
                 List<String> names = new ArrayList<>();
@@ -196,16 +200,15 @@ final class NativeLyricsCaptureHook {
                 }
                 if (service != null) break;
             }
-            if (service == null) throw new NoSuchFieldException("color-lyrics service");
+            if (service == null) {
+                XpLog.log(NativeSpicyLyricsHook.TAG
+                        + " explicit Spotify request unavailable: service absent");
+                return;
+            }
             client.setAccessible(true);
             final Class<?> serviceClass = service;
             final Field clientField = client;
-            XpHooks.hookAllConstructors(service, "lyrics:explicitSpotifyClient",
-                    (XpHooks.After) param -> {
-                        spotifyLyricsService = param.thisObject;
-                        XpLog.log(NativeSpicyLyricsHook.TAG
-                                + " explicit Spotify client captured");
-                    });
+            installServiceCaptureHooks(service);
             nativeLyricsSource.setRequester((track, callback) ->
                     requestSpotifyTrack(track, callback, serviceClass, clientField, endpoint));
             XpLog.log(NativeSpicyLyricsHook.TAG + " explicit Spotify request installed "
@@ -214,6 +217,211 @@ final class NativeLyricsCaptureHook {
             XpLog.log(NativeSpicyLyricsHook.TAG + " explicit Spotify request unavailable: "
                     + error.getClass().getSimpleName());
         }
+    }
+
+    private Method discoverColorLyricsEndpoint(Class<?> single) {
+        var matches = symbols.dexKit().findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                .returnType(single.getName())
+                .addAnnotation(AnnotationMatcher.create().addElement(
+                        AnnotationElementMatcher.create().name("value").value(
+                                AnnotationEncodeValueMatcher.createString(COLOR_LYRICS_PATH))))));
+        List<Method> candidates = new ArrayList<>();
+        Throwable loadFailure = null;
+        for (var data : matches) {
+            try {
+                Method candidate = data.getMethodInstance(classLoader);
+                if (candidate != null) candidates.add(candidate);
+            } catch (Throwable error) {
+                if (loadFailure == null) loadFailure = error;
+            }
+        }
+        Method selected = selectColorLyricsEndpoint(candidates, single);
+        if (selected == null && loadFailure != null) {
+            throw new IllegalStateException("color-lyrics candidate load failed", loadFailure);
+        }
+        return selected;
+    }
+
+    void installServiceCaptureHooks(Class<?> service) {
+        XpHooks.hookAllConstructors(service, "lyrics:explicitSpotifyClient",
+                (XpHooks.After) param -> adoptSpotifyLyricsService(param.thisObject, "ctor"));
+        for (Method method : service.getDeclaredMethods()) {
+            int modifiers = method.getModifiers();
+            if (Modifier.isStatic(modifiers) || Modifier.isAbstract(modifiers)
+                    || Modifier.isNative(modifiers) || method.isSynthetic() || method.isBridge()
+                    || isObjectMethod(method)) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                XpHooks.hookBefore(method, XpHooks.id("lyrics:explicitSpotifyClient", method),
+                        param -> adoptSpotifyLyricsService(param.thisObject, "method"));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static boolean isObjectMethod(Method method) {
+        String name = method.getName();
+        int count = method.getParameterCount();
+        if ("toString".equals(name) && count == 0) return true;
+        if ("hashCode".equals(name) && count == 0) return true;
+        return "equals".equals(name) && count == 1 && method.getParameterTypes()[0] == Object.class;
+    }
+
+    void adoptSpotifyLyricsService(Object candidate, String source) {
+        if (candidate == null) return;
+        if (spotifyLyricsService == candidate) return;
+        spotifyLyricsService = candidate;
+        XpLog.log(NativeSpicyLyricsHook.TAG
+                + " explicit Spotify client captured (" + source + ")");
+    }
+
+    Object capturedSpotifyLyricsService() {
+        return spotifyLyricsService;
+    }
+
+    static boolean isEligibleColorLyricsEndpoint(Method candidate, Class<?> single) {
+        if (candidate == null || single == null) return false;
+        if (!single.isAssignableFrom(candidate.getReturnType())) return false;
+        return buildColorLyricsArgs(candidate, "trackId", "en") != null;
+    }
+
+    static Method selectColorLyricsEndpoint(List<Method> candidates, Class<?> single) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        List<Method> eligible = new ArrayList<>();
+        for (Method candidate : candidates) {
+            if (isEligibleColorLyricsEndpoint(candidate, single)) {
+                eligible.add(candidate);
+            }
+        }
+        if (eligible.isEmpty()) return null;
+        eligible.sort((left, right) -> {
+            int byScore = Integer.compare(endpointCandidateScore(right), endpointCandidateScore(left));
+            if (byScore != 0) return byScore;
+            return ResolvedSymbolCache.signature(left).compareTo(ResolvedSymbolCache.signature(right));
+        });
+        return eligible.get(0);
+    }
+
+    private static int endpointCandidateScore(Method method) {
+        int score = 0;
+        if (method.getDeclaringClass().isInterface()) score += 4;
+        if (!method.isSynthetic() && !method.isBridge()) score += 2;
+        for (Annotation[] paramAnns : method.getParameterAnnotations()) {
+            if ("trackId".equals(parameterAnnotationValue(paramAnns))) {
+                score += 1;
+                break;
+            }
+        }
+        return score;
+    }
+
+    /**
+     * Builds arguments for Spotify's color-lyrics Retrofit method across signature revisions
+     * (e.g. legacy 4-arg and 9.2.2+ 5-arg with trailing nullable {@code @Query("prototype") Boolean}).
+     * Returns {@code null} if the method has unsupported parameter types or no {@code trackId} slot.
+     */
+    static Object[] buildColorLyricsArgs(Method endpoint, String trackId, String clientLanguage) {
+        if (endpoint == null || trackId == null || trackId.isEmpty()) return null;
+        Class<?>[] types = endpoint.getParameterTypes();
+        if (types.length == 0) return null;
+        Annotation[][] paramAnns = endpoint.getParameterAnnotations();
+        String language = clientLanguage == null ? "" : clientLanguage;
+        Object[] args = new Object[types.length];
+        boolean[] assigned = new boolean[types.length];
+        boolean trackIdAssigned = false;
+        boolean languageAssigned = false;
+
+        for (int i = 0; i < types.length; i++) {
+            String name = i < paramAnns.length ? parameterAnnotationValue(paramAnns[i]) : null;
+            if (name == null) continue;
+            if ("trackId".equals(name)) {
+                if (types[i] != String.class) return null;
+                args[i] = trackId;
+                assigned[i] = true;
+                trackIdAssigned = true;
+            } else if ("clientLanguage".equals(name)) {
+                if (types[i] != String.class) return null;
+                args[i] = language;
+                assigned[i] = true;
+                languageAssigned = true;
+            } else if ("vocalRemoval".equals(name) || "preview".equals(name)) {
+                if (types[i] == boolean.class || types[i] == Boolean.class) {
+                    args[i] = Boolean.FALSE;
+                    assigned[i] = true;
+                } else {
+                    return null;
+                }
+            } else if ("prototype".equals(name)) {
+                if (types[i] == Boolean.class) {
+                    // Spotify omits @Query("prototype") by passing null when its prototype flag is off.
+                    args[i] = null;
+                    assigned[i] = true;
+                } else if (types[i] == boolean.class) {
+                    args[i] = Boolean.FALSE;
+                    assigned[i] = true;
+                } else {
+                    return null;
+                }
+            }
+        }
+
+        for (int i = 0; i < types.length; i++) {
+            if (assigned[i]) continue;
+            Class<?> type = types[i];
+            if (type == String.class) {
+                if (!trackIdAssigned && i == 0) {
+                    args[i] = trackId;
+                    trackIdAssigned = true;
+                } else if (!languageAssigned) {
+                    args[i] = language;
+                    languageAssigned = true;
+                } else {
+                    args[i] = null;
+                }
+                assigned[i] = true;
+            } else if (type == boolean.class) {
+                args[i] = Boolean.FALSE;
+                assigned[i] = true;
+            } else if (type == Boolean.class) {
+                args[i] = null;
+                assigned[i] = true;
+            } else {
+                return null;
+            }
+        }
+        return trackIdAssigned ? args : null;
+    }
+
+    private static String parameterAnnotationValue(Annotation[] annotations) {
+        if (annotations == null || annotations.length == 0) return null;
+        String fallback = null;
+        for (Annotation annotation : annotations) {
+            try {
+                Method valueMethod = annotation.annotationType().getMethod("value");
+                if (valueMethod.getParameterCount() != 0
+                        || valueMethod.getReturnType() != String.class) {
+                    continue;
+                }
+                Object value = valueMethod.invoke(annotation);
+                if (!(value instanceof String)) continue;
+                String text = (String) value;
+                if (text.isEmpty()) continue;
+                if (isKnownColorLyricsParam(text)) return text;
+                if (fallback == null) fallback = text;
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean isKnownColorLyricsParam(String name) {
+        return "trackId".equals(name)
+                || "vocalRemoval".equals(name)
+                || "clientLanguage".equals(name)
+                || "preview".equals(name)
+                || "prototype".equals(name);
     }
 
     private void requestSpotifyTrack(SpotifyTrack track,
@@ -244,7 +452,12 @@ final class NativeLyricsCaptureHook {
             // clientLanguage: prefer the Spotify app's resource configuration locale,
             // falling back to the system locale when unavailable or empty.
             String language = clientLanguage();
-            Object request = endpoint.invoke(client, id, false, language, false);
+            Object[] invokeArgs = buildColorLyricsArgs(endpoint, id, language);
+            if (invokeArgs == null) {
+                callback.onResult(null, "Spotify lyrics request unavailable");
+                return;
+            }
+            Object request = endpoint.invoke(client, invokeArgs);
             Class<?> consumer = XpReflect.findClass(
                     "io.reactivex.rxjava3.functions.Consumer", classLoader);
             Object success = Proxy.newProxyInstance(classLoader, new Class<?>[]{consumer},
@@ -311,13 +524,20 @@ final class NativeLyricsCaptureHook {
      * arrives, so the hook is skipped then.
      */
     private boolean missingClassesShipInApk(List<String> missing) {
-        if (missing.isEmpty()) return false;
+        return missingClassesShipInApk(symbols.cache, missing, name ->
+                !symbols.dexKit().findClass(FindClass.create().matcher(
+                        ClassMatcher.create().className(name))).isEmpty());
+    }
+
+    static boolean missingClassesShipInApk(
+            ResolvedSymbolCache cache, List<String> missing, DeferredPresenceProbe probe) {
+        if (missing == null || missing.isEmpty()) return false;
         try {
-            if (anyMissingShipsInApk(missing, name ->
-                    !symbols.dexKit().findClass(FindClass.create().matcher(
-                            ClassMatcher.create().className(name))).isEmpty())) {
-                return true;
-            }
+            boolean ships = cache != null
+                    ? cache.flag(missingClassesCacheKey(missing),
+                            () -> anyMissingShipsInApk(missing, probe))
+                    : anyMissingShipsInApk(missing, probe);
+            if (ships) return true;
             XpLog.log(NativeSpicyLyricsHook.TAG
                     + " native lyrics deferred ClassLoader hook skipped: none of the missing classes ship");
             return false;
@@ -325,6 +545,23 @@ final class NativeLyricsCaptureHook {
             XpLog.log(NativeSpicyLyricsHook.TAG + " native lyrics deferred check failed: " + t);
         }
         return true;
+    }
+
+    static String missingClassesCacheKey(List<String> missing) {
+        List<String> sorted = new ArrayList<>(missing);
+        Collections.sort(sorted);
+        String joined = String.join("\n", sorted);
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(joined.getBytes(StandardCharsets.UTF_8));
+            StringBuilder key = new StringBuilder("lyrics.missingShips.");
+            for (int i = 0; i < 8 && i < hash.length; i++) {
+                key.append(String.format(Locale.ROOT, "%02x", hash[i] & 0xff));
+            }
+            return key.toString();
+        } catch (Exception fallback) {
+            return "lyrics.missingShips." + Integer.toHexString(joined.hashCode());
+        }
     }
 
     /**
@@ -395,11 +632,12 @@ final class NativeLyricsCaptureHook {
     private void traceNativeLyricsLoad() {
         for (String[] probe : NATIVE_LOAD_TRACES) {
             try {
-                java.lang.reflect.Method traced = symbols.cache.method(
+                java.lang.reflect.Method traced = symbols.cache.optionalMethod(
                         "lyrics.nativeLoad." + String.join("|", probe), () -> {
                             var matches = symbols.dexKit().findMethod(
                                     FindMethod.create().matcher(
                                             MethodMatcher.create().usingStrings(probe)));
+                            Throwable loadFailure = null;
                             for (var data : matches) {
                                 try {
                                     java.lang.reflect.Method candidate =
@@ -409,12 +647,16 @@ final class NativeLyricsCaptureHook {
                                     if (Modifier.isAbstract(modifiers)
                                             || Modifier.isNative(modifiers)) continue;
                                     return candidate;
-                                } catch (Throwable ignored) {
+                                } catch (Throwable error) {
+                                    if (loadFailure == null) loadFailure = error;
                                 }
                             }
-                            throw new NoSuchMethodException(
-                                    "lyrics native load " + String.join(",", probe));
+                            if (loadFailure != null) {
+                                throw new IllegalStateException("lyrics native load candidate failed", loadFailure);
+                            }
+                            return null;
                         });
+                if (traced == null) continue;
                 final String tag = "traced:" + traced.getDeclaringClass().getName()
                         + "#" + traced.getName();
                 XpHooks.hookAfter(traced, "lyrics:" + tag, param -> {

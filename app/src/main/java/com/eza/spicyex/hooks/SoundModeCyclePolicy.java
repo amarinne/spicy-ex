@@ -3,7 +3,7 @@ package com.eza.spicyex.hooks;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.language.ReadingLanguagePolicy;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
+import com.eza.spicyex.lyrics.ScriptClassifier;
 
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 

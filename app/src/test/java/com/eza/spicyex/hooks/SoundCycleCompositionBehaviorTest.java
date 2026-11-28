@@ -1,18 +1,19 @@
 package com.eza.spicyex.hooks;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SettingsStore;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
-import com.eza.spicyex.lyrics.LyricsRenderConfig;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
+import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
+import com.eza.spicyex.lyrics.ScriptClassifier;
 import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
-import com.eza.spicyex.lyrics.processing.LyricsTransliterationSession;
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.render.LyricsTransliterationSession;
+import com.eza.spicyex.lyrics.DetectionResult;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.util.Collections;
 import org.junit.Test;
@@ -35,7 +36,7 @@ public class SoundCycleCompositionBehaviorTest {
                 null, settings.get(Settings.LAST_CHINESE_CYCLE_MODE), null, null);
 
         LyricsDocument mounted = document();
-        mounted.lines.get(0).japaneseReading = new SpicyJapaneseChineseProcessor.JapaneseReading(
+        mounted.lines.get(0).japaneseReading = new JapaneseReading(
                 mounted.lines.get(0).text, "stale reading", Collections.emptyList());
         LyricTimeline.applySyncedRows(mounted);
         AppliedLine active = mounted.appliedLines.get(0);

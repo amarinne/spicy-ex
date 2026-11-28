@@ -4,9 +4,9 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import com.eza.spicyex.lyrics.providers.SpicyOrgRetention;
-import com.eza.spicyex.xposed.XpHooks;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgRetention;
+import com.eza.spicyex.xposed.platform.XpHooks;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Uses an existing inert receiver action without changing Spotify's manifest or playback. */
 public final class SpicyOrgRetentionHook {

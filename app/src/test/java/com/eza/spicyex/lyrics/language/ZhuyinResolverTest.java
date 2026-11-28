@@ -1,10 +1,13 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.ScriptClassifier;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.lyrics.reading.DefaultRenderPlanBuilder;
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;

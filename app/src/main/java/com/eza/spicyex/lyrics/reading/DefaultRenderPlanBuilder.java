@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import com.eza.spicyex.lyrics.reading.ReadingContracts.RenderPlanBuilder;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ParsedLine;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingAnnotation;
@@ -15,8 +14,7 @@ import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TimedReadingUnit;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ValidationResult;
 
-public final class DefaultRenderPlanBuilder implements RenderPlanBuilder {
-    @Override
+public final class DefaultRenderPlanBuilder {
     public RenderPlan build(ParsedLine line, CanonicalLine canonical, List<ReadingAnnotation> annotations) {
         List<ReadingUnit> readingUnits = new ArrayList<>();
         for (ReadingAnnotation annotation : annotations) readingUnits.addAll(annotation.units);

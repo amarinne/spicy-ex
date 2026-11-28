@@ -1,6 +1,6 @@
 package com.eza.spicyex.hooks;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /**
  * Failure handling for surface document preparation that ran on the lyrics IO worker.

@@ -4,7 +4,7 @@ import android.os.Looper;
 
 import com.eza.spicyex.lyrics.language.mandarin.MandarinReader;
 import com.eza.spicyex.lyrics.language.mandarin.MandarinReadingLine;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

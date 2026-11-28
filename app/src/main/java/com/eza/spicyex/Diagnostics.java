@@ -2,14 +2,14 @@ package com.eza.spicyex;
 
 import android.content.Context;
 
-import com.eza.spicyex.diagnostics.DiagnosticCaptureStore;
-import com.eza.spicyex.diagnostics.DiagnosticEventBuffer;
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore;
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticEventBuffer;
 
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Privacy-safe, rate-limited diagnostics for defensive hook/cache paths. */
 public final class Diagnostics {
@@ -64,6 +64,10 @@ public final class Diagnostics {
 
     public static Map<String, String> context(String... keyValues) {
         return DiagnosticEventBuffer.context(keyValues);
+    }
+
+    public static String safeToken(String value, int maxChars) {
+        return DiagnosticEventBuffer.safeToken(value, maxChars);
     }
 
     public static void setHyperGlowBridgeStatus(String status) {

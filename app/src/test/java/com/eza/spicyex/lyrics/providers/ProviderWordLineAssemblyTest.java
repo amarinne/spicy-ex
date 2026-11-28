@@ -24,7 +24,7 @@ public class ProviderWordLineAssemblyTest {
         LyricsDocument netease = parser.parseNeteaseWordLyrics(null, TRACK, neteaseWordPayload(
                 "[1000,2000](1000,500,0)Hello(1500,500,0) (2000,400,0)world(2400,600,0)!"));
         LyricsDocument qq = parser.parseQqWordLyrics(null, TRACK,
-                LyricsParser.buildQqQrcResponseForTest(
+                QqQrcCodec.encodeResponseForTest(
                         "[1000,2000]Hello(1000,500) (1500,500)world(2000,400)!(2400,600)", ""));
 
         assertAssembledLine(netease);
@@ -36,7 +36,7 @@ public class ProviderWordLineAssemblyTest {
         LyricsDocument netease = parser.parseNeteaseWordLyrics(null, TRACK, neteaseWordPayload(
                 "[0,500]\n[500,500](500,500,0)   \n[1000,1000](1000,900,0)ok"));
         LyricsDocument qq = parser.parseQqWordLyrics(null, TRACK,
-                LyricsParser.buildQqQrcResponseForTest(
+                QqQrcCodec.encodeResponseForTest(
                         "[0,500]\n[500,500]   (500,500)\n[1000,1000]ok(1000,900)", ""));
 
         assertOnlyRemainingLine(netease);
@@ -46,7 +46,7 @@ public class ProviderWordLineAssemblyTest {
     @Test
     public void qqTitleAndCreditRowsStayFilteredBeforeAssembly() {
         LyricsDocument doc = parser.parseQqWordLyrics(null, TRACK,
-                LyricsParser.buildQqQrcResponseForTest(
+                QqQrcCodec.encodeResponseForTest(
                         "[0,1000]Song - Artist(0,1000)\n"
                                 + "[1000,1000]作词: Bob(1000,1000)\n"
                                 + "[2000,1000]actual(2000,500) line(2500,500)", ""));

@@ -1,10 +1,10 @@
 package com.eza.spicyex.lyrics.session;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TimedReadingUnit;
 
@@ -23,7 +23,7 @@ public final class SoundEntry implements LayerEntry {
     /** Span-aligned reading plan owned by the reading pipeline; null when line-level only. */
     public final RenderPlan renderPlan;
     /** Japanese furigana/romaji reading, when the Japanese processor produced one. */
-    public final SpicyJapaneseChineseProcessor.JapaneseReading japaneseReading;
+    public final JapaneseReading japaneseReading;
     public final List<SpanReading> spanReadings;
 
     public SoundEntry(String rowId, String displayText, String mode, RenderPlan renderPlan,
@@ -32,7 +32,7 @@ public final class SoundEntry implements LayerEntry {
     }
 
     public SoundEntry(String rowId, String displayText, String mode, RenderPlan renderPlan,
-                      SpicyJapaneseChineseProcessor.JapaneseReading japaneseReading,
+                      JapaneseReading japaneseReading,
                       List<SpanReading> spanReadings) {
         this.japaneseReading = japaneseReading;
         this.rowId = Digests.nz(rowId);

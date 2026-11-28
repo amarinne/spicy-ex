@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.cache;
 
-import com.eza.spicyex.lyrics.language.KoreanDisplayMode;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
 
 import org.junit.Test;

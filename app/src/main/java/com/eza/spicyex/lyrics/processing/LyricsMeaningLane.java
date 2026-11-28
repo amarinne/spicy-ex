@@ -1,6 +1,5 @@
 package com.eza.spicyex.lyrics.processing;
-
-import com.eza.spicyex.lyrics.language.ProviderTextDetectionStore;
+import com.eza.spicyex.lyrics.cache.ProviderTextDetectionStore;
 import com.eza.spicyex.lyrics.language.TextDetectionLookup;
 
 import android.content.Context;
@@ -13,23 +12,13 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
-import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.lyrics.ai.AiCancelledException;
 import com.eza.spicyex.lyrics.ai.AiMeaningRun;
-import com.eza.spicyex.lyrics.ai.AiLiveMonitor;
-import com.eza.spicyex.lyrics.ai.AiRunOutcome;
-import com.eza.spicyex.lyrics.ai.AiRunMonitor;
-import com.eza.spicyex.lyrics.ai.AiRequestLiveState;
-import com.eza.spicyex.lyrics.ai.AiRuntimeFailureLog;
 import com.eza.spicyex.lyrics.ai.AiSettings;
-import com.eza.spicyex.lyrics.ai.AiSignal;
-import com.eza.spicyex.lyrics.ai.AiText;
 import com.eza.spicyex.lyrics.session.CanonicalBase;
 import com.eza.spicyex.lyrics.session.CanonicalRow;
 import com.eza.spicyex.lyrics.session.LayerAuthority;
@@ -42,7 +31,7 @@ import com.eza.spicyex.lyrics.session.LayerRunCoalescer;
 import com.eza.spicyex.lyrics.session.LayerRunIdentity;
 import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 import okhttp3.OkHttpClient;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
@@ -128,18 +117,11 @@ public final class LyricsMeaningLane {
     private final ExecutorService laneExecutor;
     /** AI generation runs here so a 60s call never occupies a translation worker. */
     private final ExecutorService aiExecutor;
-    private final Poster poster;
     /** Elapsed-realtime source for run metrics; injectable so JVM tests control time. */
     private final LongSupplier clock;
     private final int processingVersion;
     private final MeaningProvider provider;
-    private final AiSettingsSource settingsSource;
-    /** Retires earlier runs of this lane: only the newest sequence may publish. */
-    private final AtomicLong laneSequence = new AtomicLong();
-    /** Call tag of the run currently allowed to publish; empty when the lane is idle. */
-    private volatile String activeTag = "";
-    /** Cancels the AI run in flight, if this lane started one. */
-    private volatile AiSignal aiSignal;
+    private final DerivedLaneRuntime runtime;
 
     public LyricsMeaningLane(Context context, OkHttpClient http, ExecutorService laneExecutor,
                              ExecutorService aiExecutor, Handler handler, int processingVersion) {
@@ -164,27 +146,17 @@ public final class LyricsMeaningLane {
      */
     LyricsMeaningLane(Context context, OkHttpClient http, ExecutorService laneExecutor,
                       ExecutorService aiExecutor, int processingVersion,
-                      MeaningProvider provider, Poster poster, LongSupplier clock,
-                      AiSettingsSource settingsSource) {
+                      MeaningProvider provider, DerivedLaneRuntime.Poster poster, LongSupplier clock,
+                      DerivedLaneRuntime.AiSettingsSource settingsSource) {
         this.context = context;
         this.http = http;
         this.laneExecutor = laneExecutor;
         this.aiExecutor = aiExecutor == null ? laneExecutor : aiExecutor;
-        this.poster = poster;
         this.clock = clock;
         this.processingVersion = processingVersion;
         this.provider = provider;
-        this.settingsSource = settingsSource;
-    }
-
-    /** Dispatches a lane callback onto the owning surface. */
-    interface Poster {
-        void post(Runnable action);
-    }
-
-    /** Where the lane reads AI configuration from; one source per lane instance. */
-    interface AiSettingsSource {
-        AiSettings create(Context context);
+        this.runtime = new DerivedLaneRuntime(context, http, LayerKind.MEANING, TAG, AI_COMPONENT,
+                "ai translation", poster, settingsSource, provider::cancel);
     }
 
     /** @return true when a run was started; false when the layer is disabled or already satisfied */
@@ -201,7 +173,7 @@ public final class LyricsMeaningLane {
             LyricsSecondaryProcessor.Callback callback
     ) {
         if (snapshot == null || snapshot.lines.isEmpty()) return false;
-        final AiSettings aiSettings = settingsSource.create(context);
+        final AiSettings aiSettings = runtime.readSettings();
         // Automatic mode may replay paid output after credential removal. Dispatch still requires canRequest().
         final boolean aiAutomatic = aiSettings.translationAutomatic();
         final boolean wanted = snapshot.translationPending && provider.handles(backend);
@@ -221,10 +193,7 @@ public final class LyricsMeaningLane {
             }
         }
 
-        final DerivedLayerRun run = DerivedLayerRun.begin(context, LayerKind.MEANING, workerSnapshot, laneSequence);
-        String retired = activeTag;
-        activeTag = run.tag;
-        if (!retired.isEmpty()) provider.cancel(http, retired);
+        final DerivedLayerRun run = runtime.beginAndRetire(workerSnapshot);
 
         // AI remains the display authority. The composer may optionally ask for a Google draft as
         // request input; otherwise Meaning reads canonical source directly. Google preview is the
@@ -252,7 +221,7 @@ public final class LyricsMeaningLane {
         }
 
         if (work.isEmpty()) {
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.MEANING, null, LayerFailure.NONE, "", 0));
             return false;
         }
@@ -282,7 +251,7 @@ public final class LyricsMeaningLane {
                         workerSnapshot, work, entries, translated, changed, true, run.tag, run,
                         googleStats);
                 if (!retry.isEmpty() && run.accepts(currentGuard, id, generation, snapshot)) {
-                    post(run, id, generation, snapshot, currentGuard,
+                    runtime.post(run, id, generation, snapshot, currentGuard,
                             () -> callback.progress("Retrying echoed translations... " + retry.size()));
                     translateBatchPass(id, effectiveSourceLang, targetLang, workerSnapshot, retry,
                             entries, translated, changed, false, run.tag, run, googleStats);
@@ -300,13 +269,11 @@ public final class LyricsMeaningLane {
             boolean complete = translated.containsAll(work);
             logGoogleSettlement(googleStats, translated.size(), complete,
                     clock.getAsLong() - startedAtMs);
-            boolean includes = complete
-                    && (LyricsDocumentProcessor.hasDisplayedTranslation(workerSnapshot) || !translated.isEmpty());
             int finalChanged = changed.get();
             LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
             LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
                     clock.getAsLong() - startedAtMs);
-            post(run, id, generation, snapshot, currentGuard,
+            runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.MEANING, artifactOf(run, entries, complete),
                             googleStats.failure(),
                             googleStats.message(finalChanged), finalChanged));
@@ -359,35 +326,26 @@ public final class LyricsMeaningLane {
             return explicitAiRequest;
         }
 
-        final AiSignal signal = new AiSignal();
-        aiSignal = signal;
-        if (allowProviderRequest) {
-            AiRequestLiveState.begin(LayerKind.MEANING, run.canonicalDigest(), run.tag);
-            Diagnostics.event(AI_COMPONENT, "request_started",
-                    Diagnostics.context("provider", aiProviderId()));
-        }
-        final AiRunMonitor monitor = allowProviderRequest
-                ? new AiLiveMonitor(LayerKind.MEANING, run.canonicalDigest(), run.tag)
-                : null;
+        final DerivedLaneRuntime.AiAttempt attempt =
+                runtime.beginAiAttempt(run, aiProviderId(), allowProviderRequest);
         final long startedAtMs = clock.getAsLong();
         // The coalescer key is claimed above, on this thread. If the executor refuses the task
         // nothing would ever release it, and every later request for this song would be told the
         // work is already in flight — forever, with no owner.
         try {
-            aiExecutor.execute(new Runnable() {
-            @Override public void run() {
+            aiExecutor.execute(() -> {
                 AiMeaningRun.Result result = null;
                 LayerFailure aiFailure = LayerFailure.NONE;
                 MeaningArtifact googleBaseline = null;
                 boolean refineGoogle = false;
                 try {
                     if (!run.accepts(currentGuard, id, generation, snapshot)) return;
-                    AiSettings settings = settingsSource.create(context);
+                    AiSettings settings = runtime.readSettings();
                     // Only Google draft refines. AI-only runs raw by contract; the preview flow
                     // never enters this path.
                     refineGoogle = settings.meaningFlow() == AiSettings.MeaningFlow.GOOGLE_DRAFT;
                     result = AiMeaningRun.run(context, settings, run.base, workerSnapshot,
-                            null, refineGoogle, targetLang, false, signal, null, false);
+                            null, refineGoogle, targetLang, false, attempt.signal, null, false);
                     if (refineGoogle && !result.hasArtifact()) {
                         GoogleFallbackResult googleResult = googleFallback(run, id, workerSnapshot,
                                 googleWork, effectiveSourceLang, targetLang);
@@ -397,19 +355,16 @@ public final class LyricsMeaningLane {
                     }
                     if (googleBaseline != null) {
                         final MeaningArtifact preliminary = googleBaseline;
-                        post(run, id, generation, snapshot, currentGuard, new Runnable() {
-                            @Override public void run() {
-                                callback.rerender(LayerKind.MEANING, preliminary,
-                                        "Showing Google translation while AI works");
-                            }
-                        });
+                        runtime.post(run, id, generation, snapshot, currentGuard,
+                                () -> callback.rerender(LayerKind.MEANING, preliminary,
+                                        "Showing Google translation while AI works"));
                     }
                     if (shouldRequestMeaning(result != null && result.hasArtifact(),
                             result != null && result.legacy)) {
                         AiMeaningRun.Result requested = AiMeaningRun.run(context, settings,
                                 run.base, workerSnapshot, googleBaseline, refineGoogle, targetLang,
-                                allowProviderRequest, signal, monitor, explicitAiRequest,
-                                partial -> post(run, id, generation, snapshot, currentGuard,
+                                allowProviderRequest, attempt.signal, attempt.monitor, explicitAiRequest,
+                                partial -> runtime.post(run, id, generation, snapshot, currentGuard,
                                         () -> {
                                             XpLog.log(TAG + " ai partial rows="
                                                     + partial.allEntries().size());
@@ -422,46 +377,17 @@ public final class LyricsMeaningLane {
                                 && (requested == null || !requested.hasArtifact());
                         if (!keepFirst) result = requested;
                     }
-                    if (result != null && result.outcome != null
-                            && result.outcome.kind == AiRunOutcome.Kind.FAILED) {
-                        aiFailure = result.outcome.failure;
-                        AiRequestLiveState.fail(LayerKind.MEANING, run.canonicalDigest(), run.tag,
-                                result.outcome.failureToken, result.outcome.failure.httpStatus,
-                                result.outcome.failureDetail);
-                        recordAiOutcome("request_failed", "failed",
-                                result.outcome.failureToken,
-                                result.outcome.failure.httpStatus);
-                        XpLog.log(TAG + " ai translation outcome=failed token="
-                                + result.outcome.failureToken + " status="
-                                + result.outcome.failure.httpStatus + " rule="
-                                + result.outcome.failureDetail);
-                    } else if (result != null && result.outcome != null
-                            && (result.outcome.kind == AiRunOutcome.Kind.COMPLETED
-                            || result.outcome.kind == AiRunOutcome.Kind.REUSED)) {
-                        recordAiOutcome("request_settled",
-                                result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT),
-                                "", 0);
-                        XpLog.log(TAG + " ai translation outcome="
-                                + result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT)
-                                + " durable=" + result.outcome.durable);
-                    }
+                    aiFailure = runtime.settleAiOutcome(run, result == null ? null : result.outcome);
                 } catch (AiCancelledException cancelled) {
                     // Expected on a track change; the run already stored whatever it had finished.
-                    AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(), run.tag);
-                    recordAiOutcome("request_settled", "cancelled", "", 0);
+                    runtime.onAiCancelled(run);
                     return;
                 } catch (Throwable failure) {
-                    XpLog.log(TAG + " ai translation failed: "
-                            + AiRuntimeFailureLog.describe(failure));
-                    aiFailure = LayerFailure.ai(LayerFailure.Reason.UNAVAILABLE,
-                            "runtime_unavailable", 0);
-                    AiRequestLiveState.fail(LayerKind.MEANING, run.canonicalDigest(), run.tag,
-                            "runtime_unavailable", 0, failure.getClass().getSimpleName());
-                    recordAiOutcome("request_failed", "failed", "runtime_unavailable", 0);
+                    aiFailure = runtime.onAiRuntimeFailure(run, failure);
                 } finally {
                     COALESCER.finish(runIdentity);
                 }
-                AiRequestLiveState.complete(LayerKind.MEANING, run.canonicalDigest(), run.tag);
+                runtime.completeAiLiveState(run);
 
                 MeaningArtifact aiArtifact = result == null ? null : result.artifact;
                 if (aiArtifact != null && googleBaseline != null) {
@@ -491,17 +417,13 @@ public final class LyricsMeaningLane {
                 LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
                 LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
                         clock.getAsLong() - startedAtMs);
-                post(run, id, generation, snapshot, currentGuard, new Runnable() {
-                    @Override public void run() {
-                        callback.complete(LayerKind.MEANING, finalArtifact, finalFailure,
-                                "AI translated " + changed + " lines", changed);
-                    }
-                });
-            }
+                runtime.post(run, id, generation, snapshot, currentGuard,
+                        () -> callback.complete(LayerKind.MEANING, finalArtifact, finalFailure,
+                                "AI translated " + changed + " lines", changed));
             });
         } catch (RuntimeException notDispatched) {
             COALESCER.finish(runIdentity);
-            AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(), run.tag);
+            runtime.cancelAiLiveState(run);
             XpLog.log(TAG + " ai translation not dispatched: "
                     + notDispatched.getClass().getSimpleName());
             return false;
@@ -543,61 +465,48 @@ public final class LyricsMeaningLane {
         final MeaningPreviewRace race = new MeaningPreviewRace(
                 run.base, requiredRowIds(run.base, workerSnapshot, sourceLang, targetLang,
                         ProviderTextDetectionStore.lookup(context)));
-        final AiSignal signal = new AiSignal();
-        aiSignal = signal;
-        if (allowProviderRequest) {
-            AiRequestLiveState.begin(LayerKind.MEANING, run.canonicalDigest(), run.tag);
-            Diagnostics.event(AI_COMPONENT, "request_started",
-                    Diagnostics.context("provider", aiProviderId()));
-        }
-        final AiRunMonitor monitor = allowProviderRequest
-                ? new AiLiveMonitor(LayerKind.MEANING, run.canonicalDigest(), run.tag)
-                : null;
+        final DerivedLaneRuntime.AiAttempt attempt =
+                runtime.beginAiAttempt(run, aiProviderId(), allowProviderRequest);
         final long startedAtMs = clock.getAsLong();
 
         // Google display child. Lane executor, immediately; it shares the parent's run guard and
         // cancellation tag but never the AI executor's queue.
         try {
-            laneExecutor.execute(new Runnable() {
-                @Override public void run() {
-                        MeaningArtifact google = null;
-                        LayerFailure googleFailure = LayerFailure.NONE;
-                    try {
-                        if (!run.accepts(currentGuard, id, generation, snapshot)) {
-                            race.abandonAi();
-                            AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(),
-                                    run.tag);
-                            COALESCER.finish(runIdentity);
-                            return;
+            laneExecutor.execute(() -> {
+                MeaningArtifact google = null;
+                LayerFailure googleFailure = LayerFailure.NONE;
+                try {
+                    if (!run.accepts(currentGuard, id, generation, snapshot)) {
+                        race.abandonAi();
+                        runtime.cancelAiLiveState(run);
+                        COALESCER.finish(runIdentity);
+                        return;
+                    }
+                    GoogleFallbackResult googleResult = googleFallback(run, id, workerSnapshot,
+                            googleWork, effectiveSourceLang, targetLang);
+                    google = googleResult.artifact;
+                    googleFailure = googleResult.failure;
+                } catch (Throwable failure) {
+                    XpLog.log(TAG + " preview google failed: "
+                            + failure.getClass().getSimpleName());
+                }
+                final MeaningPreviewRace.Outcome googleOutcome = race.onGoogleSettled(google);
+                if (googleFailure.isFailure()) {
+                    postGoogleFailureIfNeeded(run, id, generation, snapshot, currentGuard,
+                            callback, googleFailure);
+                }
+                if (googleOutcome.preliminary) {
+                    final MeaningArtifact preliminary = googleOutcome.artifact;
+                    runtime.postRaw(() -> {
+                        if (run.accepts(currentGuard, id, generation, snapshot)
+                                && race.mayPublishPreliminary(preliminary)) {
+                            callback.rerender(LayerKind.MEANING, preliminary,
+                                    "Showing Google translation while AI works");
                         }
-                        GoogleFallbackResult googleResult = googleFallback(run, id, workerSnapshot,
-                                googleWork, effectiveSourceLang, targetLang);
-                        google = googleResult.artifact;
-                        googleFailure = googleResult.failure;
-                    } catch (Throwable failure) {
-                        XpLog.log(TAG + " preview google failed: "
-                                + failure.getClass().getSimpleName());
-                    }
-                    final MeaningPreviewRace.Outcome googleOutcome = race.onGoogleSettled(google);
-                    if (googleFailure.isFailure()) {
-                        postGoogleFailureIfNeeded(run, id, generation, snapshot, currentGuard,
-                                callback, googleFailure);
-                    }
-                    if (googleOutcome.preliminary) {
-                        final MeaningArtifact preliminary = googleOutcome.artifact;
-                        poster.post(new Runnable() {
-                            @Override public void run() {
-                                if (run.accepts(currentGuard, id, generation, snapshot)
-                                        && race.mayPublishPreliminary(preliminary)) {
-                                    callback.rerender(LayerKind.MEANING, preliminary,
-                                            "Showing Google translation while AI works");
-                                }
-                            }
-                        });
-                    } else {
-                        completePreviewRun(run, id, generation, snapshot, currentGuard, callback,
-                                runIdentity, googleOutcome);
-                    }
+                    });
+                } else {
+                    completePreviewRun(run, id, generation, snapshot, currentGuard, callback,
+                            runIdentity, googleOutcome);
                 }
             });
         } catch (RuntimeException notDispatched) {
@@ -615,92 +524,58 @@ public final class LyricsMeaningLane {
         // AI starts in parallel with Google instead of stalling behind Google's network latency;
         // MeaningPreviewRace prevents late Google from ever regressing streamed or settled AI.
         try {
-            aiExecutor.execute(new Runnable() {
-                @Override public void run() {
-                    AiMeaningRun.Result result = null;
-                    LayerFailure aiFailure = LayerFailure.NONE;
-                    try {
-                        if (!run.accepts(currentGuard, id, generation, snapshot)) {
-                            race.abandonAi();
-                            AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(),
-                                    run.tag);
-                            COALESCER.finish(runIdentity);
-                            return;
-                        }
-                        // Raw lyrics only. Preview never sends a baseline and never reports
-                        // baseline_unavailable: Google here is display, not request input.
-                        result = AiMeaningRun.run(context, settingsSource.create(context), run.base,
-                                workerSnapshot, null, false, targetLang,
-                                allowProviderRequest, signal, monitor, explicitAiRequest,
-                                partial -> post(run, id, generation, snapshot, currentGuard,
-                                        () -> {
-                                            boolean publish = race.mayPublishAiPartial();
-                                            XpLog.log(TAG + " ai partial rows="
-                                                    + partial.allEntries().size()
-                                                    + " published=" + publish);
-                                            if (publish) {
-                                                callback.rerender(LayerKind.MEANING, partial,
-                                                        AI_ARRIVING);
-                                            }
-                                        }));
-                        if (result != null && result.outcome != null
-                                && result.outcome.kind == AiRunOutcome.Kind.FAILED) {
-                            aiFailure = result.outcome.failure;
-                            AiRequestLiveState.fail(LayerKind.MEANING, run.canonicalDigest(),
-                                    run.tag, result.outcome.failureToken,
-                                    result.outcome.failure.httpStatus,
-                                    result.outcome.failureDetail);
-                            recordAiOutcome("request_failed", "failed",
-                                    result.outcome.failureToken,
-                                    result.outcome.failure.httpStatus);
-                            XpLog.log(TAG + " ai translation outcome=failed token="
-                                    + result.outcome.failureToken + " status="
-                                    + result.outcome.failure.httpStatus + " rule="
-                                    + result.outcome.failureDetail);
-                        } else if (result != null && result.outcome != null
-                                && (result.outcome.kind == AiRunOutcome.Kind.COMPLETED
-                                || result.outcome.kind == AiRunOutcome.Kind.REUSED)) {
-                            recordAiOutcome("request_settled",
-                                    result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT),
-                                    "", 0);
-                            XpLog.log(TAG + " ai translation outcome="
-                                    + result.outcome.kind.name().toLowerCase(java.util.Locale.ROOT)
-                                    + " durable=" + result.outcome.durable);
-                        }
-                    } catch (AiCancelledException cancelled) {
-                        // Expected on a track change; the run already stored whatever it had.
-                        AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(),
-                                run.tag);
-                        recordAiOutcome("request_settled", "cancelled", "", 0);
+            aiExecutor.execute(() -> {
+                AiMeaningRun.Result result = null;
+                LayerFailure aiFailure = LayerFailure.NONE;
+                try {
+                    if (!run.accepts(currentGuard, id, generation, snapshot)) {
+                        race.abandonAi();
+                        runtime.cancelAiLiveState(run);
                         COALESCER.finish(runIdentity);
                         return;
-                    } catch (Throwable failure) {
-                        XpLog.log(TAG + " ai translation failed: "
-                                + AiRuntimeFailureLog.describe(failure));
-                        aiFailure = LayerFailure.ai(LayerFailure.Reason.UNAVAILABLE,
-                                "runtime_unavailable", 0);
-                        AiRequestLiveState.fail(LayerKind.MEANING, run.canonicalDigest(), run.tag,
-                                "runtime_unavailable", 0, failure.getClass().getSimpleName());
-                        recordAiOutcome("request_failed", "failed", "runtime_unavailable", 0);
                     }
-                    AiRequestLiveState.complete(LayerKind.MEANING, run.canonicalDigest(), run.tag);
-
-                    MeaningArtifact artifact = result == null ? null : result.artifact;
-                    // The preliminary was display-only: the paid record stays keyed to raw
-                    // lyrics, so no Google baseline is folded into the final artifact.
-                    final MeaningPreviewRace.Outcome outcome = race.onAiSettled(artifact,
-                            aiFailure);
-                    LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
-                    LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
-                            clock.getAsLong() - startedAtMs);
-                    completePreviewRun(run, id, generation, snapshot, currentGuard, callback,
-                            runIdentity, outcome);
+                    // Raw lyrics only. Preview never sends a baseline and never reports
+                    // baseline_unavailable: Google here is display, not request input.
+                    result = AiMeaningRun.run(context, runtime.readSettings(), run.base,
+                            workerSnapshot, null, false, targetLang,
+                            allowProviderRequest, attempt.signal, attempt.monitor, explicitAiRequest,
+                            partial -> runtime.post(run, id, generation, snapshot, currentGuard,
+                                    () -> {
+                                        boolean publish = race.mayPublishAiPartial();
+                                        XpLog.log(TAG + " ai partial rows="
+                                                + partial.allEntries().size()
+                                                + " published=" + publish);
+                                        if (publish) {
+                                            callback.rerender(LayerKind.MEANING, partial,
+                                                    AI_ARRIVING);
+                                        }
+                                    }));
+                    aiFailure = runtime.settleAiOutcome(run, result == null ? null : result.outcome);
+                } catch (AiCancelledException cancelled) {
+                    // Expected on a track change; the run already stored whatever it had.
+                    runtime.onAiCancelled(run);
+                    COALESCER.finish(runIdentity);
+                    return;
+                } catch (Throwable failure) {
+                    aiFailure = runtime.onAiRuntimeFailure(run, failure);
                 }
+                runtime.completeAiLiveState(run);
+
+                MeaningArtifact artifact = result == null ? null : result.artifact;
+                // The preliminary was display-only: the paid record stays keyed to raw
+                // lyrics, so no Google baseline is folded into the final artifact.
+                final MeaningPreviewRace.Outcome outcome = race.onAiSettled(artifact,
+                        aiFailure);
+                LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
+                LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
+                        clock.getAsLong() - startedAtMs);
+                completePreviewRun(run, id, generation, snapshot, currentGuard, callback,
+                        runIdentity, outcome);
             });
         } catch (RuntimeException notDispatched) {
             race.abandonAi();
             COALESCER.finish(runIdentity);
-            AiRequestLiveState.cancel(LayerKind.MEANING, run.canonicalDigest(), run.tag);
+            runtime.cancelAiLiveState(run);
             // The same tag owns both children's calls, so this aborts the Google child too.
             provider.cancel(http, run.tag);
             XpLog.log(TAG + " preview ai translation not dispatched: "
@@ -720,31 +595,13 @@ public final class LyricsMeaningLane {
         if (outcome == null || !outcome.terminal) return;
         COALESCER.finish(runIdentity);
         final int changed = outcome.artifact == null ? 0 : outcome.artifact.size();
-        post(run, id, generation, snapshot, currentGuard, new Runnable() {
-            @Override public void run() {
-                callback.complete(LayerKind.MEANING, outcome.artifact, outcome.failure,
-                        "AI translated " + changed + " lines", changed);
-            }
-        });
-    }
-
-    /**
-     * One allowlisted diagnostic event for the AI side of this lane.
-     *
-     * <p>Only context keys already on the capture filter are used — {@code provider}, {@code
-     * result}, {@code reason}, and {@code status} — so nothing here can silently drop. Tokens name
-     * the failure; no lyric text, payload, or URL travels with them.
-     */
-    private void recordAiOutcome(String operation, String result, String reason, int httpStatus) {
-        Diagnostics.event(AI_COMPONENT, operation, Diagnostics.context(
-                "provider", aiProviderId(),
-                "result", result,
-                "reason", AiText.nz(reason),
-                "status", httpStatus > 0 ? String.valueOf(httpStatus) : ""));
+        runtime.post(run, id, generation, snapshot, currentGuard,
+                () -> callback.complete(LayerKind.MEANING, outcome.artifact, outcome.failure,
+                        "AI translated " + changed + " lines", changed));
     }
 
     private String aiProviderId() {
-        return settingsSource.create(context).providerId();
+        return runtime.readSettings().providerId();
     }
 
     private GoogleFallbackResult googleFallback(DerivedLayerRun run, String id,
@@ -800,7 +657,7 @@ public final class LyricsMeaningLane {
                                            LyricsSecondaryProcessor.Callback callback,
                                            LayerFailure failure) {
         if (failure == null || failure.reason != LayerFailure.Reason.RATE_LIMITED) return;
-        post(run, id, generation, snapshot, guard,
+        runtime.post(run, id, generation, snapshot, guard,
                 () -> callback.progress("Google translation rate limited"));
     }
 
@@ -1000,15 +857,7 @@ public final class LyricsMeaningLane {
      * skipped track stops costing provider calls instead of merely having its callbacks ignored.
      */
     public void cancelActive() {
-        laneSequence.incrementAndGet();
-        String retired = activeTag;
-        activeTag = "";
-        if (!retired.isEmpty()) provider.cancel(http, retired);
-        AiSignal signal = aiSignal;
-        aiSignal = null;
-        // Aborts the socket as well as the callback, so skipping a track stops the transfer. It
-        // still cannot promise the provider did not bill for what it had already served.
-        if (signal != null) signal.abort("track_change");
+        runtime.cancelActive();
     }
 
     /** The artifact for what this lane translated, built from entries collected while it worked. */
@@ -1046,31 +895,18 @@ public final class LyricsMeaningLane {
         return rows;
     }
 
-    private static boolean isCurrent(LyricsSecondaryProcessor.CurrentGuard guard, String id,
-                                     int generation, LyricsDocument snapshot) {
-        return guard == null || guard.isCurrent(id, generation, snapshot);
-    }
-
     /** Replays captured work only while its session and configuration still match. */
     private void replayIfCurrent(DerivedLayerRun run, String id, int generation,
                                  LyricsDocument snapshot,
                                  LyricsSecondaryProcessor.CurrentGuard guard, Runnable replay) {
         // finish() runs on a worker. Check and re-enter on the session dispatcher, so a track
         // or settings change cannot interleave between acceptance and retiring the active run.
-        poster.post(() -> {
+        runtime.postRaw(() -> {
             if (!run.isNewest()) return;
             if (guard != null && !guard.isCurrent(id, generation, snapshot)) return;
             if (!run.configId().equals(LyricsDocumentProcessor.meaningConfigId(context))) return;
             LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.COALESCED_RUN_JOINED);
             replay.run();
-        });
-    }
-
-    private void post(DerivedLayerRun run, String id, int generation, LyricsDocument snapshot,
-                      LyricsSecondaryProcessor.CurrentGuard guard, Runnable action) {
-        poster.post(() -> {
-            if (!run.accepts(guard, id, generation, snapshot)) return;
-            action.run();
         });
     }
 }

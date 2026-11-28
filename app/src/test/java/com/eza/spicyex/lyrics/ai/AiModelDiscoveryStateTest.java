@@ -1,9 +1,11 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.settings.AiCredentialStore;
+
 import static org.junit.Assert.*;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.util.Map;
 import org.junit.Before;

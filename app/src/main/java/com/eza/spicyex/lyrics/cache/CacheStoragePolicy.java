@@ -2,11 +2,11 @@ package com.eza.spicyex.lyrics.cache;
 
 import android.content.Context;
 
+import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.providers.LyricsResponseCache;
-import com.eza.spicyex.lyrics.session.AIPaidArtifactCache;
-import com.eza.spicyex.lyrics.session.CanonicalSourceCache;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.catalog.CanonicalSourceCache;
+import com.eza.spicyex.lyrics.catalog.SpicyCacheStore;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -42,7 +42,7 @@ public final class CacheStoragePolicy {
             OPTION_32_MB, OPTION_128_MB, OPTION_512_MB, OPTION_1024_MB, OPTION_NO_LIMIT);
 
     /** Deliberate unlimited sentinel: never use a "large" number as unlimited. */
-    public static final long UNLIMITED = Long.MAX_VALUE;
+    public static final long UNLIMITED = SpicyCacheStore.UNLIMITED;
 
     private static final long KIB = 1024L;
 
@@ -87,7 +87,7 @@ public final class CacheStoragePolicy {
         return left * right;
     }
 
-    static long saturatingAdd(long left, long right) {
+    public static long saturatingAdd(long left, long right) {
         long a = Math.max(0L, left);
         long b = Math.max(0L, right);
         return Long.MAX_VALUE - a < b ? Long.MAX_VALUE : a + b;
@@ -155,22 +155,20 @@ public final class CacheStoragePolicy {
     public static long totalBudget(Context context) {
         if (context == null) return totalBudgetBytes(DEFAULT_OPTION);
         try {
-            String stored = context.getSharedPreferences(
-                    SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE)
-                    .getString(Settings.CACHE_SIZE.key, Settings.CACHE_SIZE.defaultValue);
-            return totalBudgetBytes(Settings.CACHE_SIZE.coerce(stored));
+            return totalBudgetBytes(SpotifyPlusConfig.from(context).get(Settings.CACHE_SIZE));
         } catch (Throwable t) {
+            Diagnostics.warn("CacheStoragePolicy", "totalBudget", t);
             return totalBudgetBytes(DEFAULT_OPTION);
         }
     }
 
     /**
-     * Combined logical-payload bytes across the seven owned stores, for the settings panel usage
-     * display. Counts stored payloads only (UTF-8 string bytes, SQLite {@code raw_bytes}); order
-     * keys, timestamps, reservations, and the legacy paid-AI migration XML are never counted.
+     * Combined logical-payload bytes across the six non-paid-AI lyric stores (Sound, Meaning,
+     * detection, Google, canonical source, raw provider responses). Callers showing combined
+     * storage add {@code AIPaidArtifactCache.usageBytes(context)} via {@link #saturatingAdd}.
      * A corrupt or unreadable store contributes zero, never a failure.
      */
-    public static long storedTotal(Context context) {
+    public static long localStoredTotal(Context context) {
         if (context == null) return 0L;
         long total = 0L;
         total = saturatingAdd(total, LyricCaches.soundStoreUsageBytes(context));
@@ -179,7 +177,6 @@ public final class CacheStoragePolicy {
         total = saturatingAdd(total, LyricCaches.googleStoreUsageBytes(context));
         total = saturatingAdd(total, CanonicalSourceCache.usageBytes(context));
         total = saturatingAdd(total, LyricsResponseCache.usageBytes(context));
-        total = saturatingAdd(total, AIPaidArtifactCache.usageBytes(context));
         return total;
     }
 
@@ -199,6 +196,7 @@ public final class CacheStoragePolicy {
             }
             return total;
         } catch (Throwable t) {
+            Diagnostics.warn("CacheStoragePolicy", "preferenceStoreUsage", t);
             return 0L;
         }
     }

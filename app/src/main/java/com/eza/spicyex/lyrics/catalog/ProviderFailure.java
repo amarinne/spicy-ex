@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.catalog;
 
-import com.eza.spicyex.lyrics.catalog.CatalogSource.ProviderStatus;
+import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
 
 /** A failure chosen at its origin. Display text never determines persisted retry policy. */
 public final class ProviderFailure extends IllegalStateException {

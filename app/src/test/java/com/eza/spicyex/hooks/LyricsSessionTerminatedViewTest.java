@@ -2,7 +2,7 @@ package com.eza.spicyex.hooks;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.catalog.*;
-import com.eza.spicyex.lyrics.providers.SpicyOrgAccessState;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 import java.lang.reflect.*;
 import java.util.Collections;

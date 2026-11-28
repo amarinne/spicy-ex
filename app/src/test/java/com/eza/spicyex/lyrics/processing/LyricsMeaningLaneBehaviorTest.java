@@ -8,8 +8,8 @@ import static org.junit.Assert.assertTrue;
 import android.content.Context;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.lyrics.ai.AiCredentialStore;
+import com.eza.spicyex.settings.SettingsStore;
+import com.eza.spicyex.settings.AiCredentialStore;
 import com.eza.spicyex.lyrics.ai.AiChunkRecord;
 import com.eza.spicyex.lyrics.ai.AiHttpTestControl;
 import com.eza.spicyex.lyrics.ai.AiPaidRecord;

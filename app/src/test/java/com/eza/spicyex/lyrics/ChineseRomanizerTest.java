@@ -1,17 +1,17 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.language.LyricsLocalRomanizer;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
-import com.eza.spicyex.lyrics.language.ScriptClassifier;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
 import com.eza.spicyex.lyrics.language.EzaChineseRomanizer;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 import java.util.Collections;
 
@@ -142,11 +142,11 @@ public class ChineseRomanizerTest {
         LyricsLine line = new LyricsLine();
         line.text = "中国";
         doc.language = "ja";
-        line.detection = com.eza.spicyex.lyrics.session.DetectionResult.detected("", line.text,
+        line.detection = com.eza.spicyex.lyrics.DetectionResult.detected("", line.text,
                 ScriptClassifier.ScriptClass.CHINESE, "zh", .99);
-        line.japaneseReading = new SpicyJapaneseChineseProcessor.JapaneseReading(
+        line.japaneseReading = new JapaneseReading(
                 "中国", "naka kuni", Collections.singletonList(
-                new SpicyJapaneseChineseProcessor.FuriganaSegment(0, 1, "なか")));
+                new JapaneseReading.FuriganaSegment(0, 1, "なか")));
 
         String romanized = LyricsLocalRomanizer.romanizeLine(
                 new RomanizationOptions(SpotifyPlusConfig.CHINESE_MODE_PINYIN, "Off", false, "Off", false),

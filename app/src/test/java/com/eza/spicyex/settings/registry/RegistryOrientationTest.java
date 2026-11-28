@@ -7,7 +7,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.testsupport.FakeAndroidContext;
 

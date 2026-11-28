@@ -13,7 +13,7 @@ import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.values.BackgroundEffect;
 import com.eza.spicyex.settings.values.BackgroundEffectPool;
 import com.eza.spicyex.settings.values.StoredValues;
-import com.eza.spicyex.lyrics.LyricsFontValidator;
+import com.eza.spicyex.lyrics.render.LyricsFontValidator;
 import com.eza.spicyex.settings.BlurStrength;
 import com.eza.spicyex.settings.registry.ControlSpec;
 import com.eza.spicyex.settings.registry.UiContext;

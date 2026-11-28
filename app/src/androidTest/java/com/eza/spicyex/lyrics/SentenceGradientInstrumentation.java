@@ -1,5 +1,11 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.GlowFlexbox;
+import com.eza.spicyex.lyrics.render.LyricsLineViewState;
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
+import com.eza.spicyex.lyrics.render.SpicyAnimatedTextView;
+
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;

@@ -6,15 +6,15 @@ import android.widget.TextView;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.lyrics.language.MandarinReadings;
 import com.eza.spicyex.settings.values.ChineseMode;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.registry.UiContext;
 import com.eza.spicyex.ui.SettingsUiStrings;
-import com.eza.spicyex.lyrics.providers.LyricsResponseCache;
+import com.eza.spicyex.lyrics.cache.LyricsResponseCache;
 import com.eza.spicyex.lyrics.cache.CacheStoragePolicy;
-import com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore;
-import com.eza.spicyex.lyrics.session.AIPaidArtifactCache;
-import com.eza.spicyex.lyrics.session.CanonicalSourceCache;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore;
+import com.eza.spicyex.lyrics.ai.AIPaidArtifactCache;
+import com.eza.spicyex.lyrics.catalog.CanonicalSourceCache;
 import com.eza.spicyex.ui.ActionIconDrawable;
 import com.eza.spicyex.ui.PanelDialog;
 
@@ -80,7 +80,9 @@ public final class PanelDialogs {
         // Cache size only: recompute once per dialog so the selected option carries the usage suffix.
         final String usageSuffix = setting == Settings.CACHE_SIZE
                 ? " · " + CacheStoragePolicy.formatBytes(
-                CacheStoragePolicy.storedTotal(style.context())) + " used"
+                CacheStoragePolicy.saturatingAdd(
+                        CacheStoragePolicy.localStoredTotal(style.context()),
+                        AIPaidArtifactCache.usageBytes(style.context()))) + " used"
                 : null;
         List<PanelDialog.Option> options = new ArrayList<>();
         for (String val : values) {
@@ -198,7 +200,7 @@ public final class PanelDialogs {
                                 LyricsResponseCache.entryCount(style.context()))))
                 .infoRow(strings.get("settings_cache_details_lyrics", "Lyric data cached"),
                         CacheStoragePolicy.formatBytes(
-                                CacheStoragePolicy.storedTotal(style.context()) - aiBytes))
+                                CacheStoragePolicy.localStoredTotal(style.context())))
                 .infoRow(strings.get("settings_cache_details_ai", "AI data cached"),
                         CacheStoragePolicy.formatBytes(aiBytes))
                 .secondary(strings.get("settings_cache_details_close", "Close"), null)

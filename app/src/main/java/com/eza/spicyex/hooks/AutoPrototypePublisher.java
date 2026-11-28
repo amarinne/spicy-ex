@@ -12,9 +12,9 @@ import com.eza.spicyex.auto.AutoPrototypeClient;
 import com.eza.spicyex.auto.AutoPrototypePolicy;
 import com.eza.spicyex.auto.AutoLyricPresentation;
 import com.eza.spicyex.lyrics.AppliedLine;
-import com.eza.spicyex.lyrics.LyricTimeline;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.LyricsDocument;
-import com.eza.spicyex.lyrics.language.ChineseCharacterForm;
+import com.eza.spicyex.lyrics.ChineseCharacterForm;
 import java.util.concurrent.Executors;
 import java.util.ArrayList;
 import com.eza.spicyex.lyrics.SyllableSegment;
@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
     private final AutoPrototypeClient client;
     private final Context context;
-    private final com.eza.spicyex.SettingsStore settings;
+    private final com.eza.spicyex.settings.SettingsStore settings;
     private final LyricsSessionManager manager;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService worker;
@@ -67,8 +67,8 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
         this.worker = worker;
         this.context = context;
         this.manager = manager;
-        this.settings = new com.eza.spicyex.SettingsStore(context);
-        preferences = context.getSharedPreferences(com.eza.spicyex.SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        this.settings = new com.eza.spicyex.settings.SettingsStore(context);
+        preferences = context.getSharedPreferences(com.eza.spicyex.settings.SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE);
     }
     void start() {
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener);
@@ -147,7 +147,7 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
         boolean delivered = false;
         try { delivered = client.call("configure", configuration(false)) != null; }
         catch (Throwable error) {
-            com.eza.spicyex.xposed.XpLog.log("[SpicyAuto] disable " + error.getClass().getSimpleName());
+            com.eza.spicyex.xposed.platform.XpLog.log("[SpicyAuto] disable " + error.getClass().getSimpleName());
         }
         if (version != lifecycle) return;
         if (delivered || SystemClock.elapsedRealtime() >= deadline) client.close();
@@ -210,13 +210,13 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
         b.putDouble("playbackRate", s.playbackRate);
         b.putLong("sampledAt", s.sampledAtMs); b.putLong("positionMs", s.positionMs);
         b.putBoolean("documentResolved", document != null);
-        boolean org = com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.isRestricted(document);
+        boolean org = com.eza.spicyex.lyrics.SpicyOrgPolicy.isRestricted(document);
         b.putBoolean("orgSource", org);
         b.putLong("creditFetchedAtMs", org ? document.spicyOrgFetchedAtMs : 0);
         b.putString("creditWriters", document == null || document.songWriters == null ? "" : document.songWriters);
         ArrayList<String> creditLabels = new ArrayList<>(), creditUrls = new ArrayList<>();
-        if (org) for (com.eza.spicyex.lyrics.SpicyOrgAttribution.Credit credit
-                : com.eza.spicyex.lyrics.SpicyOrgAttribution.credits(document)) {
+        if (org) for (com.eza.spicyex.lyrics.render.SpicyOrgAttribution.Credit credit
+                : com.eza.spicyex.lyrics.render.SpicyOrgAttribution.credits(document)) {
             creditLabels.add(credit.label); creditUrls.add(credit.url);
         }
         b.putStringArrayList("creditLabels", creditLabels);
@@ -278,16 +278,16 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
     private static void encodeRow(Bundle b, AppliedLine line, int index) {
         b.putInt("lineIndex", index);
         b.putString("line", line == null || line.dotLine ? "" : line.text);
-        b.putString("secondary", com.eza.spicyex.lyrics.LyricsRowViewFactory.displayTranslation(line));
-        b.putString("romanized", com.eza.spicyex.lyrics.LyricsRowViewFactory.displayReading(line));
+        b.putString("secondary", com.eza.spicyex.lyrics.render.LyricsRowViewFactory.displayTranslation(line));
+        b.putString("romanized", com.eza.spicyex.lyrics.render.LyricsRowViewFactory.displayReading(line));
         b.putLong("lineStartMs", line == null ? 0 : line.startMs);
         b.putLong("lineEndMs", line == null ? 0 : LyricTimeline.fillEndMs(line));
         b.putBoolean("lineLevelSync", line != null && (line.syntheticWords || line.words.isEmpty()));
         java.util.List<DisplayLayoutGroup> groups =
                 line == null ? java.util.Collections.emptyList()
-                        : line.japaneseReading != null ? DisplayLayoutGroup.forLine(line)
-                        : com.eza.spicyex.lyrics.language.SpicyTextDetection.hasKana(line.text)
-                        ? com.eza.spicyex.lyrics.language.JapaneseScriptRunGrouping.forText(line.text)
+                        : line.japaneseReading != null ? com.eza.spicyex.lyrics.render.DisplayLayoutGroupPlanner.forLine(line)
+                        : com.eza.spicyex.lyrics.SpicyTextDetection.hasKana(line.text)
+                        ? com.eza.spicyex.lyrics.render.JapaneseScriptRunGrouping.forText(line.text)
                         : java.util.Collections.emptyList();
         int[] ranges = new int[Math.min(512, groups.size()) * 2];
         for (int i = 0; i < ranges.length / 2; i++) {

@@ -1,6 +1,6 @@
 package com.eza.spicyex.hooks;
 
-import static com.eza.spicyex.hooks.NativeLyricsUtils.safe;
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 import android.app.Activity;
 import android.app.Application;
@@ -12,10 +12,10 @@ import com.eza.spicyex.References;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.cache.CacheClearKind;
-import com.eza.spicyex.lyrics.session.AIPaidArtifactCache;
+import com.eza.spicyex.lyrics.ai.AIPaidArtifactCache;
 
-import com.eza.spicyex.xposed.XpLog;
-import com.eza.spicyex.xposed.XpReflect;
+import com.eza.spicyex.xposed.platform.XpLog;
+import com.eza.spicyex.xposed.platform.XpReflect;
 
 /**
  * Native Spicy shell.
@@ -286,7 +286,7 @@ public class NativeSpicyLyricsHook extends SpotifyHook implements LyricsHost {
 
     @Override
     public void refreshCatalogSource(
-            com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId sourceId,
+            com.eza.spicyex.lyrics.CatalogSource.SourceId sourceId,
             CatalogActionCallback callback) {
         lyricsSessionManager.refreshCatalogSource(sourceId, callback);
     }

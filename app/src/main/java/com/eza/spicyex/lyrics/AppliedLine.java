@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +19,7 @@ public class AppliedLine {
     public String romanizedText = "";
     public String translatedText = "";
     public boolean translationAiPending;
-    public SpicyJapaneseChineseProcessor.JapaneseReading japaneseReading;
+    public JapaneseReading japaneseReading;
     public RenderPlan readingRenderPlan;
     /** Finalized display groups supplied by a cross-process render adapter, or null for local analysis. */
     public List<DisplayLayoutGroup> displayLayoutGroups;
@@ -61,5 +61,10 @@ public class AppliedLine {
         shortTextLimit = limitCodePoints;
         shortText = current.codePointCount(0, current.length()) <= limitCodePoints;
         return shortText;
+    }
+
+    /** Background vocals share a lead sourceLine for timing, but not its language evidence. */
+    public com.eza.spicyex.lyrics.DetectionResult effectiveDetection() {
+        return bgLine || sourceLine == null ? null : sourceLine.detection;
     }
 }

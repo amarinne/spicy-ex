@@ -17,11 +17,11 @@ public class BackgroundLine {
     public static BackgroundLine copyOf(BackgroundLine source) {
         if (source == null) return null;
         BackgroundLine copy = new BackgroundLine();
-        copy.text = LyricsDocument.safe(source.text);
-        copy.romanizedText = LyricsDocument.safe(source.romanizedText);
-        copy.translatedText = LyricsDocument.safe(source.translatedText);
-        copy.providerTranslatedText = LyricsDocument.safe(source.providerTranslatedText);
-        copy.providerTranslationLanguage = LyricsDocument.safe(source.providerTranslationLanguage);
+        copy.text = LyricUtils.safe(source.text);
+        copy.romanizedText = LyricUtils.safe(source.romanizedText);
+        copy.translatedText = LyricUtils.safe(source.translatedText);
+        copy.providerTranslatedText = LyricUtils.safe(source.providerTranslatedText);
+        copy.providerTranslationLanguage = LyricUtils.safe(source.providerTranslationLanguage);
         copy.startMs = source.startMs;
         copy.endMs = source.endMs;
         for (SyllableSegment seg : source.syllables) copy.syllables.add(SyllableSegment.copyOf(seg));

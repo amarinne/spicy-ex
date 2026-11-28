@@ -9,17 +9,16 @@ import android.widget.TextView;
 
 import com.eza.spicyex.ui.GlossyToggle;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.values.LyricsSourceMode;
-import com.eza.spicyex.settings.SourcePreferencesAdapter;
 import com.eza.spicyex.ui.SettingsUiStrings;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.RankingMode;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.RankingMode;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source;
 import com.eza.spicyex.lyrics.catalog.CatalogPolicy;
 import com.eza.spicyex.lyrics.catalog.CatalogPickerModel;
-import com.eza.spicyex.lyrics.catalog.CatalogSource.SourceId;
+import com.eza.spicyex.lyrics.CatalogSource.SourceId;
 import com.eza.spicyex.ui.ActionIconDrawable.Kind;
 import com.eza.spicyex.ui.PanelDialog;
 

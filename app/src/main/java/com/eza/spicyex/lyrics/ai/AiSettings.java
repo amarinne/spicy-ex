@@ -1,10 +1,11 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.settings.AiCredentialStore;
+
 import android.content.Context;
 
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
-import com.eza.spicyex.lyrics.TranslationConfig;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.lyrics.session.LayerKind;
 import com.eza.spicyex.settings.values.AiButtonBehavior;
 import com.eza.spicyex.settings.values.AiDeepSeekReasoning;

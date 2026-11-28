@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.language;
 
-import com.eza.spicyex.SpotifyPlusConfig;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 
@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
+
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
 
 /**
  * Resolves the auto Chinese modes per song. {@code auto} becomes Pinyin or Jyutping and
@@ -119,9 +121,5 @@ public final class ChineseAutoMode {
             GUESSES.put(key, result);
         }
         return result;
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 }

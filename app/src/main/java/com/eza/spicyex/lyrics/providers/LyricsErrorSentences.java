@@ -1,6 +1,6 @@
 package com.eza.spicyex.lyrics.providers;
 
-import com.eza.spicyex.diagnostics.DiagnosticEventBuffer;
+import com.eza.spicyex.Diagnostics;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -191,7 +191,7 @@ public final class LyricsErrorSentences {
      * the classifiers produced and drops spaces, quotes, and any long payload tail.
      */
     public static String diagnosticToken(String rawChain) {
-        return DiagnosticEventBuffer.safeToken(safe(rawChain).trim(), 64);
+        return Diagnostics.safeToken(safe(rawChain).trim(), 64);
     }
 
     private static Line line(String resource, String fallback) {

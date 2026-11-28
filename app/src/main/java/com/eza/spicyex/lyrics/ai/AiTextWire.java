@@ -33,10 +33,68 @@ public final class AiTextWire {
     /** Prefix of the line that carries an item's draft or current text under its source line. */
     static final String DRAFT_PREFIX = "draft: ";
 
+    /** Cap for an extracted {@code Address:} commitment line carried to re-asks or later chunks. */
+    static final int MAX_COMMITTED_ADDRESS_CHARS = 160;
+
     private static final Pattern NUMBERED = Pattern.compile(
             "^\\s*(?:[*_]{1,2})?(\\d{1,4})(?:[*_]{1,2})?\\s*[.):：、](?:[*_]{1,2})?\\s?(.*)$");
 
+    private static final Pattern ADDRESS_LINE = Pattern.compile(
+            "^\\s*(?:[*_`]{1,2})?Address(?:[*_`]{1,2})?\\s*[:：]\\s*(?:[*_`]{1,2})?(.+?)(?:[*_`]{1,2})?\\s*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ECHOED_VOICE_PREFIX = Pattern.compile(
+            "^(?:\\((?:A|B|BG)\\)|\\[(?:A|B|BG)\\])(?:\\s+(.*))?$");
+
     private AiTextWire() {
+    }
+
+    /** True when the request carries at least two distinct non-null layout voice hints. */
+    static boolean hasMultipleVoices(List<AiRequestItem> items) {
+        if (items == null || items.size() < 2) return false;
+        AiVoiceHint first = null;
+        for (AiRequestItem item : items) {
+            if (item == null || item.voice == null) continue;
+            if (first == null) {
+                first = item.voice;
+            } else if (first != item.voice) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Short layout-only turn tag rendered before a line in multi-voice requests. */
+    static String voiceTag(AiVoiceHint voice) {
+        if (voice == null) return null;
+        switch (voice) {
+            case PRIMARY: return "(A)";
+            case ALTERNATE: return "(B)";
+            case BACKGROUND: return "(BG)";
+            default: return null;
+        }
+    }
+
+    /**
+     * Extracts the first unnumbered {@code Address: ...} commitment line emitted before line 1,
+     * normalized to one line and bounded to {@link #MAX_COMMITTED_ADDRESS_CHARS}. Returns
+     * {@code null} when absent or when the reply is JSON.
+     */
+    static String readAddressLine(String raw) {
+        String body = AiResponseReader.stripSingleFence(raw);
+        if (body.isEmpty() || body.startsWith("{")) return null;
+        for (String line : body.split("\n", -1)) {
+            if (NUMBERED.matcher(line).matches()) break;
+            Matcher match = ADDRESS_LINE.matcher(line);
+            if (!match.matches()) continue;
+            String value = oneLine(match.group(1));
+            if (value.isEmpty()) return null;
+            if (value.length() > MAX_COMMITTED_ADDRESS_CHARS) {
+                value = value.substring(0, MAX_COMMITTED_ADDRESS_CHARS).trim();
+            }
+            return value.isEmpty() ? null : value;
+        }
+        return null;
     }
 
     /** True for the layers that speak this wire. */
@@ -77,10 +135,20 @@ public final class AiTextWire {
         if (!request.instructions.isEmpty()) {
             out.append("\nInstructions:\n").append(request.instructions).append('\n');
         }
+        if (!request.committedAddress.isEmpty()) {
+            out.append("\nCommitted address: ").append(oneLine(request.committedAddress))
+                    .append('\n');
+        }
         out.append("\nLines:\n");
+        boolean multiVoice = hasMultipleVoices(request.items);
         for (int i = 0; i < request.items.size(); i++) {
             AiRequestItem item = request.items.get(i);
-            out.append(i + 1).append(". ").append(oneLine(item.source)).append('\n');
+            out.append(i + 1).append(". ");
+            if (multiVoice) {
+                String tag = voiceTag(item.voice);
+                if (tag != null) out.append(tag).append(' ');
+            }
+            out.append(oneLine(item.source)).append('\n');
             if (item.previous != null) {
                 out.append("   ").append(DRAFT_PREFIX).append(oneLine(item.previous)).append('\n');
             }
@@ -127,15 +195,35 @@ public final class AiTextWire {
         }
         if (!numbered) throw new AiProtocolException("no_numbered_lines");
 
+        boolean multiVoice = hasMultipleVoices(requested);
         List<Object> items = new ArrayList<>(texts.size());
         for (Map.Entry<Integer, StringBuilder> entry : texts.entrySet()) {
             if (duplicated.contains(entry.getKey())) continue;
+            AiRequestItem req = requested.get(entry.getKey() - 1);
+            String value = entry.getValue().toString();
+            if (multiVoice && req.voice != null) {
+                value = stripEchoedVoiceTag(value, req.source);
+            }
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", requested.get(entry.getKey() - 1).id);
-            item.put("t", entry.getValue().toString());
+            item.put("id", req.id);
+            item.put("t", value);
             items.add(item);
         }
         return items;
+    }
+
+    /**
+     * Strips an echoed layout voice tag ({@code (A)}, {@code (B)}, {@code (BG)}, or bracketed
+     * equivalents) from a multi-voice reply line unless the source line itself starts with one.
+     * A bare echoed tag with no translation collapses to empty so the validator catches it.
+     */
+    private static String stripEchoedVoiceTag(String value, String source) {
+        String trimmedSource = AiText.trim(AiText.nz(source));
+        if (ECHOED_VOICE_PREFIX.matcher(trimmedSource).matches()) return value;
+        Matcher match = ECHOED_VOICE_PREFIX.matcher(AiText.trim(value));
+        if (!match.matches()) return value;
+        String rest = match.group(1);
+        return rest == null ? "" : AiText.trim(rest);
     }
 
     private static String oneLine(String value) {

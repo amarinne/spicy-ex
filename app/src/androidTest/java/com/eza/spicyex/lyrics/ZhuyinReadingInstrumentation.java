@@ -1,5 +1,8 @@
 package com.eza.spicyex.lyrics;
 
+import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
+import com.eza.spicyex.lyrics.render.LyricsTextFactory;
+
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -10,7 +13,6 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import com.eza.spicyex.lyrics.language.*;
 import com.eza.spicyex.lyrics.reading.DefaultRenderPlanBuilder;
-import com.eza.spicyex.lyrics.session.DetectionResult;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;

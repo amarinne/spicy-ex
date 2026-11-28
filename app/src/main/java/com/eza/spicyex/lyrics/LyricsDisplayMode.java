@@ -1,8 +1,6 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.SpotifyPlusConfig;
-import com.eza.spicyex.lyrics.language.ReadingLanguagePolicy;
-import com.eza.spicyex.lyrics.language.SpicyTextDetection;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 /** Shared display-mode decisions for fullscreen rows and the now-playing lyric card. */
 public final class LyricsDisplayMode {
@@ -10,7 +8,8 @@ public final class LyricsDisplayMode {
     }
 
     public static boolean isJapaneseLine(AppliedLine line) {
-        com.eza.spicyex.lyrics.session.DetectionResult detection = ReadingLanguagePolicy.detectionFor(line);
+        com.eza.spicyex.lyrics.DetectionResult detection =
+                line == null ? null : line.effectiveDetection();
         if (detection != null) {
             return detection.hasLanguage() && "ja".equals(detection.language);
         }

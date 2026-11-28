@@ -14,7 +14,7 @@ import android.os.SystemClock;
 import com.eza.hyperglow.bridge.ISpicyLyricBridge;
 import com.eza.spicyex.Diagnostics;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;

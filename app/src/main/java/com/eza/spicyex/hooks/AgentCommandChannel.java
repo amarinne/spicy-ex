@@ -12,24 +12,24 @@ import android.widget.TextView;
 import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.References;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.ambient.AmbientShaderEffect;
-import com.eza.spicyex.lyrics.catalog.CatalogSource;
+import com.eza.spicyex.lyrics.CatalogSource;
 import com.eza.spicyex.lyrics.catalog.LyricsCatalog;
-import com.eza.spicyex.lyrics.providers.SpicyOrgKeyStore;
+import com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore;
 import com.eza.spicyex.lyrics.session.LayerKind;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.Source;
-import com.eza.spicyex.lyrics.session.LyricsSourcePreferences.RankingMode;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source;
+import com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.RankingMode;
 import com.eza.spicyex.lyrics.cache.CacheClearKind;
-import com.eza.spicyex.settings.SourcePreferencesAdapter;
+import com.eza.spicyex.settings.panel.SourcePreferencesAdapter;
 import com.eza.spicyex.settings.SettingsWriter;
 import com.eza.spicyex.settings.values.LyricsSourceMode;
 import com.eza.spicyex.settings.values.BackgroundEffect;
 import com.eza.spicyex.settings.values.BackgroundEffectPool;
 import com.eza.spicyex.settings.values.StoredValues;
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -266,13 +266,13 @@ final class AgentCommandChannel {
                     return;
                 case "org-retention":
                     if ("status".equals(argument)) {
-                        reply("ok", verb, com.eza.spicyex.lyrics.providers.SpicyOrgRetention.status(context), correlation);
+                        reply("ok", verb, com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.status(context), correlation);
                     } else if ("run".equals(argument)) {
-                        com.eza.spicyex.lyrics.providers.SpicyOrgRetention.run(context, () ->
-                                reply(com.eza.spicyex.lyrics.providers.SpicyOrgRetention.lastRunSucceeded(context) ? "ok" : "error",
-                                        verb, com.eza.spicyex.lyrics.providers.SpicyOrgRetention.status(context), correlation));
+                        com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.run(context, () ->
+                                reply(com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.lastRunSucceeded(context) ? "ok" : "error",
+                                        verb, com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.status(context), correlation));
                     } else if (argument.matches("alarm [0-9]{1,2}")) {
-                        com.eza.spicyex.lyrics.providers.SpicyOrgRetention.testAlarm(context,
+                        com.eza.spicyex.lyrics.catalog.SpicyOrgRetention.testAlarm(context,
                                 Integer.parseInt(argument.substring(6)));
                         reply("ok", verb, "alarm requested", correlation);
                     } else {
@@ -372,7 +372,7 @@ final class AgentCommandChannel {
                     if (argument.startsWith("forget ")) {
                         String[] forgetArgs = argument.split("\\s+");
                         if (forgetArgs.length != 3 || !"confirm".equals(forgetArgs[2])
-                                || !com.eza.spicyex.lyrics.session.AIPaidArtifactCache.isEntryKey(forgetArgs[1])) {
+                                || !com.eza.spicyex.lyrics.ai.AIPaidArtifactCache.isEntryKey(forgetArgs[1])) {
                             reply("error", verb, "expected forget ENTRY_KEY confirm", correlation);
                             return;
                         }

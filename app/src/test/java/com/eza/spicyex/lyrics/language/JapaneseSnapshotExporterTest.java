@@ -1,11 +1,12 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
 
 
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
-import com.eza.spicyex.lyrics.reading.ReadingPlanFactory;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -41,7 +42,7 @@ public class JapaneseSnapshotExporterTest {
             }
             SpicyJapaneseChineseProcessor.JapaneseDebugSnapshot debug =
                     SpicyJapaneseChineseProcessor.debugJapaneseSnapshot(text, null);
-            SpicyJapaneseChineseProcessor.JapaneseReading reading =
+            JapaneseReading reading =
                     SpicyJapaneseChineseProcessor.analyzeJapaneseLine(text, null);
             RenderPlan plan = ReadingPlanFactory.japanese(line, reading);
             JsonObject snapshot = new JsonObject();

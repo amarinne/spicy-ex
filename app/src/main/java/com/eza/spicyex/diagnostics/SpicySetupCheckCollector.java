@@ -1,5 +1,7 @@
 package com.eza.spicyex.diagnostics;
 
+
+import com.eza.spicyex.diagnostics.telemetry.DiagnosticEventBuffer;
 import android.Manifest;
 import android.app.Application;
 import android.content.Context;
@@ -7,9 +9,9 @@ import android.content.pm.PackageManager;
 
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
-import com.eza.spicyex.SettingsStore;
+import com.eza.spicyex.settings.SettingsStore;
 
-import com.eza.spicyex.xposed.XpLog;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 /** Bounded runtime checks only. Never invokes root or reads logs/files. */
 public final class SpicySetupCheckCollector {
@@ -56,7 +58,7 @@ public final class SpicySetupCheckCollector {
 
     private static boolean moduleResourcesAvailable(Context context) {
         try {
-            return com.eza.spicyex.xposed.XpRes.moduleResources(context) != null
+            return com.eza.spicyex.xposed.platform.XpRes.moduleResources(context) != null
                     || com.eza.spicyex.References.modResources != null;
         } catch (Throwable ignored) {
             return false;

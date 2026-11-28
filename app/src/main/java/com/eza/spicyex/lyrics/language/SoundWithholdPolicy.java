@@ -1,7 +1,11 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.SpicyTextDetection;
+
+
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.LyricUtils;
-import com.eza.spicyex.lyrics.session.DetectionResult;
+import com.eza.spicyex.lyrics.DetectionResult;
 
 /**
  * Which rows a user's reading options deliberately leave without Sound output.

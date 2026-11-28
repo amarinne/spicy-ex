@@ -1,13 +1,114 @@
 package com.eza.spicyex.lyrics;
 
-import com.eza.spicyex.lyrics.reading.SyllableCanonicalizer;
-
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
-/** Rejects unusable QQ/NetEase timing instead of changing sung word timestamps. */
+/**
+ * Pure lyric timing normalization and provider-timing validation (no Android or view dependencies).
+ * Rejects unusable QQ/NetEase timing instead of changing sung word timestamps.
+ */
 public final class ProviderTimingPolicy {
+    /** Gaps at least this long are instrumental interludes and get a dot row. */
+    public static final long INTERLUDE_SHOW_THRESHOLD_MS = 3000;
+    /** Fallback duration for a vocal line whose real end time is unknown. */
+    public static final long DEFAULT_LINE_DURATION_MS = 3500;
+
     private ProviderTimingPolicy() {}
+
+    /**
+     * True for Spotify-native documents, whose timing is approximate: a gap between lines is
+     * not an instrumental break. Gap synthesis never applies to these — no dot row is built
+     * from a gap and a vocal row holds until the next line starts. Authored interlude markers
+     * still render.
+     */
+    public static boolean isSpotifyNativeSource(LyricsDocument doc) {
+        if (doc == null) return false;
+        String hay = (LyricUtils.safe(doc.fetchSource) + " " + LyricUtils.safe(doc.provider)
+                + " " + LyricUtils.safe(doc.selectedSource)).toLowerCase(Locale.ROOT);
+        return hay.contains("spotify") || hay.contains("native") || hay.contains("musixmatch");
+    }
+
+    /** Spread synthetic static-lyrics timings across the track instead of a fixed cadence. */
+    public static void rebalanceStaticTimings(LyricsDocument doc) {
+        if (doc == null || !"Static".equalsIgnoreCase(doc.type) || doc.lines.isEmpty()) return;
+        long interval = DEFAULT_LINE_DURATION_MS;
+        if (doc.durationMs > 30000) {
+            interval = Math.max(1800, Math.min(6000, doc.durationMs / Math.max(1, doc.lines.size())));
+        }
+        for (int i = 0; i < doc.lines.size(); i++) {
+            LyricsLine line = doc.lines.get(i);
+            line.startMs = i * interval;
+            line.endMs = (i + 1) * interval;
+        }
+    }
+
+    /** Fill end times for sources that only carry start times (LRCLIB, Spotify native lines). */
+    public static void fillMissingEndTimes(List<LyricsLine> lines) {
+        fillMissingEndTimes(lines, false);
+    }
+
+    /** Document form: Spotify-native sources hold every gap (see {@link #isSpotifyNativeSource}). */
+    public static void fillMissingEndTimes(LyricsDocument doc) {
+        if (doc == null) return;
+        fillMissingEndTimes(doc.lines, isSpotifyNativeSource(doc));
+    }
+
+    public static void fillMissingEndTimes(List<LyricsLine> lines, boolean holdGaps) {
+        if (lines == null) return;
+        for (int i = 0; i < lines.size(); i++) {
+            LyricsLine line = lines.get(i);
+            if (line == null || line.endMs > line.startMs) continue;
+            long next = 0;
+            for (int j = i + 1; j < lines.size(); j++) {
+                LyricsLine candidate = lines.get(j);
+                if (candidate != null && candidate.startMs > line.startMs) {
+                    next = candidate.startMs;
+                    break;
+                }
+            }
+            if (next > line.startMs) {
+                long gap = next - line.startMs;
+                if (line.interlude || holdGaps || gap < INTERLUDE_SHOW_THRESHOLD_MS) {
+                    line.endMs = next;
+                } else {
+                    line.endMs = line.startMs + DEFAULT_LINE_DURATION_MS;
+                }
+            } else {
+                line.endMs = line.startMs + DEFAULT_LINE_DURATION_MS;
+            }
+        }
+    }
+
+    /** Extend a vocal row's active end to the next start when the gap is small. */
+    public static long resolveAppliedEndMs(long endMs, long nextStartMs) {
+        return resolveAppliedEndMs(endMs, nextStartMs, false);
+    }
+
+    /**
+     * Holding variant for approximate sources: the row stays active until the next line starts,
+     * however long the gap, instead of dropping to "no active row" past the threshold.
+     */
+    public static long resolveAppliedEndMs(long endMs, long nextStartMs, boolean holdGaps) {
+        if (nextStartMs <= endMs) return endMs;
+        if (holdGaps) return nextStartMs;
+        long gap = nextStartMs - endMs;
+        if (gap < INTERLUDE_SHOW_THRESHOLD_MS) return nextStartMs;
+        return endMs;
+    }
+
+    public static int firstNonInterludeIndex(List<LyricsLine> lines) {
+        return nextNonInterludeIndex(lines, 0);
+    }
+
+    public static int nextNonInterludeIndex(List<LyricsLine> lines, int start) {
+        if (lines == null) return -1;
+        for (int i = Math.max(0, start); i < lines.size(); i++) {
+            LyricsLine line = lines.get(i);
+            if (line != null && !line.interlude) return i;
+        }
+        return -1;
+    }
 
     public static boolean appliesTo(LyricsDocument doc) {
         if (doc == null) return false;
@@ -28,7 +129,7 @@ public final class ProviderTimingPolicy {
             }
             if (line.syllables.isEmpty() && line.endMs == 0) inferredEnds.add(line);
         }
-        LyricTimeline.fillMissingEndTimes(doc);
+        fillMissingEndTimes(doc);
         // LRC has no authored end. Limit only its inferred display lifetime to the track.
         if (doc.durationMs > 0) {
             for (LyricsLine line : inferredEnds) line.endMs = Math.min(line.endMs, doc.durationMs);
@@ -46,7 +147,7 @@ public final class ProviderTimingPolicy {
                     break;
                 }
             }
-            long activeEndMs = LyricTimeline.resolveAppliedEndMs(line.endMs, nextStartMs);
+            long activeEndMs = resolveAppliedEndMs(line.endMs, nextStartMs);
             for (SyllableSegment word : line.syllables) {
                 if (word.startMs < line.startMs || word.endMs <= word.startMs
                         || word.endMs > activeEndMs

@@ -6,6 +6,8 @@ import com.eza.spicyex.lyrics.SyllableSegment;
 import java.util.List;
 import java.util.Objects;
 
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+
 /**
  * Pure policy for reusing a mounted Android Auto lyric row when the same line repeats consecutively.
  * Only timing metadata changes on the mounted {@link AppliedLine} and its {@link SyllableSegment}s,
@@ -112,9 +114,5 @@ final class AutoRepeatedLine {
                 return false;
         }
         return true;
-    }
-
-    private static String safe(String value) {
-        return value == null ? "" : value;
     }
 }

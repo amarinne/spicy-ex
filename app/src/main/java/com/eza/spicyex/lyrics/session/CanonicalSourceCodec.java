@@ -10,8 +10,10 @@ import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 import com.eza.spicyex.lyrics.Json;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+
+import static com.eza.spicyex.lyrics.session.Digests.nz;
 import com.eza.spicyex.lyrics.SyllableSegment;
-import com.eza.spicyex.lyrics.reading.SyllableCanonicalizer;
+import com.eza.spicyex.lyrics.SyllableCanonicalizer;
 
 /**
  * Serializes the canonical projection of a parsed document: original text, timing, spans, and
@@ -122,7 +124,7 @@ public final class CanonicalSourceCodec {
             document.language = Json.optString(root, "language");
             document.fetchSource = Json.optString(root, "fetchSource");
             document.spicyFormat = Json.optString(root, "spicyFormat");
-            if (com.eza.spicyex.lyrics.providers.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) return null;
+            if (com.eza.spicyex.lyrics.SpicyOrgPolicy.expires(document, System.currentTimeMillis())) return null;
             document.durationMs = (long) Json.optDouble(root, 0, "durationMs");
             document.startTimeMs = (long) Json.optDouble(root, 0, "startTimeMs");
             JsonArray lines = Json.optArray(root, "lines");
@@ -221,10 +223,6 @@ public final class CanonicalSourceCodec {
             segment.bgWord = Json.optBoolean(item, false, "bgWord");
             target.add(segment);
         }
-    }
-
-    private static String nz(String value) {
-        return value == null ? "" : value;
     }
 
     /** A restored canonical source: the document plus the identity it was stored under. */

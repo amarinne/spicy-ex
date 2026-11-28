@@ -9,8 +9,12 @@ import android.os.IBinder;
 public final class AutoPrototypeService extends Service {
     private final IAutoPrototype.Stub binder = new IAutoPrototype.Stub() {
         @Override public Bundle call(String method, Bundle extras) {
-            return AutoPrototypeProvider.instance.call(method, null, extras);
+            AutoPrototypeProvider provider = AutoPrototypeProvider.instance;
+            return provider == null ? null : provider.call(method, null, extras);
         }
     };
-    @Override public IBinder onBind(Intent intent) { return binder; }
+    @Override public IBinder onBind(Intent intent) {
+        AutoBridgeAccess.grant(this);
+        return binder;
+    }
 }
