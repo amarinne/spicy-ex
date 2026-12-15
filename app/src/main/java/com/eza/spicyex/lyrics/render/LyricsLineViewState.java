@@ -10,12 +10,9 @@ import android.view.ViewGroup;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /** Clears renderer-owned view and spring references stored on applied lyric rows. */
 public final class LyricsLineViewState {
-    private static final Map<AppliedLine, AppliedLineRenderState> STATES = new WeakHashMap<>();
 
     private LyricsLineViewState() {
     }
@@ -257,6 +254,7 @@ public final class LyricsLineViewState {
     }
 
     private static final int[] FIT_LOC = new int[2];
+    private static final float[] FIT_EXTENT = new float[2];
 
     /**
      * Largest zoom at or below {@code scale} at which a line's text still keeps {@code marginPx}
@@ -268,8 +266,7 @@ public final class LyricsLineViewState {
         View root = view.getRootView();
         int screenWidth = root == null ? 0 : root.getWidth();
         if (screenWidth <= 0) return scale;
-        float[] extent = textExtent(view);
-        if (extent == null) return scale;
+        if (!fillTextExtent(view, FIT_EXTENT)) return scale;
         view.getLocationInWindow(FIT_LOC);
         // getLocationInWindow includes the current scale about the pivot; undo it to get the
         // unscaled left edge.
@@ -278,26 +275,28 @@ public final class LyricsLineViewState {
         float left = FIT_LOC[0] - pivot * (1f - current);
         float max;
         if (oppositeAligned) {
-            float span = view.getWidth() - extent[0];
+            float span = view.getWidth() - FIT_EXTENT[0];
             max = span <= 0f ? scale : (left + view.getWidth() - marginPx) / span;
         } else {
-            max = extent[1] <= 0f ? scale : (screenWidth - marginPx - left) / extent[1];
+            max = FIT_EXTENT[1] <= 0f ? scale : (screenWidth - marginPx - left) / FIT_EXTENT[1];
         }
         return Math.max(1f, Math.min(scale, max));
     }
 
-    /** [left, right] of the drawn text inside {@code view}, in its own unscaled coordinates. */
-    private static float[] textExtent(View view) {
+    /** Writes [left, right] of the drawn text inside {@code view} into {@code out}. */
+    private static boolean fillTextExtent(View view, float[] out) {
         if (view instanceof android.widget.TextView) {
             android.text.Layout layout = ((android.widget.TextView) view).getLayout();
-            if (layout == null) return null;
+            if (layout == null) return false;
             float l = Float.MAX_VALUE, r = 0f;
             for (int i = 0; i < layout.getLineCount(); i++) {
                 l = Math.min(l, layout.getLineLeft(i));
                 r = Math.max(r, layout.getLineRight(i));
             }
             float pad = ((android.widget.TextView) view).getTotalPaddingLeft();
-            return new float[]{l + pad, r + pad};
+            out[0] = l + pad;
+            out[1] = r + pad;
+            return true;
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -308,9 +307,14 @@ public final class LyricsLineViewState {
                 l = Math.min(l, child.getLeft());
                 r = Math.max(r, child.getRight());
             }
-            return r <= 0f ? null : new float[]{l, r};
+            if (r <= 0f) return false;
+            out[0] = l;
+            out[1] = r;
+            return true;
         }
-        return new float[]{0f, view.getWidth()};
+        out[0] = 0f;
+        out[1] = view.getWidth();
+        return true;
     }
 
     /**
@@ -594,11 +598,10 @@ public final class LyricsLineViewState {
     }
 
     private static AppliedLineRenderState state(AppliedLine line) {
-        AppliedLineRenderState state = STATES.get(line);
-        if (state == null) {
-            state = new AppliedLineRenderState();
-            STATES.put(line, state);
-        }
+        Object raw = line.renderState;
+        if (raw instanceof AppliedLineRenderState) return (AppliedLineRenderState) raw;
+        AppliedLineRenderState state = new AppliedLineRenderState();
+        line.renderState = state;
         return state;
     }
 

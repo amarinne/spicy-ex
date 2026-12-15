@@ -114,6 +114,10 @@ public final class LyricsSoundLane {
         LyricsDocument workerSnapshot = LyricsDocument.copyOf(snapshot);
         if (workerSnapshot == null || workerSnapshot.lines.isEmpty()) return false;
         String fullText = LyricsDocumentProcessor.collectText(workerSnapshot);
+        if (workerSnapshot.detectedScripts.isEmpty()) {
+            workerSnapshot.detectedScripts.addAll(
+                    SpicyTextDetection.detectPresentScripts(fullText, workerSnapshot.language, ""));
+        }
 
         List<Integer> localWork = new ArrayList<>();
         List<Integer> networkWork = new ArrayList<>();
@@ -171,17 +175,18 @@ public final class LyricsSoundLane {
             // artifact and publication composes from it.
             List<SoundEntry> entries = Collections.synchronizedList(new ArrayList<>());
 
+            LyricsLocalRomanizer.RunCache runCache = new LyricsLocalRomanizer.RunCache();
             for (int index : localWork) {
                 if (!run.accepts(currentGuard, id, generation, snapshot)) return;
                 LyricsLine source = workerSnapshot.lines.get(index);
                 LyricsLine line = LyricsLine.copyOf(source);
-                String local = LyricsLocalRomanizer.romanizeLine(opts, workerSnapshot, line, fullText);
+                String local = LyricsLocalRomanizer.romanizeLine(opts, workerSnapshot, line, fullText, runCache);
                 if (!isBlank(local) && !local.equals(line.text)
                         && !SpicyTextDetection.hasRomanizableScript(local)) {
                     // A RenderPlan owns local Korean/Japanese/Chinese output. Keep the legacy
                     // line slot empty so the same reading cannot mount a duplicate row.
                     line.romanizedText = line.readingRenderPlan == null ? local : "";
-                    LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, workerSnapshot, line, fullText);
+                    LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, workerSnapshot, line, fullText, runCache);
                     resolveReadingProjection(line);
                     addEntry(entries, run, index, line);
                     locallyRomanized.add(index);
@@ -527,6 +532,10 @@ public final class LyricsSoundLane {
         LyricsDocument workerSnapshot = LyricsDocument.copyOf(snapshot);
         if (workerSnapshot == null || workerSnapshot.lines.isEmpty()) return;
         String fullText = LyricsDocumentProcessor.collectText(workerSnapshot);
+        if (workerSnapshot.detectedScripts.isEmpty()) {
+            workerSnapshot.detectedScripts.addAll(
+                    SpicyTextDetection.detectPresentScripts(fullText, workerSnapshot.language, ""));
+        }
         // A rapid mode cycle must not let an earlier pass land after a later one.
         final DerivedLayerRun run = runtime.beginAndRetire(workerSnapshot);
         laneExecutor.execute(() -> {
@@ -536,17 +545,23 @@ public final class LyricsSoundLane {
                 if (showRomanization) {
                     for (int index = 0; index < workerSnapshot.lines.size(); index++) {
                         LyricsLine source = workerSnapshot.lines.get(index);
-                        if (source == null || isBlank(source.text) || source.interlude) continue;
+                        if (source == null || isBlank(source.text) || source.interlude
+                                || !SpicyTextDetection.hasRomanizableScript(source.text)) continue;
                         LyricsLine line = LyricsLine.copyOf(source);
-                        String before = safe(line.romanizedText);
+                        String before = line.readingRenderPlan != null
+                                ? safe(line.readingRenderPlan.joinedDisplayText)
+                                : safe(line.romanizedText);
                         LyricsLocalRomanizer.clearSegmentRomanization(line);
                         String local = LyricsLocalRomanizer.romanizeLine(opts, workerSnapshot, line, fullText);
                         if (!isBlank(local) && !local.equals(line.text)
                                 && !SpicyTextDetection.hasRomanizableScript(local)) {
                             line.romanizedText = line.readingRenderPlan == null ? local : "";
-                            if (!before.equals(local)) changed.incrementAndGet();
                         }
                         LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, workerSnapshot, line, fullText);
+                        String after = line.readingRenderPlan != null
+                                ? safe(line.readingRenderPlan.joinedDisplayText)
+                                : safe(line.romanizedText);
+                        if (!before.equals(after)) changed.incrementAndGet();
                         patch.addLinePatch(LyricsProcessingPatch.soundLine(index, line));
                     }
                 }

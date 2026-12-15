@@ -9,16 +9,16 @@ public final class AiPaidRecords implements AiRecordStore {
 
     interface Storage {
         AIPaidArtifactCache.Read read(PaidArtifactIdentity identity);
-        AIPaidArtifactCache.Reservation reserve(PaidArtifactIdentity identity, long bytes,
-                AIPaidArtifactCache.Reservation current, AIPaidArtifactCache.Read read);
+        Reservation reserve(PaidArtifactIdentity identity, long bytes,
+                Reservation.Claim current, AIPaidArtifactCache.Read read);
         boolean put(PaidArtifactIdentity identity, String payload,
-                AIPaidArtifactCache.Reservation reservation, AIPaidArtifactCache.Read read);
-        void release(AIPaidArtifactCache.Reservation reservation);
+                Reservation.Claim claim, AIPaidArtifactCache.Read read);
+        void release(Reservation.Claim claim);
         void remove(PaidArtifactIdentity identity);
     }
 
     private final Storage storage;
-    private AIPaidArtifactCache.Reservation activeReservation;
+    private Reservation.Claim activeReservation;
     private AIPaidArtifactCache.Read runRead;
     private boolean readStarted;
     private boolean storageReadFailed;
@@ -29,21 +29,21 @@ public final class AiPaidRecords implements AiRecordStore {
             public AIPaidArtifactCache.Read read(PaidArtifactIdentity identity) {
                 return AIPaidArtifactCache.read(context, identity);
             }
-            public AIPaidArtifactCache.Reservation reserve(PaidArtifactIdentity identity,
-                    long bytes, AIPaidArtifactCache.Reservation current,
+            public Reservation reserve(PaidArtifactIdentity identity,
+                    long bytes, Reservation.Claim current,
                     AIPaidArtifactCache.Read read) {
                 return AIPaidArtifactCache.reserve(context, identity, bytes, current, read);
             }
             public boolean put(PaidArtifactIdentity identity, String payload,
-                    AIPaidArtifactCache.Reservation reservation, AIPaidArtifactCache.Read read) {
+                    Reservation.Claim claim, AIPaidArtifactCache.Read read) {
                 AIPaidArtifactCache.Write write =
-                        AIPaidArtifactCache.put(context, identity, payload, reservation, read);
+                        AIPaidArtifactCache.put(context, identity, payload, claim, read);
                 if (!write.durable) Diagnostics.event("AiPaidRecords",
                         "paid_write_rejected:" + write.reason);
                 return write.durable;
             }
-            public void release(AIPaidArtifactCache.Reservation reservation) {
-                AIPaidArtifactCache.release(context, reservation);
+            public void release(Reservation.Claim claim) {
+                AIPaidArtifactCache.release(context, claim);
             }
             public void remove(PaidArtifactIdentity identity) {
                 AIPaidArtifactCache.remove(context, identity);
@@ -83,29 +83,13 @@ public final class AiPaidRecords implements AiRecordStore {
 
     @Override
     public Reservation reserve(AiRunConfig config, long maxRecordBytes) {
-        if (storageReadFailed || !readStarted || runRead == null || !runRead.admissionSafe) {
-            return Reservation.rejected(Reservation.Status.UNAVAILABLE, "storage-read-unavailable");
-        }
-        if (config == null) {
-            return Reservation.rejected(Reservation.Status.UNAVAILABLE, "storage-unavailable");
-        }
+        if (config == null || storageReadFailed || !readStarted || runRead == null
+                || !runRead.admissionSafe) return Reservation.UNAVAILABLE;
         PaidArtifactIdentity identity = config.recordIdentity();
-        if (identity == null || !identity.isComplete()) {
-            return Reservation.rejected(Reservation.Status.UNAVAILABLE, "incomplete-identity");
-        }
-        AIPaidArtifactCache.Reservation next = storage.reserve(
-                identity, maxRecordBytes, activeReservation, runRead);
-        if (next.accepted()) activeReservation = next;
-        switch (next.status) {
-            case ADMITTED:
-                return Reservation.admitted();
-            case FULL:
-                return Reservation.rejected(Reservation.Status.FULL, next.reason);
-            case BUSY:
-                return Reservation.rejected(Reservation.Status.BUSY, next.reason);
-            default:
-                return Reservation.rejected(Reservation.Status.UNAVAILABLE, next.reason);
-        }
+        if (identity == null || !identity.isComplete()) return Reservation.UNAVAILABLE;
+        Reservation result = storage.reserve(identity, maxRecordBytes, activeReservation, runRead);
+        if (result instanceof Reservation.Claim) activeReservation = (Reservation.Claim) result;
+        return result;
     }
 
     @Override

@@ -279,10 +279,8 @@ public class OpenRouterModelSurveyTest {
      * The environment, falling back to a local {@code .env}.
      *
      * <p>Gradle forks test JVMs from a long-lived daemon, so a variable exported in the shell that
-     * invoked the build is usually not visible here. The repository already keeps local credentials
-     * in {@code .env} — {@code AGENTS.md} points the papercut tooling at the same file — and it is
-     * gitignored, so reading it is both the convention and the safer path than passing a secret on
-     * a command line that ends up in shell history.
+     * invoked the build is usually not visible here. Reading gitignored {@code .env} keeps local
+     * credentials out of command lines and shell history.
      */
     private static String env(String name) {
         String value = System.getenv(name);

@@ -113,10 +113,41 @@ public final class XpHooks {
         return api().deoptimize(caller);
     }
 
-    // Core.
+    public interface Installation { void run() throws Throwable; }
+
+    private static final class Group {
+        final List<XposedInterface.HookHandle> handles = new ArrayList<>();
+        volatile boolean active;
+    }
+
+    private static final ThreadLocal<Group> INSTALLING = new ThreadLocal<>();
+
+    /** Keep callbacks dormant until every hook in this stage has installed. */
+    public static void installGroup(Installation installation) throws Throwable {
+        if (INSTALLING.get() != null) throw new IllegalStateException("Nested hook installation");
+        Group group = new Group();
+        INSTALLING.set(group);
+        try {
+            installation.run();
+            REGISTRY.addAll(group.handles);
+            group.active = true;
+        } catch (Throwable failure) {
+            for (int i = group.handles.size() - 1; i >= 0; i--) {
+                try { group.handles.get(i).unhook(); }
+                catch (Throwable error) { failure.addSuppressed(error); }
+            }
+            throw failure;
+        } finally {
+            INSTALLING.remove();
+            group.handles.clear();
+        }
+    }
+
 
     public static XposedInterface.HookHandle hook(Executable executable, String id, Before before, After after) {
+        Group group = INSTALLING.get();
         XposedInterface.Hooker hooker = chain -> {
+            if (group != null && !group.active) return chain.proceed();
             XpParam param = new XpParam(
                     chain.getThisObject(), chain.getArgs().toArray(new Object[0]), chain.getExecutable());
             if (before != null) before.before(param);
@@ -147,7 +178,8 @@ public final class XpHooks {
                 .setId(id)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(hooker);
-        REGISTRY.add(handle);
+        if (group == null) REGISTRY.add(handle);
+        else group.handles.add(handle);
         return handle;
     }
 

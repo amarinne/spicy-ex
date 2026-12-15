@@ -44,8 +44,8 @@ public final class LyricsSecondaryRowUpdater {
         this.translationToggled = false;
         for (AppliedLine row : document.appliedLines) {
             if (row == null || row.dotLine || row.bgLine || row.sourceLine == null) continue;
-            String roman = safe(row.sourceLine.romanizedText);
-            String translated = safe(row.sourceLine.translatedText);
+            String roman = LyricUtils.safe(row.sourceLine.romanizedText);
+            String translated = LyricUtils.safe(row.sourceLine.translatedText);
             boolean aiPending = row.sourceLine.translationAiPending;
             boolean pendingChanged = row.translationAiPending != aiPending;
             boolean mounted = LyricsLineViewState.isMounted(row, mountedRowsHost);
@@ -114,10 +114,6 @@ public final class LyricsSecondaryRowUpdater {
         LyricsLineViewState.clear(line, mountedRowsHost, invalidation);
     }
 
-    private String safe(String value) {
-        return value == null ? "" : value;
-    }
-
     static RefreshDecision decideRefresh(
             AppliedLine row,
             String roman,
@@ -127,8 +123,8 @@ public final class LyricsSecondaryRowUpdater {
             String japaneseReadingMode,
             boolean isMounted
     ) {
-        boolean romanChanged = row != null && !safeStatic(roman).equals(row.romanizedText);
-        boolean translatedChanged = row != null && !safeStatic(translated).equals(row.translatedText);
+        boolean romanChanged = row != null && !LyricUtils.safe(roman).equals(row.romanizedText);
+        boolean translatedChanged = row != null && !LyricUtils.safe(translated).equals(row.translatedText);
         boolean japaneseReadingChanged = row != null
                 && row.sourceLine != null
                 && row.japaneseReading != row.sourceLine.japaneseReading;
@@ -149,10 +145,6 @@ public final class LyricsSecondaryRowUpdater {
 
     private static boolean hasFurigana(JapaneseReading reading) {
         return reading != null && reading.furigana != null && !reading.furigana.isEmpty();
-    }
-
-    private static String safeStatic(String value) {
-        return value == null ? "" : value;
     }
 
     static final class RefreshDecision {

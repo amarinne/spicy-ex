@@ -119,6 +119,19 @@ public class CatalogPickerModelTest {
     }
 
     @Test
+    public void availableSourceWithoutStoredCandidateDoesNotReadAsUnchecked() {
+        Map<SourceId, ProviderStatus> states = new HashMap<>();
+        states.put(SourceId.NETEASE, ProviderStatus.AVAILABLE);
+        List<Row> rows = CatalogPickerModel.build(Collections.<CatalogCandidate>emptyList(),
+                states, null, null);
+
+        Row netease = sourceRow(rows, SourceId.NETEASE);
+        assertTrue(netease != null);
+        assertEquals("Found · tap to retry", netease.subtitle);
+        assertTrue(netease.checkable);
+    }
+
+    @Test
     public void manualSelectionMarksThePinnedSourceRow() {
         CatalogCandidate apple = cand(SourceId.APPLE, TimingLevel.LINE);
         CatalogCandidate lrclib = cand(SourceId.LRCLIB, TimingLevel.LINE);

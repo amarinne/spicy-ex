@@ -39,6 +39,16 @@ public final class PanelStyle {
     public static final int COL_ACCENT = 0xFF1ED760;
 
     private static final int ROW_MIN_HEIGHT_DP = 52;
+    private static final int CARD_PADDING_DP = 10;
+    private static final int ROW_PADDING_DP = 4;
+    /** Card padding plus row padding: section headers use it so their chevrons share the rows' keyline. */
+    public static final int ROW_END_INSET_DP = CARD_PADDING_DP + ROW_PADDING_DP;
+    /** Section header icons, including the AI sparkle repainted after probes. */
+    public static final int SECTION_ICON_DP = 18;
+    private static final int LEAD_BOX_DP = 30;
+    private static final int LEAD_GAP_DP = 8;
+    private static final int TRAILING_ICON_DP = 18;
+    private static final int TRAILING_BOX_DP = 24;
 
     /** Leading icon per collapsible section (artifacts/settings-icon-plan.md §4). */
     private static final Map<String, Kind> SECTION_ICONS = new HashMap<>();
@@ -71,7 +81,6 @@ public final class PanelStyle {
         ROW_LEADS.put("line_spacing", Kind.ALIGN_VERTICAL_DISTRIBUTE_CENTER);
         ROW_LEADS.put("lyrics_font", Kind.TYPE);
         ROW_LEADS.put("lyric_interlude_icon", Kind.ELLIPSIS);
-        ROW_LEADS.put("lyrics_translation_enabled", Kind.LANGUAGES);
         ROW_LEADS.put("lyrics_translation_target", Kind.ARROW_RIGHT_LEFT);
         // Reading rows reuse the translit chip's script glyphs (GlyphIconDrawable).
         ROW_LEADS.put("lyrics_japanese_reading_mode", "あ");
@@ -122,10 +131,31 @@ public final class PanelStyle {
         return view;
     }
 
+    /**
+     * The one leading-icon slot: section headers, mapped row leads, and action rows all start
+     * their text at the same offset. Height follows the row, so the slot never makes a row taller.
+     */
     public LinearLayout.LayoutParams leadParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(26), dp(26));
-        lp.rightMargin = dp(10);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                dp(LEAD_BOX_DP), ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.rightMargin = dp(LEAD_GAP_DP);
         return lp;
+    }
+
+    /** The one trailing chevron: selectors, AI fields, reading pages, and section headers. */
+    public ImageView trailingChevron() {
+        return kindView(Kind.CHEVRON_RIGHT, COL_SECTION, TRAILING_ICON_DP);
+    }
+
+    /** The trailing slot every chevron and trailing status icon sits in. */
+    public LinearLayout.LayoutParams trailingParams() {
+        return new LinearLayout.LayoutParams(dp(TRAILING_BOX_DP), ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** The AI section sparkle; lit while AI setup is complete. */
+    public ActionIconDrawable aiSparkle(boolean ready) {
+        return new ActionIconDrawable(Kind.SPARKLES, ready ? COL_ACCENT : COL_SECTION, density(),
+                SECTION_ICON_DP);
     }
 
     /** Inserts the row's leading icon at index 0 when one is mapped for this setting. */
@@ -141,9 +171,7 @@ public final class PanelStyle {
             glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             iconView = glyph;
         }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(38));
-        lp.rightMargin = dp(8);
-        row.addView(iconView, 0, lp);
+        row.addView(iconView, 0, leadParams());
     }
 
     /** Circular translucent header action (resize, close). */
@@ -193,7 +221,7 @@ public final class PanelStyle {
         bg.setColor(0x0DFFFFFF);
         bg.setCornerRadius(dp(14));
         card.setBackground(bg);
-        card.setPadding(dp(10), dp(2), dp(10), dp(2));
+        card.setPadding(dp(CARD_PADDING_DP), dp(2), dp(CARD_PADDING_DP), dp(2));
         return card;
     }
 
@@ -211,7 +239,7 @@ public final class PanelStyle {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(ROW_MIN_HEIGHT_DP));
-        row.setPadding(dp(4), dp(10), dp(4), dp(10));
+        row.setPadding(dp(ROW_PADDING_DP), dp(10), dp(ROW_PADDING_DP), dp(10));
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null,
                 new ColorDrawable(0xFFFFFFFF)));
         content.addView(row, new LinearLayout.LayoutParams(

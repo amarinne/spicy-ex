@@ -67,16 +67,16 @@ public class NativeSpicyLyricsHook extends SpotifyHook implements LyricsHost {
         Diagnostics.event("bootstrap", "hook_start",
                 Diagnostics.context("process", Application.getProcessName()));
         dbg("hook", "native Spicy renderer hook enabled version=" + BuildStamp.FULL);
-        new NativeLyricsCaptureHook(
+        installPart("capture", () -> new NativeLyricsCaptureHook(
                 lpparm.classLoader(),
                 symbols,
                 lyricsFetchCoordinator.nativeLyricsSource(),
                 this::getCurrentTrackSafely,
                 applicationContext
-        ).hook();
-        playbackBridge.install(lpparm, symbols);
-        activityTakeoverHook.hook();
-        pipController.hook(lpparm.classLoader());
+        ).hook());
+        installPart("playback", () -> playbackBridge.install(lpparm, symbols));
+        installPart("takeover", activityTakeoverHook::hook);
+        installPart("pip", () -> pipController.hook(lpparm.classLoader()));
         String processName = Application.getProcessName();
         XpLog.log(TAG + " bridge init package=" + lpparm.packageName()
                 + " appProcess=" + processName);
@@ -98,6 +98,19 @@ public class NativeSpicyLyricsHook extends SpotifyHook implements LyricsHost {
             XpLog.log(TAG + " bridge skipped outside main Spotify process");
             Diagnostics.event("bootstrap", "hook_ready",
                     Diagnostics.context("result", "secondary_process"));
+        }
+    }
+
+    /** One drifted Spotify symbol disables only its own part; the remaining hooks still install. */
+    static boolean installPart(String part, Runnable install) {
+        try {
+            install.run();
+            return true;
+        } catch (Throwable throwable) {
+            XpLog.log(TAG + " " + part + " hook failed: " + throwable);
+            Diagnostics.event("bootstrap", "hook_part_failed", throwable,
+                    Diagnostics.context("part", part));
+            return false;
         }
     }
 
@@ -325,6 +338,7 @@ public class NativeSpicyLyricsHook extends SpotifyHook implements LyricsHost {
     interface LyricsResultCallback {
         void onSuccess(LyricsDocument document);
         void onError(String error);
+        default void onStage(String sourceName) {}
     }
 
 }

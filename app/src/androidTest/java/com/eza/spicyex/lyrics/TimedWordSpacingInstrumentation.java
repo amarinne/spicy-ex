@@ -19,88 +19,61 @@ import com.eza.spicyex.lyrics.reading.JapaneseReading;
 /** Native regression checks for the shared fullscreen and Android Auto word renderer. */
 public final class TimedWordSpacingInstrumentation extends Instrumentation {
     private int caseIndex;
-    private boolean sentenceSuite;
-    private boolean autoSuite;
-    private boolean chineseSuite;
-    private boolean zhuyinSuite;
-    private boolean translitWrapSuite;
-    private boolean paidLinkageSuite;
-    private boolean layoutProbeSuite;
-    private boolean aiStatusSuite;
-    private boolean aiRecoverySuite;
-    private boolean receiptSuite;
-    private boolean unknownSuite;
-    private boolean autoPerfSuite;
+    private String suite;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
-        sentenceSuite = arguments != null && "sentence".equals(arguments.getString("suite"));
-        autoSuite = arguments != null && "auto".equals(arguments.getString("suite"));
-        autoPerfSuite = arguments != null && "auto-perf".equals(arguments.getString("suite"));
-        chineseSuite = arguments != null && "chinese".equals(arguments.getString("suite"));
-        zhuyinSuite = arguments != null && "zhuyin".equals(arguments.getString("suite"));
-        translitWrapSuite = arguments != null && "translit-wrap".equals(arguments.getString("suite"));
-        paidLinkageSuite = arguments != null && "paid-linkage".equals(arguments.getString("suite"));
-        layoutProbeSuite = arguments != null && "layout-probe".equals(arguments.getString("suite"));
-        aiStatusSuite = arguments != null && "ai-status".equals(arguments.getString("suite"));
-        aiRecoverySuite = arguments != null && "ai-recovery".equals(arguments.getString("suite"));
-        receiptSuite = arguments != null && "diagnostic-receipt".equals(arguments.getString("suite"));
-        String suite = arguments == null ? null : arguments.getString("suite");
-        unknownSuite = suite != null && !suite.isEmpty() && !sentenceSuite && !autoSuite && !autoPerfSuite && !chineseSuite && !zhuyinSuite && !paidLinkageSuite && !layoutProbeSuite && !aiStatusSuite && !aiRecoverySuite && !receiptSuite
-                && !translitWrapSuite && !"spacing".equals(suite);
+        String requested = arguments == null ? null : arguments.getString("suite");
+        suite = requested == null || requested.isEmpty() ? "spacing" : requested;
         start();
     }
 
     @Override public void onStart() {
-        if (translitWrapSuite) {
-            TransliterationWrapInstrumentation.run(this);
-            return;
+        switch (suite) {
+            case "spacing":
+                runSpacing();
+                break;
+            case "sentence":
+                SentenceGradientInstrumentation.run(this);
+                break;
+            case "translit-wrap":
+                TransliterationWrapInstrumentation.run(this);
+                break;
+            case "zhuyin":
+                ZhuyinReadingInstrumentation.run(this);
+                break;
+            case "auto":
+                com.eza.spicyex.auto.AndroidAutoRenderingInstrumentation.run(this);
+                break;
+            case "auto-perf":
+                com.eza.spicyex.auto.AutoPerformanceInstrumentation.run(this);
+                break;
+            case "chinese":
+                ChineseCharacterFormInstrumentation.run(this);
+                break;
+            case "diagnostic-receipt":
+                com.eza.spicyex.diagnostics.DiagnosticReceiptInstrumentation.run(this);
+                break;
+            case "ai-recovery":
+                com.eza.spicyex.lyrics.ai.AiRecoveryInstrumentation.run(this);
+                break;
+            case "ai-status":
+                AiFailureIndicatorInstrumentation.run(this);
+                break;
+            case "layout-probe":
+                com.eza.spicyex.hooks.LyricRowProbeInstrumentation.run(this);
+                break;
+            case "paid-linkage":
+                com.eza.spicyex.lyrics.ai.AiLinkageMigrationInstrumentation.run(this);
+                break;
+            default:
+                Bundle result = new Bundle();
+                result.putString("stream", "FAIL: unknown behavior suite\n");
+                finish(0, result);
         }
-        if (zhuyinSuite) {
-            ZhuyinReadingInstrumentation.run(this);
-            return;
-        }
-        if (autoPerfSuite) {
-            com.eza.spicyex.auto.AutoPerformanceInstrumentation.run(this);
-            return;
-        }
-        if (receiptSuite) {
-            com.eza.spicyex.diagnostics.DiagnosticReceiptInstrumentation.run(this);
-            return;
-        }
-        if (aiRecoverySuite) {
-            com.eza.spicyex.lyrics.ai.AiRecoveryInstrumentation.run(this);
-            return;
-        }
-        if (aiStatusSuite) {
-            AiFailureIndicatorInstrumentation.run(this);
-            return;
-        }
-        if (layoutProbeSuite) {
-            com.eza.spicyex.hooks.LyricRowProbeInstrumentation.run(this);
-            return;
-        }
-        if (paidLinkageSuite) {
-            com.eza.spicyex.lyrics.ai.AiLinkageMigrationInstrumentation.run(this);
-            return;
-        }
-        if (unknownSuite) {
-            Bundle result = new Bundle();
-            result.putString("stream", "FAIL: unknown behavior suite\n");
-            finish(0, result);
-            return;
-        }
-        if (sentenceSuite) {
-            SentenceGradientInstrumentation.run(this);
-            return;
-        }
-        if (autoSuite) {
-            com.eza.spicyex.auto.AndroidAutoRenderingInstrumentation.run(this);
-            return;
-        }
-        if (chineseSuite) {
-            ChineseCharacterFormInstrumentation.run(this);
-            return;
-        }
+    }
+
+    private void runSpacing() {
         Bundle result = new Bundle();
         List<String> failures = new ArrayList<>();
         runOnMainSync(() -> {

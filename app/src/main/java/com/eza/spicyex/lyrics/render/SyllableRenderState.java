@@ -28,6 +28,12 @@ public final class SyllableRenderState {
     public Spring glowSpring;
     public Spring localScaleSpring;
     public Spring localYSpring;
+    boolean emphasisCached;
+    String emphasisText;
+    long emphasisStartMs;
+    long emphasisEndMs;
+    boolean emphasisLastWord;
+    LyricEmphasis.Params cachedEmphasis;
 
     public void clear() {
         view = null;

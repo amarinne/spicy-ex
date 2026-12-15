@@ -232,7 +232,7 @@ final class JapaneseReadingPolicyRunner {
         ArrayList<String> out = new ArrayList<>();
         for (JsonElement value : values) {
             JsonObject item = value.getAsJsonObject();
-            out.add(item.get("surface").getAsString() + " " + item.get("kana").getAsString());
+            out.add(item.get("surface").getAsString() + "\u0000" + item.get("kana").getAsString());
         }
         return out;
     }

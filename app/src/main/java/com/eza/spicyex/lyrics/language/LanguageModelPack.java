@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.lyrics.language.mandarin.MandarinReader;
+import com.eza.spicyex.xposed.platform.XpLog;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -124,9 +125,11 @@ public final class LanguageModelPack {
     }
 
     public static void requestDownload() {
-        if (appContext == null) { transientStatus = new DownloadStatus(Phase.ERROR, 0, "NO_CONTEXT"); return; }
-        if (BuildConfig.LANGUAGE_MODEL_PACK_URL.isEmpty()) { transientStatus = new DownloadStatus(Phase.ERROR, 0, "NO_DOWNLOAD_URL"); return; }
-        if (BuildConfig.LANGUAGE_MODEL_PACK_SHA256.isEmpty()) { transientStatus = new DownloadStatus(Phase.ERROR, 0, "NO_SHA256"); return; }
+        // A second tap while the worker runs must not reset its progress to 0%.
+        if (downloadStarted) return;
+        if (appContext == null) { fail("NO_CONTEXT"); return; }
+        if (BuildConfig.LANGUAGE_MODEL_PACK_URL.isEmpty()) { fail("NO_DOWNLOAD_URL"); return; }
+        if (BuildConfig.LANGUAGE_MODEL_PACK_SHA256.isEmpty()) { fail("NO_SHA256"); return; }
         if (isReady()) return;
         transientStatus = new DownloadStatus(Phase.DOWNLOADING, 0, "");
         prefetch();
@@ -181,14 +184,14 @@ public final class LanguageModelPack {
                 try {
                     installation.run();
                 } catch (Throwable failure) {
-                    transientStatus = new DownloadStatus(Phase.ERROR, 0, describe(failure));
+                    fail(describe(failure));
                 } finally {
                     downloadStarted = false;
                 }
             });
         } catch (RuntimeException failure) {
             downloadStarted = false;
-            transientStatus = new DownloadStatus(Phase.ERROR, 0, describe(failure));
+            fail(describe(failure));
         }
     }
 
@@ -196,7 +199,7 @@ public final class LanguageModelPack {
         Context context = appContext;
         File parent = context == null ? null : context.getFilesDir();
         if (parent == null) {
-            transientStatus = new DownloadStatus(Phase.ERROR, 0, "NO_CONTEXT");
+            fail("NO_CONTEXT");
             return;
         }
         downloadAndInstall(parent, BuildConfig.LANGUAGE_MODEL_PACK_SHA256,
@@ -410,6 +413,12 @@ public final class LanguageModelPack {
 
     private static void checkInterrupted() throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("interrupted model install");
+    }
+
+    /** The error code is diagnostic: it is logged here, and the panel shows only a retry hint. */
+    private static void fail(String code) {
+        XpLog.log("[LanguageModelPack] download failed: " + code);
+        transientStatus = new DownloadStatus(Phase.ERROR, 0, code);
     }
 
     private static String describe(Throwable failure) {

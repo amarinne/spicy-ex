@@ -123,10 +123,6 @@ public final class PanelSurface extends FrameLayout {
         }
     }
 
-    public View getCard() {
-        return card;
-    }
-
     public boolean isExiting() {
         return exiting;
     }
@@ -140,10 +136,6 @@ public final class PanelSurface extends FrameLayout {
         dimDrawable.setAlpha((int) (currentDim * 255 + 0.5f));
         if (systemBarScrim != null) systemBarScrim.setAlpha(currentDim);
         invalidate();
-    }
-
-    public float getDim() {
-        return currentDim;
     }
 
     public void animateDim(float targetDim, int duration) {

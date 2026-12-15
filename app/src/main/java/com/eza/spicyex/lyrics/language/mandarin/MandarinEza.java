@@ -47,6 +47,8 @@ public final class MandarinEza {
                 out.append(MandarinSpelling.spell(canonical, tones));
             }
         }
-        return Normalizer.normalize(out.toString(), Normalizer.Form.NFC);
+        String result = out.toString();
+        return Normalizer.isNormalized(result, Normalizer.Form.NFC)
+                ? result : Normalizer.normalize(result, Normalizer.Form.NFC);
     }
 }

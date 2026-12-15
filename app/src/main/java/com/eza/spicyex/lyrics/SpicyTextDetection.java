@@ -31,6 +31,23 @@ public final class SpicyTextDetection {
         return false;
     }
 
+    /**
+     * True when provider-supplied transliteration may be kept as a display fallback for
+     * {@code sourceText}.
+     *
+     * <p>Scripts owned by Spicy's local reading engines (Japanese, Chinese, Korean, Cyrillic, and
+     * Greek — the set matched by {@link #hasRomanizableScript}) never display provider
+     * transliteration: either the local engine produces the reading under the user's mode, or an
+     * Off/unresolved policy withholds it. Scripts without a local engine (Thai, Arabic, Indic,
+     * etc.) retain valid non-script provider transliteration as a fallback.
+     */
+    public static boolean allowsProviderTransliteration(String sourceText, String candidate) {
+        if (candidate == null || candidate.trim().isEmpty()) return false;
+        if (sourceText != null && candidate.equals(sourceText)) return false;
+        if (hasRomanizableScript(candidate)) return false;
+        return !hasRomanizableScript(sourceText);
+    }
+
     /** True when text contains a letter that still needs a Latin reading, including Thai. */
     public static boolean hasNonLatinLetter(String text) {
         if (text == null || text.isEmpty()) return false;

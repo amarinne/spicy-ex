@@ -1,5 +1,6 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
 import com.eza.spicyex.lyrics.session.Digests;
 import com.eza.spicyex.lyrics.session.LayerKind;
 
@@ -79,34 +80,6 @@ public final class AIPaidArtifactCache {
         }
     }
 
-    /** One identity's pre-provider capacity claim. */
-    public static final class Reservation {
-        public enum Status { ADMITTED, FULL, BUSY, UNAVAILABLE }
-
-        public final Status status;
-        public final String reason;
-        final String token;
-        final String entryKey;
-        private Reservation(Status status, String reason, String token, String entryKey) {
-            this.status = status;
-            this.reason = AiText.nz(reason);
-            this.token = AiText.nz(token);
-            this.entryKey = AiText.nz(entryKey);
-        }
-
-        public boolean accepted() {
-            return status == Status.ADMITTED;
-        }
-
-        public static Reservation admitted(String token, String entryKey) {
-            return new Reservation(Status.ADMITTED, "", token, entryKey);
-        }
-
-        public static Reservation rejected(Status status, String reason) {
-            return new Reservation(status, reason, "", "");
-        }
-    }
-
     /** Immutable deletion fence captured with a run's first record read, before any reservation. */
     public static final class Read {
         public final String payload;
@@ -164,7 +137,7 @@ public final class AIPaidArtifactCache {
 
     /** Stores a paid payload against the reservation held by its run. */
     public static Write put(Context context, PaidArtifactIdentity identity, String payload,
-                            Reservation reservation, Read read) {
+                            Reservation.Claim claim, Read read) {
         if (context == null) return Write.rejected("no-context");
         if (identity == null || !identity.isComplete()) return Write.rejected("incomplete-identity");
         if (payload == null || payload.isEmpty()) return Write.rejected("empty-payload");
@@ -175,7 +148,7 @@ public final class AIPaidArtifactCache {
             synchronized (LOCK) {
                 AIPaidArtifactDatabase db = database(context);
                 if (!db.ensureV515Migration()) return Write.rejected("migration-failed");
-                return db.put(entryKey(identity), identity.layerKind.name(), value, reservation, read,
+                return db.put(entryKey(identity), identity.layerKind.name(), value, claim, read,
                         quotaBytes(context));
             }
         } catch (Throwable failure) {
@@ -186,30 +159,29 @@ public final class AIPaidArtifactCache {
 
     /** Reserves a conservative final-record size before any provider dispatch. */
     public static Reservation reserve(Context context, PaidArtifactIdentity identity,
-                                      long maxRecordBytes, Reservation current, Read read) {
+                                      long maxRecordBytes, Reservation.Claim current, Read read) {
         if (context == null || identity == null || !identity.isComplete()) {
-            return Reservation.rejected(Reservation.Status.UNAVAILABLE, "storage-unavailable");
+            return Reservation.UNAVAILABLE;
         }
         try {
             synchronized (LOCK) {
                 AIPaidArtifactDatabase db = database(context);
                 if (!db.ensureV515Migration()) {
-                    return Reservation.rejected(Reservation.Status.UNAVAILABLE,
-                            "migration-failed");
+                    return Reservation.UNAVAILABLE;
                 }
                 return db.reserve(entryKey(identity), identity.layerKind.name(), maxRecordBytes,
                         current, read, quotaBytes(context));
             }
         } catch (Throwable failure) {
             Diagnostics.warn("AIPaidArtifactCache", "reserve", failure);
-            return Reservation.rejected(Reservation.Status.UNAVAILABLE, "storage-unavailable");
+            return Reservation.UNAVAILABLE;
         }
     }
 
-    public static void release(Context context, Reservation reservation) {
-        if (context == null || reservation == null || !reservation.accepted()) return;
+    public static void release(Context context, Reservation.Claim claim) {
+        if (context == null || claim == null) return;
         synchronized (LOCK) {
-            database(context).release(reservation);
+            database(context).release(claim);
         }
     }
 

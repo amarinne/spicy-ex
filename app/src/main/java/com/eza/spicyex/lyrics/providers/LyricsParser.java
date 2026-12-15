@@ -361,7 +361,9 @@ public final class LyricsParser implements LyricsRepository.Parser {
 
             String transliterated = joinSecondarySyllables(syllables, line.syllables,
                     "TransliteratedText", "transliteratedText", "RomanizedText", "romanizedText");
-            if (!isBlank(transliterated) && !transliterated.equals(line.text)) line.romanizedText = transliterated;
+            if (SpicyTextDetection.allowsProviderTransliteration(line.text, transliterated)) {
+                line.romanizedText = transliterated;
+            }
             String translated = joinSecondarySyllables(syllables, line.syllables,
                     "ProviderTranslatedText", "providerTranslatedText",
                     "TranslatedText", "translatedText", "Translation", "translation");
@@ -378,7 +380,7 @@ public final class LyricsParser implements LyricsRepository.Parser {
                 Json.optString(object, "TransliteratedText", "transliteratedText"),
                 Json.optString(object, "RomanizedText", "romanizedText", "RomanisedText", "romanisedText")
         ));
-        if (!isBlank(providerRomanized) && !providerRomanized.equals(line.text) && !SpicyTextDetection.hasRomanizableScript(providerRomanized)) {
+        if (SpicyTextDetection.allowsProviderTransliteration(line.text, providerRomanized)) {
             line.romanizedText = providerRomanized;
         }
 
@@ -418,10 +420,15 @@ public final class LyricsParser implements LyricsRepository.Parser {
             if (parsed == null) continue;
             line.syllables = parsed.segments;
             line.text = parsed.text;
-            line.romanizedText = firstNonBlank(
+            String bgRomanized = cleanInvisibles(firstNonBlank(
+                    Json.optString(bg, "TransliteratedText", "transliteratedText",
+                            "RomanizedText", "romanizedText", "RomanisedText", "romanisedText"),
                     joinSecondarySyllables(syllables, line.syllables, "TransliteratedText", "transliteratedText"),
                     joinSecondarySyllables(syllables, line.syllables, "RomanizedText", "romanizedText")
-            );
+            ));
+            if (SpicyTextDetection.allowsProviderTransliteration(line.text, bgRomanized)) {
+                line.romanizedText = bgRomanized;
+            }
             line.providerTranslatedText = firstNonBlank(
                     cleanInvisibles(Json.optString(bg,
                             "ProviderTranslatedText", "providerTranslatedText",
@@ -496,12 +503,7 @@ public final class LyricsParser implements LyricsRepository.Parser {
     }
 
     private static String cleanSyllableTextPreserveEdges(String value) {
-        if (value == null) return "";
-        return value
-                .replace("\u200B", "")
-                .replace("\uFEFF", "")
-                .replace('\u00A0', ' ')
-                .replaceAll("[ \t]{2,}", " ");
+        return com.eza.spicyex.lyrics.reading.CodePointRanges.cleanInvisiblesPreserveEdges(value);
     }
 
     private static Boolean providerPartOfWord(JsonObject syllable) {
@@ -514,8 +516,10 @@ public final class LyricsParser implements LyricsRepository.Parser {
     private static String joinSecondarySyllables(JsonArray syllables, List<SyllableSegment> segments,
                                                   String... textKeys) {
         if (syllables == null || segments == null) return "";
-        StringBuilder out = new StringBuilder();
-        for (SyllableSegment segment : segments) {
+        StringBuilder out = null;
+        SyllableSegment previousNonBlank = null;
+        for (int i = 0, n = segments.size(); i < n; i++) {
+            SyllableSegment segment = segments.get(i);
             int sourceIndex;
             try {
                 sourceIndex = Integer.parseInt(segment.spanId);
@@ -526,36 +530,18 @@ public final class LyricsParser implements LyricsRepository.Parser {
             JsonElement element = syllables.get(sourceIndex);
             if (!element.isJsonObject()) continue;
             JsonObject syllable = element.getAsJsonObject();
-            String text = cleanInvisibles(Json.optString(syllable, textKeys));
+            String raw = Json.optString(syllable, textKeys);
+            if (raw == null || raw.isEmpty()) continue;
+            String text = cleanInvisibles(raw);
             if (isBlank(text)) continue;
+            if (out == null) out = new StringBuilder();
             if (out.length() > 0 && !Character.isWhitespace(out.codePointBefore(out.length()))) {
-                SyllableSegment previous = previousNonBlankSegment(segments, segment, syllables, textKeys);
-                if (previous != null && previous.boundaryAfter) out.append(' ');
+                if (previousNonBlank != null && previousNonBlank.boundaryAfter) out.append(' ');
             }
             out.append(text);
+            previousNonBlank = segment;
         }
-        return out.toString().trim();
-    }
-
-    private static SyllableSegment previousNonBlankSegment(List<SyllableSegment> segments,
-                                                           SyllableSegment current,
-                                                           JsonArray syllables, String... textKeys) {
-        int currentIndex = segments.indexOf(current);
-        for (int index = currentIndex - 1; index >= 0; index--) {
-            SyllableSegment candidate = segments.get(index);
-            int sourceIndex;
-            try {
-                sourceIndex = Integer.parseInt(candidate.spanId);
-            } catch (NumberFormatException ignored) {
-                continue;
-            }
-            if (sourceIndex < 0 || sourceIndex >= syllables.size()) continue;
-            JsonElement element = syllables.get(sourceIndex);
-            if (element.isJsonObject() && !isBlank(Json.optString(element.getAsJsonObject(), textKeys))) {
-                return candidate;
-            }
-        }
-        return null;
+        return out == null ? "" : out.toString().trim();
     }
 
     static final class ParsedSyllableLine {
@@ -576,20 +562,43 @@ public final class LyricsParser implements LyricsRepository.Parser {
             return unpacked;
         }
         if (element.isJsonArray()) {
-            JsonArray out = new JsonArray();
-            for (JsonElement child : element.getAsJsonArray()) out.add(unpackSpicyPayloads(child, metadata, false));
-            return out;
+            JsonArray arr = element.getAsJsonArray();
+            JsonArray out = null;
+            int size = arr.size();
+            for (int i = 0; i < size; i++) {
+                JsonElement child = arr.get(i);
+                JsonElement unpacked = unpackSpicyPayloads(child, metadata, false);
+                if (out == null && unpacked != child) {
+                    out = new JsonArray(size);
+                    for (int j = 0; j < i; j++) out.add(arr.get(j));
+                }
+                if (out != null) out.add(unpacked);
+            }
+            return out != null ? out : arr;
         }
         if (element.isJsonObject()) {
             JsonObject object = element.getAsJsonObject();
             boolean resultObject = isSpicyQueryResultObject(object);
             if (resultObject) captureSpicyQueryMetadata(object, metadata);
-            JsonObject out = new JsonObject();
-            for (String key : object.keySet()) {
+            JsonObject out = null;
+            int seen = 0;
+            for (java.util.Map.Entry<String, JsonElement> entry : object.entrySet()) {
+                String key = entry.getKey();
+                JsonElement val = entry.getValue();
                 boolean resultData = resultObject && ("data".equals(key) || "Data".equals(key));
-                out.add(key, unpackSpicyPayloads(object.get(key), metadata, resultData));
+                JsonElement unpacked = unpackSpicyPayloads(val, metadata, resultData);
+                if (out == null && unpacked != val) {
+                    out = new JsonObject();
+                    int copied = 0;
+                    for (java.util.Map.Entry<String, JsonElement> prev : object.entrySet()) {
+                        if (copied++ == seen) break;
+                        out.add(prev.getKey(), prev.getValue());
+                    }
+                }
+                if (out != null) out.add(key, unpacked);
+                seen++;
             }
-            return out;
+            return out != null ? out : object;
         }
         return element;
     }

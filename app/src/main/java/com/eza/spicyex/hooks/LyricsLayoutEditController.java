@@ -346,6 +346,7 @@ final class LyricsLayoutEditController {
                 Settings.BACKGROUND_STYLE,
                 Settings.BACKGROUND_EFFECT,
                 Settings.BACKGROUND_RANDOM_EFFECTS,
+                Settings.BACKGROUND_ADAPTIVE_SPEED,
                 Settings.LYRICS_DARKENING,
                 Settings.SKIP_CHIP_POSITION, Settings.SKIP_CHIP_STYLE,
                 Settings.FOLLOW_CHIP_POSITION, Settings.FOLLOW_CHIP_STYLE,
@@ -480,6 +481,8 @@ final class LyricsLayoutEditController {
                     || rows.isDraggingSlider();
         }
 
+        static final int TRACK_TEXT_OUTSET_DP = 6;
+
         /** One outline and the real on-screen view it traces. */
         private static final class CaptureBinding {
             final View capture;
@@ -488,25 +491,42 @@ final class LyricsLayoutEditController {
             final View handle;
             final int handleInsetPx;
             final Element handleOwner;
+            /** Visual breathing room outset around {@code source} (left/top/right/bottom px). */
+            final int outsetLeftPx;
+            final int outsetTopPx;
+            final int outsetRightPx;
+            final int outsetBottomPx;
 
             CaptureBinding(View capture, Supplier<View> source, View handle, int handleInsetPx,
-                           Element handleOwner) {
+                           Element handleOwner, int outsetLeftPx, int outsetTopPx,
+                           int outsetRightPx, int outsetBottomPx) {
                 this.capture = capture;
                 this.source = source;
                 this.handle = handle;
                 this.handleInsetPx = handleInsetPx;
                 this.handleOwner = handleOwner;
+                this.outsetLeftPx = outsetLeftPx;
+                this.outsetTopPx = outsetTopPx;
+                this.outsetRightPx = outsetRightPx;
+                this.outsetBottomPx = outsetBottomPx;
             }
         }
 
         private void bindCapture(View capture, Supplier<View> source) {
-            bindCapture(capture, source, null, 0, null);
+            bindCapture(capture, source, null, 0, null, 0, 0, 0, 0);
         }
 
         private void bindCapture(View capture, Supplier<View> source, View handle, int handleInsetPx,
                                  Element handleOwner) {
+            bindCapture(capture, source, handle, handleInsetPx, handleOwner, 0, 0, 0, 0);
+        }
+
+        private void bindCapture(View capture, Supplier<View> source, View handle, int handleInsetPx,
+                                 Element handleOwner, int outsetLeftPx, int outsetTopPx,
+                                 int outsetRightPx, int outsetBottomPx) {
             if (capture == null || source == null) return;
-            captureBindings.add(new CaptureBinding(capture, source, handle, handleInsetPx, handleOwner));
+            captureBindings.add(new CaptureBinding(capture, source, handle, handleInsetPx,
+                    handleOwner, outsetLeftPx, outsetTopPx, outsetRightPx, outsetBottomPx));
         }
 
         /**
@@ -559,13 +579,16 @@ final class LyricsLayoutEditController {
                 if (!(raw instanceof FrameLayout.LayoutParams)) continue;
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
                 int[] pos = relativePosition(source, shellRoot);
-                boolean changed = lp.leftMargin != pos[0] || lp.topMargin != pos[1]
-                        || lp.width != source.getWidth() || lp.height != source.getHeight();
+                int[] target = outsetCaptureBounds(pos[0], pos[1], source.getWidth(),
+                        source.getHeight(), binding.outsetLeftPx, binding.outsetTopPx,
+                        binding.outsetRightPx, binding.outsetBottomPx);
+                boolean changed = lp.leftMargin != target[0] || lp.topMargin != target[1]
+                        || lp.width != target[2] || lp.height != target[3];
                 if (changed) {
-                    lp.leftMargin = pos[0];
-                    lp.topMargin = pos[1];
-                    lp.width = source.getWidth();
-                    lp.height = source.getHeight();
+                    lp.leftMargin = target[0];
+                    lp.topMargin = target[1];
+                    lp.width = target[2];
+                    lp.height = target[3];
                     capture.setLayoutParams(lp);
                     obstacleRectChanged = true;
                 }
@@ -1193,11 +1216,11 @@ final class LyricsLayoutEditController {
             report.rect("toolbar.reset", screenRectOf(toolbarReset));
             report.rect("toolbar.demo", screenRectOf(toolbarDemo));
             report.rect("toolbar.list", screenRectOf(toolbarList));
-            report.rect("capture.artwork", screenRectOf(artCapture));
-            report.rect("capture.track_text", screenRectOf(trackTextCapture));
-            report.rect("capture.dock", screenRectOf(dockCapture));
-            report.rect("capture.skip", screenRectOf(skipCapture));
-            report.rect("capture.follow", screenRectOf(followCapture));
+            report.rect("capture.artwork", captureScreenRect(artCapture));
+            report.rect("capture.track_text", captureScreenRect(trackTextCapture));
+            report.rect("capture.dock", captureScreenRect(dockCapture));
+            report.rect("capture.skip", captureScreenRect(skipCapture));
+            report.rect("capture.follow", captureScreenRect(followCapture));
             // The drawn line is the center of the 44dp touch band, not its top edge.
             report.rect("focus_line", screenRectOf(focusHandle));
             // Only while it can actually be seen: INVISIBLE is how the panel is parked between
@@ -1220,6 +1243,19 @@ final class LyricsLayoutEditController {
                 report.flag("card_notice", cardPreviewNotice != null
                         && cardPreviewNotice.getVisibility() == View.VISIBLE);
             }
+        }
+
+        private int[] captureScreenRect(View capture) {
+            int[] rect = screenRectOf(capture);
+            if (rect == null) return null;
+            for (int i = 0; i < captureBindings.size(); i++) {
+                CaptureBinding binding = captureBindings.get(i);
+                if (binding.capture == capture) {
+                    return insetCaptureRect(rect, binding.outsetLeftPx, binding.outsetTopPx,
+                            binding.outsetRightPx, binding.outsetBottomPx);
+                }
+            }
+            return rect;
         }
 
         private void reportOptionTruncation(LayoutProbeReport report, View view) {
@@ -1618,6 +1654,9 @@ final class LyricsLayoutEditController {
                 return;
             }
             int[] pos = relativePosition(frame, shellRoot);
+            int outset = dp(TRACK_TEXT_OUTSET_DP);
+            int[] bounds = outsetCaptureBounds(pos[0], pos[1], frame.getWidth(), frame.getHeight(),
+                    outset, 0, outset, outset);
             View capture = new View(activity);
             GradientDrawable outline = new GradientDrawable();
             outline.setStroke(dp(2), EditorRows.ACCENT_COLOR);
@@ -1625,9 +1664,9 @@ final class LyricsLayoutEditController {
             capture.setBackground(outline);
             makeSelectableTarget(capture, Element.TRACK_TEXT);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    frame.getWidth(), frame.getHeight(), Gravity.TOP | Gravity.START);
-            lp.leftMargin = pos[0];
-            lp.topMargin = pos[1];
+                    bounds[2], bounds[3], Gravity.TOP | Gravity.START);
+            lp.leftMargin = bounds[0];
+            lp.topMargin = bounds[1];
             trackTextLayer.addView(capture, lp);
             trackTextCapture = capture;
             int handleSize = dp(GRIP_BOX_DP);
@@ -1635,12 +1674,13 @@ final class LyricsLayoutEditController {
             View handle = new CornerGripView(activity, cornerOffset, dp(10));
             FrameLayout.LayoutParams handleLp = new FrameLayout.LayoutParams(
                     handleSize, handleSize, Gravity.TOP | Gravity.START);
-            handleLp.leftMargin = pos[0] + frame.getWidth() - cornerOffset;
-            handleLp.topMargin = pos[1] + frame.getHeight() - cornerOffset;
+            handleLp.leftMargin = bounds[0] + bounds[2] - cornerOffset;
+            handleLp.topMargin = bounds[1] + bounds[3] - cornerOffset;
             handle.setVisibility(selected == Element.TRACK_TEXT ? View.VISIBLE : View.GONE);
             trackTextLayer.addView(handle, handleLp);
             trackTextHandle = handle;
-            bindCapture(capture, trackTextFrameSupplier, handle, cornerOffset, Element.TRACK_TEXT);
+            bindCapture(capture, trackTextFrameSupplier, handle, cornerOffset, Element.TRACK_TEXT,
+                    outset, 0, outset, outset);
             installTrackTextResizeDrag(handle);
             paintCapture(trackTextCapture, selected == Element.TRACK_TEXT);
             evaluateToolbarPlacement();
@@ -1942,7 +1982,7 @@ final class LyricsLayoutEditController {
         private static final int FOCUS_TOUCH_HEIGHT_DP = 44;
 
         private void buildFocusHandle() {
-            View line = new FocusLineView(activity);
+            View line = new FocusLineView(activity, mountedRowsHostSupplier);
             makeSelectableTarget(line, Element.FOCUS);
             int touchHeight = dp(FOCUS_TOUCH_HEIGHT_DP);
             // Width/left come from focusArea's own real rect, not the full screen - in two-column
@@ -2010,11 +2050,15 @@ final class LyricsLayoutEditController {
             int top = pos[1] + Math.round(areaHeight * fraction) - lp.height / 2;
             // Runs from the per-frame capture sync: write only a real change, or the layout
             // request it triggers would never let the traversal settle.
-            if (lp.width == width && lp.leftMargin == pos[0] && lp.topMargin == top) return;
-            lp.width = width;
-            lp.leftMargin = pos[0];
-            lp.topMargin = top;
-            focusHandle.setLayoutParams(lp);
+            if (lp.width != width || lp.leftMargin != pos[0] || lp.topMargin != top) {
+                lp.width = width;
+                lp.leftMargin = pos[0];
+                lp.topMargin = top;
+                focusHandle.setLayoutParams(lp);
+            }
+            if (focusHandle instanceof FocusLineView) {
+                ((FocusLineView) focusHandle).syncBracketSpan();
+            }
         }
 
         /** Keeps the per-row outline layer on the lyrics frame's live rect, like the tap layer. */
@@ -2611,12 +2655,26 @@ final class LyricsLayoutEditController {
                     boolean changed = index != cardLastIndex;
                     cardLastIndex = index;
                     cardPreview.renderLine(activity, lines.get(index), cardConfig, pos, dt,
-                            cardDocument, (line, segment, full) -> "", changed);
+                            cardDocument, this::cardSegmentRomanizedText, changed);
                 }
             } catch (Throwable t) {
                 com.eza.spicyex.xposed.platform.XpLog.log("[SpicyLayoutEditor] card preview failed: " + t);
             }
             overlay.postOnAnimation(cardFrame);
+        }
+
+        private String cardSegmentRomanizedText(com.eza.spicyex.lyrics.AppliedLine line,
+                                                com.eza.spicyex.lyrics.SyllableSegment segment,
+                                                String fullText) {
+            if (cardConfig == null) return "";
+            com.eza.spicyex.lyrics.language.RomanizationOptions options =
+                    new com.eza.spicyex.lyrics.language.RomanizationOptions(
+                            cardConfig.defaultChineseMode, cardConfig.koreanMode,
+                            cardConfig.chineseTones, cardConfig.defaultCyrillicMode,
+                            cardConfig.cyrillicKeepSigns)
+                            .forDocument(cardDocument);
+            return com.eza.spicyex.lyrics.language.LyricsLocalRomanizer.romanizeDisplaySegment(
+                    options, cardDocument, line, segment, fullText);
         }
 
         /**
@@ -2794,7 +2852,7 @@ final class LyricsLayoutEditController {
             pill.setText(label);
             pill.setTextColor(Color.WHITE);
             pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            pill.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            pill.setTypeface(pill.getTypeface(), android.graphics.Typeface.BOLD);
             pill.setGravity(Gravity.CENTER);
             pill.setPadding(dp(14), 0, dp(14), 0);
             GradientDrawable bg = new GradientDrawable();
@@ -2988,7 +3046,11 @@ final class LyricsLayoutEditController {
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT));
                     }
-                    controlRenderer.render(ControlSpec.Element.CARD, cardTab, uiContext());
+                    LayoutEditorTabs.Tab activeCardTab = cardTab >= 0 && cardTab < LayoutEditorTabs.CARD.length
+                            ? LayoutEditorTabs.CARD[cardTab] : null;
+                    String activeCardTabLabel = activeCardTab == null
+                            ? null : rows.s(activeCardTab.labelKey, activeCardTab.label);
+                    controlRenderer.render(ControlSpec.Element.CARD, cardTab, activeCardTabLabel, uiContext());
                     break;
             }
         }
@@ -3124,7 +3186,7 @@ final class LyricsLayoutEditController {
                 TextView bubble = new TextView(activity);
                 bubble.setTextColor(Color.WHITE);
                 bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                bubble.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                bubble.setTypeface(bubble.getTypeface(), android.graphics.Typeface.BOLD);
                 bubble.setPadding(dp(12), dp(6), dp(12), dp(6));
                 GradientDrawable bg = new GradientDrawable();
                 bg.setColor(Color.argb(220, 20, 20, 24));
@@ -3626,7 +3688,7 @@ final class LyricsLayoutEditController {
             bar.setBackground(barBg);
             for (int i = 0; i < tabs.length; i++) {
                 TextView tab = rows.text(rows.s(tabs[i].labelKey, tabs[i].label), 14,
-                        i == current ? Color.BLACK : 0xCCFFFFFF, i == current);
+                        i == current ? Color.BLACK : 0xCCFFFFFF, true);
                 tab.setGravity(Gravity.CENTER);
                 tab.setSingleLine(true);
                 tab.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -3813,6 +3875,33 @@ final class LyricsLayoutEditController {
      * <p>Reads only - it never requests layout and never touches a view's state, so running it from
      * a probe cannot itself change the geometry being probed.
      */
+    /** Returns {@code {left, top, width, height}} outset around a source rect. */
+    static int[] outsetCaptureBounds(int left, int top, int width, int height,
+                                     int outsetLeftPx, int outsetTopPx,
+                                     int outsetRightPx, int outsetBottomPx) {
+        return new int[]{
+                left - outsetLeftPx,
+                top - outsetTopPx,
+                width + outsetLeftPx + outsetRightPx,
+                height + outsetTopPx + outsetBottomPx
+        };
+    }
+
+    /** Strips an intentional capture outset so the layout probe compares against the traced rect. */
+    static int[] insetCaptureRect(int[] rect, int outsetLeftPx, int outsetTopPx,
+                                  int outsetRightPx, int outsetBottomPx) {
+        if (rect == null || rect.length < 4) return rect;
+        if (outsetLeftPx == 0 && outsetTopPx == 0 && outsetRightPx == 0 && outsetBottomPx == 0) {
+            return rect;
+        }
+        int left = rect[0] + outsetLeftPx;
+        int top = rect[1] + outsetTopPx;
+        int right = rect[2] - outsetRightPx;
+        int bottom = rect[3] - outsetBottomPx;
+        if (right <= left || bottom <= top) return rect;
+        return new int[]{left, top, right, bottom};
+    }
+
     static int[] screenRectOf(View view) {
         if (view == null || !view.isAttachedToWindow()) return null;
         if (!isShownInTree(view)) return null;

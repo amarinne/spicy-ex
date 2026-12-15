@@ -1,9 +1,12 @@
 package com.eza.spicyex.lyrics.ai;
 
+import static com.eza.spicyex.lyrics.ai.AiWireJson.intOf;
+import static com.eza.spicyex.lyrics.ai.AiWireJson.objectOf;
+import static com.eza.spicyex.lyrics.ai.AiWireJson.stringOf;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -187,91 +190,25 @@ public final class AiGeminiProvider implements AiProvider {
                 usageOf(body), finish, result.bytes);
     }
 
-    /**
-     * Folds Gemini's {@code :streamGenerateContent?alt=sse} events into the same result a single
-     * {@code :generateContent} body gives, while notifying the listener on each finished line or
-     * JSON item and on growing thought traces.
-     */
-    private static final class StreamAccumulator implements AiHttp.StreamSink {
-        private static final int REASONING_LIMIT =
-                AiContract.MAX_RESPONSE_BODY_BYTES - AiContract.MAX_RESPONSE_BYTES;
-        private final StreamListener listener;
-        private final StringBuilder text = new StringBuilder();
-        private final StringBuilder reasoning = new StringBuilder();
-        private String finish = "";
-        private JsonObject usage;
+    private static final class StreamAccumulator extends AiStreamResponse {
         private boolean sawCandidate;
-        private boolean oversized;
-        private long textBytes;
-        private int notifiedReasoning;
-
-        private final long startedAtMs = System.currentTimeMillis();
-        private long firstEventMs = -1L;
-        private long firstContentMs = -1L;
-        private long lastContentMs = -1L;
-        private int events;
-        private int lineNotices;
 
         StreamAccumulator(StreamListener listener) {
-            this.listener = listener;
+            super(listener);
         }
 
-        String summary() {
-            return "events=" + events + " firstEventMs=" + firstEventMs
-                    + " firstContentMs=" + firstContentMs + " lastContentMs=" + lastContentMs
-                    + " lineNotices=" + lineNotices + " textChars=" + text.length()
-                    + " reasoningChars=" + reasoning.length();
-        }
-
-        @Override public void onData(String data) {
-            long now = System.currentTimeMillis() - startedAtMs;
-            events++;
-            if (firstEventMs < 0) firstEventMs = now;
-            JsonObject event = objectOf(data);
-            if (event == null) return;
-            if (event.has("usageMetadata") && event.get("usageMetadata").isJsonObject()) {
-                usage = event;
-            }
+        @Override void readEvent(JsonObject event, long elapsedMs) {
+            readUsage(event, "usageMetadata", AiGeminiProvider::usageOf);
             JsonObject candidate = firstCandidate(event);
             if (candidate == null) return;
             sawCandidate = true;
-            String reason = stringOf(candidate, "finishReason");
-            if (!reason.isEmpty()) finish = reason;
-            String piece = partsOf(candidate, false);
-            if (!piece.isEmpty() && !oversized) {
-                if (firstContentMs < 0) firstContentMs = now;
-                lastContentMs = now;
-                text.append(piece);
-                textBytes += AiText.utf8Bytes(piece);
-                if (textBytes > AiContract.MAX_RESPONSE_BYTES) {
-                    oversized = true;
-                } else if (listener != null && (piece.indexOf('\n') >= 0 || piece.indexOf('}') >= 0)) {
-                    lineNotices++;
-                    listener.onText(text.toString());
-                }
-            }
-            String thought = partsOf(candidate, true);
-            if (!thought.isEmpty() && reasoning.length() < REASONING_LIMIT) {
-                reasoning.append(thought);
-                if (listener != null && reasoning.length() - notifiedReasoning >= 512) {
-                    notifiedReasoning = reasoning.length();
-                    listener.onReasoning(reasoning.toString());
-                }
-            }
+            readFinish(stringOf(candidate, "finishReason"), AiGeminiProvider::finishOf);
+            append(partsOf(candidate, false), partsOf(candidate, true), elapsedMs);
         }
 
-        AiProviderResult result(long bytes) {
-            if (oversized) return AiProviderResult.failed(AiProviderFailure.oversized(bytes));
-            if (!sawCandidate) {
-                return AiProviderResult.failed(AiProviderFailure.protocol("no_candidate"));
-            }
-            if (finish.isEmpty()) {
-                return AiProviderResult.failed(AiProviderFailure.deliveryUnknown(
-                        AiProviderFailure.Cause.NETWORK, 0).withHttp(0, "stream_ended"));
-            }
-            return AiProviderResult.ok(text.toString(), reasoning.toString(),
-                    usage == null ? AiUsage.UNREPORTED : usageOf(usage),
-                    finishOf(finish), bytes);
+        @Override AiProviderResult result(long bytes) {
+            return sawCandidate ? super.result(bytes)
+                    : AiProviderResult.failed(AiProviderFailure.protocol("no_candidate"));
         }
     }
 
@@ -464,29 +401,6 @@ public final class AiGeminiProvider implements AiProvider {
             return AiProviderFailure.deliveryUnknown(AiProviderFailure.Cause.SERVER, status);
         }
         return AiProviderFailure.requestRejected(status);
-    }
-
-    private static JsonObject objectOf(String body) {
-        try {
-            JsonElement parsed = JsonParser.parseString(AiText.nz(body));
-            return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
-        } catch (RuntimeException notJson) {
-            return null;
-        }
-    }
-
-    private static String stringOf(JsonObject source, String key) {
-        JsonElement value = source == null ? null : source.get(key);
-        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
-    }
-
-    private static int intOf(JsonObject source, String key) {
-        JsonElement value = source == null ? null : source.get(key);
-        try {
-            return value != null && value.isJsonPrimitive() ? value.getAsInt() : 0;
-        } catch (RuntimeException notANumber) {
-            return 0;
-        }
     }
 
     /** Discovery order with the suggested model first, when the account has it. */

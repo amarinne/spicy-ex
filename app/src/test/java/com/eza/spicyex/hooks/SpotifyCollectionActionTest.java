@@ -132,4 +132,68 @@ public class SpotifyCollectionActionTest {
         assertFalse(SpotifyCollectionAction.dispatch("Heart", expected, flapping, () -> session));
         assertNull(session.dispatched.get());
     }
+
+    @Test
+    public void everyRefusalNamesTheGuardThatRefused() {
+        SpotifyTrack expected = track("spotify:track:abc", false);
+
+        FakeSession session = new FakeSession();
+        session.trackUri = "spotify:track:abc";
+        session.actions = Collections.singletonList(action("x", "Add to collection"));
+
+        assertEquals("mode_off", SpotifyCollectionAction.outcome(
+                "Off", expected, () -> expected, () -> session).reason);
+        assertEquals("not_a_song", SpotifyCollectionAction.outcome(
+                "Heart", track("spotify:episode:1", false), () -> expected, () -> session).reason);
+        assertEquals("track_changed", SpotifyCollectionAction.outcome(
+                "Heart", expected, () -> track("spotify:track:other", false), () -> session).reason);
+        assertEquals("no_session", SpotifyCollectionAction.outcome(
+                "Heart", expected, () -> expected, () -> null).reason);
+
+        FakeSession otherApp = new FakeSession();
+        otherApp.packageName = "com.other.app";
+        otherApp.trackUri = "spotify:track:abc";
+        otherApp.actions = session.actions;
+        assertEquals("not_spotify", SpotifyCollectionAction.outcome(
+                "Heart", expected, () -> expected, () -> otherApp).reason);
+
+        FakeSession mismatch = new FakeSession();
+        mismatch.trackUri = "spotify:track:other";
+        mismatch.actions = session.actions;
+        assertEquals("session_track_mismatch", SpotifyCollectionAction.outcome(
+                "Heart", expected, () -> expected, () -> mismatch).reason);
+
+        FakeSession noAction = new FakeSession();
+        noAction.trackUri = "spotify:track:abc";
+        noAction.actions = Collections.singletonList(action("SAVE_OFFLINE", "Save offline"));
+        assertEquals("no_collection_action", SpotifyCollectionAction.outcome(
+                "Heart", expected, () -> expected, () -> noAction).reason);
+    }
+
+    @Test
+    public void matchesRenamedLikedActionVocabularyWithoutMatchingOfflineSave() {
+        assertTrue(SpotifyCollectionAction.isCollectionAction("com.spotify.ACTION_LIKE"));
+        assertTrue(SpotifyCollectionAction.isCollectionAction("Remove from Liked Songs"));
+        assertTrue(SpotifyCollectionAction.isCollectionAction("Add to your library"));
+        assertTrue(SpotifyCollectionAction.isCollectionAction("Save track"));
+        assertTrue(SpotifyCollectionAction.isCollectionAction("喜欢"));
+        assertFalse(SpotifyCollectionAction.isCollectionAction("SAVE_OFFLINE"));
+        assertFalse(SpotifyCollectionAction.isCollectionAction("add_to_queue"));
+        assertFalse(SpotifyCollectionAction.isCollectionAction("dislike"));
+    }
+
+    @Test
+    public void acceptsAbsentOrFlexibleSessionTrackUriAndRejectsTypeMismatch() {
+        SpotifyTrack expected = track("spotify:track:abc", false);
+
+        FakeSession absentUri = new FakeSession();
+        absentUri.trackUri = "";
+        absentUri.actions = Collections.singletonList(action("com.spotify.HEART", "Like"));
+        assertTrue(SpotifyCollectionAction.dispatch("Heart", expected, () -> expected, () -> absentUri));
+        assertEquals("com.spotify.HEART", absentUri.dispatched.get());
+
+        assertTrue(SpotifyCollectionAction.sameTrackUri("spotify:track:abc", "abc"));
+        assertTrue(SpotifyCollectionAction.sameTrackUri("spotify:track:abc", "spotify:track:abc?si=1"));
+        assertFalse(SpotifyCollectionAction.sameTrackUri("spotify:track:abc", "spotify:episode:abc"));
+    }
 }

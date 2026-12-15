@@ -101,6 +101,7 @@ final class LyricsFetchCoordinator {
                 CatalogRequestIdentity.upgradeExpected(authorized != null, appleEnabled),
                 foreground, callback);
         if (subscriber.replay != null) notifySuccess(callback, subscriber.replay);
+        else if (subscriber.replayStage != null) notifyStage(callback, subscriber.replayStage);
         if (subscriber.joined) return;
         InFlightFetch operation = subscriber.operation;
         LyricsRepository repository = repository(operation);
@@ -155,6 +156,7 @@ final class LyricsFetchCoordinator {
         }
         Subscriber subscriber = subscribe(key, false, foreground, callback);
         if (subscriber.replay != null) notifySuccess(callback, subscriber.replay);
+        else if (subscriber.replayStage != null) notifyStage(callback, subscriber.replayStage);
         if (subscriber.joined) return;
         final InFlightFetch started = subscriber.operation;
         LyricsRepository repository = repository(started);
@@ -182,6 +184,10 @@ final class LyricsFetchCoordinator {
             @Override public void onError(String error) {
                 deliverError(operation, error);
             }
+
+            @Override public void onStage(String sourceName) {
+                deliverStage(operation, sourceName);
+            }
         };
     }
 
@@ -190,6 +196,7 @@ final class LyricsFetchCoordinator {
                                  NativeSpicyLyricsHook.LyricsResultCallback callback) {
         InFlightFetch operation;
         LyricsDocument replay = null;
+        String replayStage = null;
         boolean joined = false;
         synchronized (inFlightLock) {
             operation = inFlight.get(key);
@@ -197,6 +204,7 @@ final class LyricsFetchCoordinator {
                 joined = true;
                 operation.callbacks.add(callback);
                 if (operation.latest != null) replay = LyricsDocument.copyOf(operation.latest);
+                else replayStage = operation.latestStage;
             } else {
                 operation = new InFlightFetch(key, upgradeExpected);
                 operation.callbacks.add(callback);
@@ -204,17 +212,19 @@ final class LyricsFetchCoordinator {
             }
             if (foreground) operation.reportDiagnostics = true;
         }
-        return new Subscriber(operation, replay, joined);
+        return new Subscriber(operation, replay, replayStage, joined);
     }
 
     private static final class Subscriber {
         final InFlightFetch operation;
         final LyricsDocument replay;
+        final String replayStage;
         final boolean joined;
 
-        Subscriber(InFlightFetch operation, LyricsDocument replay, boolean joined) {
+        Subscriber(InFlightFetch operation, LyricsDocument replay, String replayStage, boolean joined) {
             this.operation = operation;
             this.replay = replay;
+            this.replayStage = replayStage;
             this.joined = joined;
         }
     }
@@ -281,6 +291,27 @@ final class LyricsFetchCoordinator {
         }
         for (NativeSpicyLyricsHook.LyricsResultCallback callback : callbacks) {
             notifySuccess(callback, LyricsDocument.copyOf(document));
+        }
+    }
+
+    private void deliverStage(InFlightFetch operation, String sourceName) {
+        if (sourceName == null || sourceName.isEmpty()) return;
+        List<NativeSpicyLyricsHook.LyricsResultCallback> callbacks;
+        synchronized (inFlightLock) {
+            if (inFlight.get(operation.key) != operation) return;
+            operation.latestStage = sourceName;
+            callbacks = new ArrayList<>(operation.callbacks);
+        }
+        for (NativeSpicyLyricsHook.LyricsResultCallback callback : callbacks) {
+            notifyStage(callback, sourceName);
+        }
+    }
+
+    private static void notifyStage(NativeSpicyLyricsHook.LyricsResultCallback callback,
+                                    String sourceName) {
+        try {
+            callback.onStage(sourceName);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -382,6 +413,7 @@ final class LyricsFetchCoordinator {
         final List<NativeSpicyLyricsHook.LyricsResultCallback> callbacks = new ArrayList<>();
         volatile boolean reportDiagnostics;
         LyricsDocument latest;
+        String latestStage;
         boolean latestWasBaseline;
         ScheduledFuture<?> expiry;
         java.util.concurrent.Future<?> fetchFuture;

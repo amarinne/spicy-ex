@@ -29,12 +29,34 @@ public final class LyricUtils {
 
     /** True for null / empty / whitespace-only strings. */
     public static boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
+        if (value == null) return true;
+        int len = value.length();
+        for (int i = 0; i < len; i++) {
+            if (value.charAt(i) > ' ') return false;
+        }
+        return true;
+    }
+
+    /** True for null / empty / ASCII-whitespace-only char slices without allocating a String. */
+    public static boolean isBlank(char[] buf, int start, int end) {
+        if (buf == null) return true;
+        int from = Math.max(0, start);
+        int to = Math.min(buf.length, end);
+        for (int i = from; i < to; i++) {
+            if (buf[i] > ' ') return false;
+        }
+        return true;
     }
 
     /** Null-safe string: returns "" instead of null. */
     public static String safe(String value) {
         return value == null ? "" : value;
+    }
+
+    /** Null-safe string truncated to at most {@code maxLength} UTF-16 chars. */
+    public static String safe(String value, int maxLength) {
+        if (value == null || maxLength <= 0) return "";
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 
     /** Match desktop fork invisible-character cleanup while preserving Indic ZWJ/ZWNJ. */
@@ -141,5 +163,27 @@ public final class LyricUtils {
         String[] parts = uri.split(":");
         if (parts.length < 3 || isBlank(parts[1]) || isBlank(parts[2])) return "";
         return "https://open.spotify.com/" + parts[1] + "/" + parts[2];
+    }
+
+    /** Compact binary size: B, KB, MB, GB; one decimal only when it carries information. */
+    public static String formatBytes(long bytes) {
+        long safe = Math.max(0L, bytes);
+        if (safe < 1024L) return safe + " B";
+        double kb = safe / 1024.0;
+        if (kb < 1024.0) return formatByteUnit(kb, "KB");
+        double mb = kb / 1024.0;
+        if (mb < 1024.0) return formatByteUnit(mb, "MB");
+        return formatByteUnit(mb / 1024.0, "GB");
+    }
+
+    private static String formatByteUnit(double value, String suffix) {
+        double rounded = Math.round(value * 10.0) / 10.0;
+        if (rounded >= 1024.0 && !"GB".equals(suffix)) {
+            return formatByteUnit(rounded / 1024.0, "KB".equals(suffix) ? "MB" : "GB");
+        }
+        if (rounded == Math.floor(rounded)) {
+            return String.format(Locale.ROOT, "%.0f %s", rounded, suffix);
+        }
+        return String.format(Locale.ROOT, "%.1f %s", rounded, suffix);
     }
 }

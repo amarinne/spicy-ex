@@ -527,8 +527,8 @@ public final class AiSettings {
 
     /**
      * Custom gateways carry the reasoning effort in their identity, like DeepSeek: a different
-     * effort is a different answer. Without it a DeepSeek model behind CLIProxy ran at its
-     * provider's high default (96% of output tokens were reasoning on 2026-11-19).
+     * effort is a different answer. Without it, a reasoning model behind a custom
+     * OpenAI-compatible gateway runs at its provider's high default.
      */
     static String customProviderVersion(AiDeepSeekReasoning mode) {
         AiDeepSeekReasoning effort = mode == null ? AiDeepSeekReasoning.DEFAULT : mode;

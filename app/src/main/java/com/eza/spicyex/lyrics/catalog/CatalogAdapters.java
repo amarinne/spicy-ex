@@ -11,6 +11,7 @@ import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 import com.eza.spicyex.lyrics.CatalogSource.MatchMethod;
 import com.eza.spicyex.lyrics.CatalogSource.ProviderStatus;
 import com.eza.spicyex.lyrics.CatalogSource.SourceId;
@@ -253,7 +254,9 @@ public final class CatalogAdapters {
         for (int i = 0; i < count; i++) {
             LyricsLine line = document.lines.get(i);
             String value = values.get(i);
-            if (line != null && !LyricUtils.isBlank(value)) line.romanizedText = value;
+            if (line != null && SpicyTextDetection.allowsProviderTransliteration(line.text, value)) {
+                line.romanizedText = value;
+            }
         }
     }
 

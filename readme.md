@@ -21,7 +21,7 @@ It is an unofficial project and is not affiliated with Spotify or Spicy Lyrics.
 Download the APK from [Releases](https://github.com/amarinne/spicy-ex/releases).
 
 - **LSPosed:** enable Spicy EX and scope it to Spotify.
-- **LSPatch:** see [Does LSPatch work?](FAQ.md#does-lspatch-work).
+- **LSPatch:** [Does LSPatch work?](FAQ.md#does-lspatch-work).
 
 Restart Spotify after enabling or updating the module.
 
@@ -41,11 +41,11 @@ This source is not retained indefinitely in the catalog database like other lyri
 
 ## Build
 
-Use JDK 21. Newer JDKs can fail to compile the build scripts.
+Requires JDK 21 and Android SDK (API 35). Newer JDKs can fail to compile the build scripts.
 
 ```sh
-JAVA_HOME=/path/to/jdk21 ./gradlew :app:assembleDebug
-JAVA_HOME=/path/to/jdk21 ./gradlew :app:testDebugUnitTest
+JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/android-sdk ./gradlew :app:assembleDebug
+JAVA_HOME=/path/to/jdk21 ANDROID_HOME=/path/to/android-sdk ./gradlew :app:testDebugUnitTest
 ```
 
 To translate the settings, start from `app/translation/strings-template.xml`.
@@ -64,4 +64,4 @@ To translate the settings, start from `app/translation/strings-template.xml`.
 
 ## License
 
-[AGPL-3.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+[AGPL-3.0](LICENSE) · [Third-party notices](NOTICE).

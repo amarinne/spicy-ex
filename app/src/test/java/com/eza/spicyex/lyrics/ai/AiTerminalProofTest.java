@@ -197,7 +197,7 @@ public class AiTerminalProofTest {
                 return true;
             }
             @Override public Reservation reserve(AiRunConfig config, long bytes) {
-                return Reservation.admitted();
+                return new Reservation.Claim("test-token", "test-key");
             }
             @Override public void release(AiRunConfig config) { }
             @Override public void forget(AiRunConfig config) { }

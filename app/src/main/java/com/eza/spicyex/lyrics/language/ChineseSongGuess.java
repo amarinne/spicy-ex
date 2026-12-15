@@ -12,16 +12,16 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Text guess of whether a Chinese song is sung in Cantonese or Mandarin: a port of the desktop
- * {@code ChineseRhymeGuess} revision {@code tone-rhyme-v4}. The decision combines rhyme evidence
- * under each reading, the tone-melody parallelism of the Jyutping reading, and Cantonese-only
- * function characters through one fitted logistic.
+ * Text guess of whether a Chinese song is sung in Cantonese or Mandarin ({@code tone-rhyme-v6}).
+ * The decision combines line-end rhyme evidence (chance-adjusted z-score plus unbiased exclusive
+ * pair difference), same-length and cross-length ({@code |Δlen| <= 2}) upper-half Jyutping
+ * tone-melody parallelism, and Cantonese-only function characters through one fitted logistic.
  *
  * <p>Readings come from this app's own engines: Standard Pinyin (pinyin4j) for Mandarin finals
  * and the Jyutping lexicon, read through the revision 2 lookup form without the ng insertion.
  */
 public final class ChineseSongGuess {
-    public static final String REVISION = "tone-rhyme-v4";
+    public static final String REVISION = "tone-rhyme-v6";
     public static final String YUE = "yue";
     public static final String CMN = "cmn";
 
@@ -34,15 +34,18 @@ public final class ChineseSongGuess {
     /** Chance that two unrelated line endings share a rhyme key under each reading. */
     static final double MANDARIN_CHANCE_COLLISION = 0.105;
     static final double JYUTPING_CHANCE_COLLISION = 0.0508;
-    static final double WEIGHT_RHYME_Z = 0.613;
-    static final double WEIGHT_TONE_EXCESS = 29.35;
-    static final double WEIGHT_MARKERS = 3.03;
-    static final double WEIGHT_BIAS = -5.87;
+    static final double WEIGHT_RHYME_Z = 0.4223;
+    static final double WEIGHT_RHYME_EXCL = 1.2358;
+    static final double WEIGHT_TONE_EXCESS = 18.0199;
+    static final double WEIGHT_CROSS_TONE_EXCESS = 15.2764;
+    static final double WEIGHT_MARKERS = 3.3197;
+    static final double WEIGHT_BIAS = -8.5115;
     static final double DECISION_HIGH = 0.9;
     static final double DECISION_LOW = 0.1;
     /** Below this many usable lines the text evidence is unreliable. */
     static final int MIN_DECISION_LINES = 12;
     private static final int TONE_MIN_LINE_LENGTH = 5;
+    private static final int CROSS_TONE_MAX_LEN_DIFF = 2;
     private static final Map<String, String> MANDARIN_RHYMES = new HashMap<>();
     private static final String[] PINYIN_INITIALS = {
             "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
@@ -70,11 +73,12 @@ public final class ChineseSongGuess {
         public final double jyutpingZ;
         public final double mandarinZ;
         public final double toneExcess;
+        public final double crossToneExcess;
         public final double probability;
 
         Result(String language, int lineCount, int cantoneseOnlyPairs, int mandarinOnlyPairs,
                int cantoneseMarkers, double jyutpingZ, double mandarinZ, double toneExcess,
-               double probability) {
+               double crossToneExcess, double probability) {
             this.language = language;
             this.lineCount = lineCount;
             this.cantoneseOnlyPairs = cantoneseOnlyPairs;
@@ -83,6 +87,7 @@ public final class ChineseSongGuess {
             this.jyutpingZ = jyutpingZ;
             this.mandarinZ = mandarinZ;
             this.toneExcess = toneExcess;
+            this.crossToneExcess = crossToneExcess;
             this.probability = probability;
         }
     }
@@ -98,18 +103,24 @@ public final class ChineseSongGuess {
         }
     }
 
+    private static final java.util.regex.Pattern BRACKET_PATTERN =
+            java.util.regex.Pattern.compile("\\[[^\\]]*\\]");
+
     public static Result guess(List<String> lines) {
         List<String> accepted = cleanLines(lines);
         Set<Character> markers = new LinkedHashSet<>();
         List<RhymeKey> keys = new ArrayList<>(accepted.size());
         List<String> hans = new ArrayList<>(accepted.size());
+        List<String> lookups = new ArrayList<>(accepted.size());
         for (String line : accepted) {
             for (int i = 0; i < line.length(); i++) {
                 if (CANTONESE_MARKERS.indexOf(line.charAt(i)) >= 0) markers.add(line.charAt(i));
             }
             String han = hanOf(line);
+            String lookup = ChineseCharacterConverter.cantoneseLookupForm(han);
             hans.add(han);
-            keys.add(rhymeKey(han));
+            lookups.add(lookup);
+            keys.add(rhymeKey(han, lookup));
         }
         int cantoneseOnly = 0, mandarinOnly = 0, rhymePairs = 0, sharedJyutping = 0, sharedMandarin = 0;
         for (int distance = 1; distance <= 2; distance++) {
@@ -127,10 +138,16 @@ public final class ChineseSongGuess {
         }
         double jyutpingZ = zScore(sharedJyutping, rhymePairs, JYUTPING_CHANCE_COLLISION);
         double mandarinZ = zScore(sharedMandarin, rhymePairs, MANDARIN_CHANCE_COLLISION);
+        int pairScale = Math.max(1, 2 * accepted.size() - 3);
+        double rhymeExcl = (cantoneseOnly - mandarinOnly) / Math.sqrt(pairScale);
         int markerCount = markers.size();
-        double toneExcess = toneExcess(hans);
+        List<ToneLine> toneLines = buildToneLines(hans, lookups);
+        double toneExcess = sameLengthToneExcess(toneLines);
+        double crossToneExcess = crossLengthToneExcess(toneLines);
         double logit = WEIGHT_RHYME_Z * (jyutpingZ - mandarinZ)
+                + WEIGHT_RHYME_EXCL * rhymeExcl
                 + WEIGHT_TONE_EXCESS * toneExcess
+                + WEIGHT_CROSS_TONE_EXCESS * crossToneExcess
                 + WEIGHT_MARKERS * Math.min(markerCount, 3)
                 + WEIGHT_BIAS;
         double probability = 1.0 / (1.0 + Math.exp(-logit));
@@ -139,7 +156,7 @@ public final class ChineseSongGuess {
                 : probability > DECISION_HIGH ? YUE
                 : probability < DECISION_LOW ? CMN : null;
         return new Result(language, accepted.size(), cantoneseOnly, mandarinOnly, markerCount,
-                jyutpingZ, mandarinZ, toneExcess, probability);
+                jyutpingZ, mandarinZ, toneExcess, crossToneExcess, probability);
     }
 
     private static double zScore(int observed, int pairs, double chance) {
@@ -153,12 +170,24 @@ public final class ChineseSongGuess {
         if (lines == null) return new ArrayList<>();
         for (String raw : lines) {
             if (raw == null) continue;
-            String line = jsTrim(raw.replaceAll("\\[[^\\]]*\\]", ""));
+            String stripped = raw.indexOf('[') >= 0 ? BRACKET_PATTERN.matcher(raw).replaceAll("") : raw;
+            String line = jsTrim(stripped);
             if (line.isEmpty() || line.indexOf(':') >= 0 || line.indexOf('：') >= 0
-                    || hanOf(line).length() < 2) continue;
+                    || hanCount(line) < 2) continue;
             unique.add(line);
         }
         return new ArrayList<>(unique);
+    }
+
+    private static int hanCount(String line) {
+        int count = 0;
+        for (int i = 0; i < line.length(); i++) {
+            if (isHan(line.charAt(i))) {
+                count++;
+                if (count >= 2) return count;
+            }
+        }
+        return count;
     }
 
     static boolean isHan(char c) {
@@ -184,8 +213,11 @@ public final class ChineseSongGuess {
 
     /** Keys of the line-final Han character of {@code han}, a line's Han characters. */
     static RhymeKey rhymeKey(String han) {
+        return rhymeKey(han, ChineseCharacterConverter.cantoneseLookupForm(han));
+    }
+
+    private static RhymeKey rhymeKey(String han, String lookup) {
         char ending = han.charAt(han.length() - 1);
-        String lookup = ChineseCharacterConverter.cantoneseLookupForm(han);
         char lookupEnding = lookup.length() == han.length() ? lookup.charAt(lookup.length() - 1) : ending;
         return new RhymeKey(pinyinKey(endingPinyin(han)),
                 jyutpingKey(JyutpingRomanizer.characterReading(lookupEnding)));
@@ -202,28 +234,72 @@ public final class ChineseSongGuess {
         if (simplified.length() == han.length()) han = simplified;
         String line = SpicyJapaneseChineseProcessor.romanizeChinesePinyinLine(han, false);
         if (line != null) {
-            String[] syllables = line.trim().split("\\s+");
-            if (syllables.length == han.length()) {
-                String last = normalizePinyin(syllables[syllables.length - 1]);
+            String lastToken = lastWhitespaceTokenIfCountMatches(line, han.length());
+            if (lastToken != null) {
+                String last = normalizePinyin(lastToken);
                 if (last != null) return last;
             }
         }
         return pinyinSyllable(han.charAt(han.length() - 1));
     }
 
+    private static String lastWhitespaceTokenIfCountMatches(String line, int expectedCount) {
+        int len = line.length();
+        int count = 0;
+        int lastStart = -1;
+        int lastEnd = -1;
+        int i = 0;
+        while (i < len) {
+            while (i < len && Character.isWhitespace(line.charAt(i))) i++;
+            if (i >= len) break;
+            int start = i;
+            while (i < len && !Character.isWhitespace(line.charAt(i))) i++;
+            count++;
+            if (count > expectedCount) return null;
+            lastStart = start;
+            lastEnd = i;
+        }
+        return (count == expectedCount && lastStart >= 0) ? line.substring(lastStart, lastEnd) : null;
+    }
+
     private static String normalizePinyin(String value) {
-        String s = value.trim().toLowerCase(Locale.ROOT).replace("u:", "ü").replace('v', 'ü');
-        return s.matches("[a-zü]+") ? s : null;
+        int s = 0, e = value.length();
+        while (s < e && value.charAt(s) <= ' ') s++;
+        while (e > s && value.charAt(e - 1) <= ' ') e--;
+        if (s >= e) return null;
+        boolean cleanLower = true;
+        for (int i = s; i < e; i++) {
+            char c = value.charAt(i);
+            if (!((c >= 'a' && c <= 'z' && c != 'v') || c == 'ü')) {
+                cleanLower = false;
+                break;
+            }
+        }
+        if (cleanLower) return (s == 0 && e == value.length()) ? value : value.substring(s, e);
+        String out = value.substring(s, e).toLowerCase(Locale.ROOT).replace("u:", "ü").replace('v', 'ü');
+        return isPinyinLetters(out) ? out : null;
+    }
+
+    private static boolean isPinyinLetters(String s) {
+        if (s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || c == 'ü')) return false;
+        }
+        return true;
     }
 
     /** The toneless Standard Pinyin syllable of one character, or null. */
     private static String pinyinSyllable(char c) {
         String value = SpicyJapaneseChineseProcessor.romanizeChinesePinyinLine(String.valueOf(c), false);
         if (value == null) return null;
-        value = value.trim().toLowerCase(Locale.ROOT).replace("u:", "ü").replace('v', 'ü');
-        int space = value.indexOf(' ');
-        if (space > 0) value = value.substring(0, space);
-        return value.matches("[a-zü]+") ? value : null;
+        int s = 0, e = value.length();
+        while (s < e && value.charAt(s) <= ' ') s++;
+        while (e > s && value.charAt(e - 1) <= ' ') e--;
+        if (s >= e) return null;
+        int space = value.indexOf(' ', s);
+        if (space > s && space < e) e = space;
+        return normalizePinyin(value.substring(s, e));
     }
 
     /**
@@ -264,8 +340,17 @@ public final class ChineseSongGuess {
      */
     static String jyutpingKey(String reading) {
         if (reading == null) return null;
-        String syllable = reading.trim().split("\\s+")[0].replaceAll("\\d$", "");
-        if (syllable.isEmpty()) return null;
+        int len = reading.length();
+        int s = 0;
+        while (s < len && reading.charAt(s) <= ' ') s++;
+        int e = s;
+        while (e < len && !Character.isWhitespace(reading.charAt(e))) e++;
+        if (e > s) {
+            char last = reading.charAt(e - 1);
+            if (last >= '0' && last <= '9') e--;
+        }
+        if (s >= e) return null;
+        String syllable = (s == 0 && e == len) ? reading : reading.substring(s, e);
         String fin = syllable;
         for (String candidate : JYUTPING_INITIALS) {
             if (syllable.startsWith(candidate)) {
@@ -274,14 +359,27 @@ public final class ChineseSongGuess {
             }
         }
         if (fin.isEmpty()) fin = syllable;
-        fin = fin.replaceAll("[mn]$", "N").replaceAll("[pt]$", "T").replaceAll("^yu(?=[NT])", "i");
+        int fLen = fin.length();
+        char tail = fin.charAt(fLen - 1);
+        if (tail == 'm' || tail == 'n') {
+            if (fLen == 3 && fin.charAt(0) == 'y' && fin.charAt(1) == 'u') return "iN";
+            return fin.substring(0, fLen - 1) + 'N';
+        }
+        if (tail == 'p' || tail == 't') {
+            if (fLen == 3 && fin.charAt(0) == 'y' && fin.charAt(1) == 'u') return "iT";
+            return fin.substring(0, fLen - 1) + 'T';
+        }
         return fin;
     }
 
     /** 0243-style pitch classes: tone 4 lowest, 6 low-mid, 3/5 mid, 1/2 high; -1 when unknown. */
     static int toneClass(String syllable) {
         if (syllable == null || syllable.isEmpty()) return -1;
-        switch (syllable.charAt(syllable.length() - 1)) {
+        return toneClassChar(syllable.charAt(syllable.length() - 1));
+    }
+
+    private static int toneClassChar(char last) {
+        switch (last) {
             case '4': return 0;
             case '6': return 1;
             case '3': case '5': return 2;
@@ -292,14 +390,49 @@ public final class ChineseSongGuess {
 
     /** In-context Jyutping tone classes of a line's Han characters. */
     static int[] toneClasses(String han) {
+        return toneClasses(han, ChineseCharacterConverter.cantoneseLookupForm(han));
+    }
+
+    private static int[] toneClasses(String han, String lookup) {
         int[] tones = new int[han.length()];
         java.util.Arrays.fill(tones, -1);
         int index = 0;
-        for (JyutpingRomanizer.Segment segment : JyutpingRomanizer.walk(han, false).segments) {
-            String[] syllables = segment.reading == null ? new String[0] : segment.reading.trim().split("\\s+");
-            if (segment.length == syllables.length) {
-                for (int k = 0; k < syllables.length && index + k < tones.length; k++) {
-                    tones[index + k] = toneClass(syllables[k]);
+        for (JyutpingRomanizer.Segment segment : JyutpingRomanizer.walkWithLookupForm(han, lookup, false).segments) {
+            String reading = segment.reading;
+            if (reading != null && !reading.isEmpty()) {
+                int segLen = segment.length;
+                if (segLen == 1) {
+                    int s = 0, e = reading.length();
+                    while (s < e && reading.charAt(s) <= ' ') s++;
+                    while (e > s && reading.charAt(e - 1) <= ' ') e--;
+                    boolean single = s < e;
+                    for (int p = s; p < e && single; p++) {
+                        if (Character.isWhitespace(reading.charAt(p))) single = false;
+                    }
+                    if (single && index < tones.length) {
+                        tones[index] = toneClassChar(reading.charAt(e - 1));
+                    }
+                } else {
+                    // Count whitespace-delimited syllables without regex split.
+                    int count = 0;
+                    int p = 0, rLen = reading.length();
+                    while (p < rLen) {
+                        while (p < rLen && Character.isWhitespace(reading.charAt(p))) p++;
+                        if (p >= rLen) break;
+                        while (p < rLen && !Character.isWhitespace(reading.charAt(p))) p++;
+                        count++;
+                    }
+                    if (count == segLen) {
+                        int k = 0;
+                        p = 0;
+                        while (p < rLen && index + k < tones.length) {
+                            while (p < rLen && Character.isWhitespace(reading.charAt(p))) p++;
+                            if (p >= rLen) break;
+                            while (p < rLen && !Character.isWhitespace(reading.charAt(p))) p++;
+                            tones[index + k] = toneClassChar(reading.charAt(p - 1));
+                            k++;
+                        }
+                    }
                 }
             }
             index += segment.length;
@@ -311,62 +444,126 @@ public final class ChineseSongGuess {
         final String han;
         final int[] tones;
 
-        ToneLine(String han) {
+        ToneLine(String han, String lookup) {
             this.han = han;
-            this.tones = toneClasses(han);
+            this.tones = toneClasses(han, lookup);
         }
     }
 
+    private static List<ToneLine> buildToneLines(List<String> hans) {
+        List<ToneLine> lines = new ArrayList<>(hans.size());
+        for (String han : hans) {
+            if (han.length() >= TONE_MIN_LINE_LENGTH) {
+                lines.add(new ToneLine(han, ChineseCharacterConverter.cantoneseLookupForm(han)));
+            }
+        }
+        return lines;
+    }
+
+    private static List<ToneLine> buildToneLines(List<String> hans, List<String> lookups) {
+        List<ToneLine> lines = new ArrayList<>(hans.size());
+        for (int i = 0; i < hans.size(); i++) {
+            String han = hans.get(i);
+            if (han.length() >= TONE_MIN_LINE_LENGTH) lines.add(new ToneLine(han, lookups.get(i)));
+        }
+        return lines;
+    }
+
     /**
-     * Mean best-partner tone agreement among same-length lines, minus the agreement with the
-     * same partner read backwards.
+     * Upper-half mean of per-line tone excess among same-length lines. Each line takes its best
+     * forward partner agreement minus its best reversed partner agreement across the length group;
+     * averaging the top {@code ceil(n/2)} lines prevents unpartnered chorus/bridge buckets from
+     * diluting strong verse parallelism.
      */
     static double toneExcess(List<String> hans) {
+        return sameLengthToneExcess(buildToneLines(hans));
+    }
+
+    /**
+     * Upper-half mean of per-line sliding tone excess across lines differing by at most two Han
+     * characters ({@code |len(a) - len(b)| <= 2}), catching melodic parallelism despite extra
+     * pickup syllables, backing-vocal echoes, or uneven provider line splits.
+     */
+    static double crossToneExcess(List<String> hans) {
+        return crossLengthToneExcess(buildToneLines(hans));
+    }
+
+    private static double sameLengthToneExcess(List<ToneLine> toneLines) {
         Map<Integer, List<ToneLine>> groups = new LinkedHashMap<>();
-        for (String han : hans) {
-            if (han.length() < TONE_MIN_LINE_LENGTH) continue;
-            groups.computeIfAbsent(han.length(), length -> new ArrayList<>()).add(new ToneLine(han));
+        for (ToneLine line : toneLines) {
+            groups.computeIfAbsent(line.han.length(), length -> new ArrayList<>()).add(line);
         }
-        double sum = 0, baseline = 0;
-        int counted = 0;
+        List<Double> diffs = new ArrayList<>();
         for (List<ToneLine> group : groups.values()) {
             if (group.size() < 2) continue;
             for (ToneLine line : group) {
                 double best = 0, reversed = 0;
+                int len = line.han.length();
                 for (ToneLine partner : group) {
-                    if (partner == line || sameCharacterRatio(line.han, partner.han) > 0.6) continue;
-                    best = Math.max(best, toneAgreement(line.tones, partner.tones, line.han, partner.han));
-                    reversed = Math.max(reversed, toneAgreement(line.tones, reverse(partner.tones), line.han,
-                            new StringBuilder(partner.han).reverse().toString()));
+                    if (partner == line || sameCharacterRatio(line.han, 0, partner.han, 0, len) > 0.6) continue;
+                    best = Math.max(best, toneAgreement(line.tones, 0, line.han, partner.tones, 0, partner.han, len, false));
+                    reversed = Math.max(reversed, toneAgreement(line.tones, 0, line.han, partner.tones, 0, partner.han, len, true));
                 }
-                sum += best;
-                baseline += reversed;
-                counted++;
+                diffs.add(best - reversed);
             }
         }
-        return counted > 0 ? (sum - baseline) / counted : 0;
+        return topHalfMean(diffs);
     }
 
-    private static int[] reverse(int[] values) {
-        int[] out = new int[values.length];
-        for (int i = 0; i < values.length; i++) out[i] = values[values.length - 1 - i];
-        return out;
+    private static double crossLengthToneExcess(List<ToneLine> toneLines) {
+        List<Double> diffs = new ArrayList<>();
+        for (int i = 0; i < toneLines.size(); i++) {
+            ToneLine line = toneLines.get(i);
+            int li = line.han.length();
+            double best = 0, reversed = 0;
+            boolean hadPartner = false;
+            for (int j = 0; j < toneLines.size(); j++) {
+                if (i == j) continue;
+                ToneLine partner = toneLines.get(j);
+                int lj = partner.han.length();
+                int diff = Math.abs(li - lj);
+                if (diff > CROSS_TONE_MAX_LEN_DIFF) continue;
+                int width = Math.min(li, lj);
+                for (int shift = 0; shift <= diff; shift++) {
+                    int oi = li > lj ? shift : 0;
+                    int oj = lj > li ? shift : 0;
+                    if (sameCharacterRatio(line.han, oi, partner.han, oj, width) > 0.6) continue;
+                    hadPartner = true;
+                    best = Math.max(best, toneAgreement(line.tones, oi, line.han, partner.tones, oj, partner.han, width, false));
+                    reversed = Math.max(reversed, toneAgreement(line.tones, oi, line.han, partner.tones, oj, partner.han, width, true));
+                }
+            }
+            if (hadPartner) diffs.add(best - reversed);
+        }
+        return topHalfMean(diffs);
     }
 
-    private static double toneAgreement(int[] tones, int[] partner, String han, String partnerHan) {
+    private static double topHalfMean(List<Double> diffs) {
+        if (diffs.isEmpty()) return 0;
+        java.util.Collections.sort(diffs, java.util.Collections.reverseOrder());
+        int take = (diffs.size() + 1) / 2;
+        double sum = 0;
+        for (int i = 0; i < take; i++) sum += diffs.get(i);
+        return sum / take;
+    }
+
+    private static double toneAgreement(int[] tones, int oa, String han,
+                                        int[] partner, int ob, String partnerHan,
+                                        int width, boolean reversed) {
         int matches = 0, compared = 0;
-        for (int i = 0; i < tones.length; i++) {
-            if (han.charAt(i) == partnerHan.charAt(i) || tones[i] < 0 || partner[i] < 0) continue;
+        for (int i = 0; i < width; i++) {
+            int j = reversed ? (ob + width - 1 - i) : (ob + i);
+            if (han.charAt(oa + i) == partnerHan.charAt(j) || tones[oa + i] < 0 || partner[j] < 0) continue;
             compared++;
-            if (tones[i] == partner[i]) matches++;
+            if (tones[oa + i] == partner[j]) matches++;
         }
         return compared >= 3 ? (double) matches / compared : 0;
     }
 
-    private static double sameCharacterRatio(String han, String partnerHan) {
-        if (han.isEmpty()) return 1;
+    private static double sameCharacterRatio(String han, int oa, String partnerHan, int ob, int width) {
+        if (width <= 0) return 1;
         int same = 0;
-        for (int i = 0; i < han.length(); i++) if (han.charAt(i) == partnerHan.charAt(i)) same++;
-        return (double) same / han.length();
+        for (int i = 0; i < width; i++) if (han.charAt(oa + i) == partnerHan.charAt(ob + i)) same++;
+        return (double) same / width;
     }
 }

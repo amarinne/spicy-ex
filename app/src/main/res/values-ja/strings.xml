@@ -43,12 +43,10 @@
     <string name="settings_option_lyrics_source_selection_mode_source_order">ソース順序</string>
     <string name="settings_option_auto">自動</string>
     <string name="settings_source_none_enabled">有効なものなし</string>
-    <string name="settings_source_pinned_hint">1つのソースを固定するか、主要なソースを優先する自動選択を使用します。</string>
     <string name="settings_source_ranking_title">選択方法</string>
     <string name="settings_source_ranking_auto_desc">SpicyLyrics.org → Apple Music → Spotify、その後に代替ソース</string>
     <string name="settings_source_ranking_order_desc">リストの順序を使用</string>
     <string name="settings_source_order_title">ソースの順序</string>
-    <string name="settings_source_order_hint"></string>
     <string name="settings_source_drag">ドラッグして並び替え</string>
     <string name="settings_label_cache_size">キャッシュサイズ制限</string>
     <string name="settings_option_cache_size_32_mb">32 MB</string>
@@ -81,10 +79,6 @@
     <string name="settings_label_lyrics_weight">リリックス太さ</string>
     <string name="settings_label_lyrics_font">リリックスフォント</string>
     <string name="settings_label_lyrics_font_custom_path">カスタムフォントファイル</string>
-    <string name="settings_lyrics_font_path_absent">未設定</string>
-    <string name="settings_lyrics_font_path_edit">フォントパスを編集</string>
-    <string name="settings_lyrics_font_check_title">フォント言語チェック</string>
-    <string name="settings_lyrics_font_check_result">結果</string>
     <string name="settings_lyrics_font_check_all_covered">対応する全ての言語をカバーしています</string>
     <string name="settings_lyrics_font_check_missing">次の言語はフォールバックで表示</string>
     <string name="settings_label_lyrics_text_size">リリックステキストサイズ</string>
@@ -92,9 +86,6 @@
     <string name="settings_label_lyrics_adaptive_text_size">適応型テキストサイズ</string>
     <string name="settings_label_lyric_interlude_icon">間奏インジケータ</string>
     <string name="settings_label_lyrics_fullscreen_controls">全画面コントロール</string>
-    <string name="settings_option_5_seconds">5秒</string>
-    <string name="settings_option_10_seconds">10秒</string>
-    <string name="settings_option_30_seconds">30秒</string>
     <string name="settings_option_always_on">常にオン</string>
     <string name="settings_label_lyrics_track_info_position">トラック情報の位置</string>
     <string name="settings_option_top">上</string>
@@ -111,7 +102,6 @@
     <string name="settings_label_lyric_apple_compact_text">Apple風の文字バランス</string>
     <string name="settings_label_lyric_line_slide_animation">Apple Music スタイルスライド</string>
     <string name="settings_label_lyric_apple_lift">Apple リフト</string>
-    <string name="settings_label_lyric_word_bounce">単語バウンス</string>
     <string name="settings_label_lyric_word_bounce_mode">単語バウンス</string>
     <string name="settings_option_lyric_word_bounce_mode_off">オフ</string>
     <string name="settings_option_lyric_word_bounce_mode_word_syllable_synced_only">単語/音節同期のみ</string>
@@ -137,6 +127,7 @@
     <string name="lyrics_source_ready">新しい歌詞ソースを取得しました。フォローを再開すると反映されます。</string>
     <string name="lyrics_refresh_failed">歌詞の更新に失敗しました。現在の歌詞はそのまま表示されます。</string>
     <string name="lyrics_instrumental">インストゥルメンタル</string>
+    <string name="lyrics_loading_checking_source">%1$sを確認中…</string>
     <string name="lyrics_error_no_match_title">この曲には歌詞がありません。</string>
     <string name="lyrics_error_no_connection_title">歌詞をダウンロードできませんでした。</string>
     <string name="lyrics_error_no_connection_action">オンラインになったら、もう一度試してください。</string>
@@ -161,12 +152,8 @@
 
     <!-- Selector values -->
     <string name="settings_option_off">オフ</string>
-    <string name="settings_option_slight">弱</string>
-    <string name="settings_option_heavy">強</string>
     <string name="settings_option_single_tap">シングルタップ</string>
     <string name="settings_option_double_tap">ダブルタップ</string>
-    <string name="settings_option_every_time">毎回</string>
-    <string name="settings_option_first_few_times">最初の数回だけ</string>
     <string name="settings_option_fullscreen">全画面</string>
     <string name="settings_option_artwork">アートワーク</string>
     <string name="settings_option_regular">標準</string>
@@ -233,7 +220,6 @@
     <string name="settings_option_lyrics_chinese_mode_auto_eza">自動検出 eza式</string>
     <string name="settings_option_russian">ロシア語</string>
     <string name="settings_option_ukrainian">ウクライナ語</string>
-    <string name="settings_option_disabled">無効</string>
     <string name="settings_option_dimmed">暗い</string>
     <string name="settings_option_bright">明るい</string>
 
@@ -274,7 +260,6 @@
     <string name="settings_option_fa">ペルシャ語 (fa)</string>
 
     <!-- Other settings-panel display strings -->
-    <string name="settings_unavailable_android_13">Android 13+ 必須</string>
     <string name="settings_enable_transliteration">音字を有効化</string>
     <string name="settings_enable_translation">翻訳を有効化</string>
     <string name="settings_sync_offset_summary">正の値はリリックスを早く表示</string>
@@ -291,12 +276,6 @@
     <string name="settings_diagnostic_candidates_seen">候補を確認</string>
     <string name="settings_diagnostic_provider">プロバイダ</string>
     <string name="settings_diagnostic_type_chosen">選択された種類</string>
-    <string name="settings_diagnostic_spicy_version_sent">Spicy バージョン送信</string>
-    <string name="settings_diagnostic_spicy_latest_version">Spicy 最新バージョン</string>
-    <string name="settings_diagnostic_token_present">トークン存在</string>
-    <string name="settings_diagnostic_spicy_query_status">Spicy クエリ状態</string>
-    <string name="settings_diagnostic_packed_payload">パックされたペイロード</string>
-    <string name="settings_diagnostic_poison_result">ポイズン結果</string>
     <string name="settings_diagnostic_cache_write">キャッシュ書き込み</string>
     <string name="settings_yes">はい</string>
     <string name="settings_no">いいえ</string>
@@ -309,12 +288,9 @@
     <string name="settings_ai_model_absent">未選択</string>
     <string name="settings_ai_model_search">モデルを検索、またはIDを入力</string>
     <string name="settings_ai_model_use_typed">「%1$s」を使用</string>
-    <string name="settings_ai_action_set_key">API キーを設定</string>
     <string name="settings_ai_action_edit_key">API キーを編集</string>
     <string name="settings_ai_action_delete_key">API キーを削除</string>
     <string name="settings_ai_action_reveal_key">API キーを表示</string>
-    <string name="settings_ai_action_hide_key">API キーを非表示</string>
-    <string name="settings_ai_action_choose_model">モデルを選択</string>
     <string name="settings_ai_action_test_model">選択したモデルをテスト</string>
     <string name="settings_ai_not_ready">まず AI セットアップを完了</string>
     <string name="settings_ai_runtime_unavailable">AI ランタイム利用不可</string>
@@ -335,7 +311,6 @@
     <string name="settings_option_ai_deepseek_reasoning_max">最大</string>
     <string name="settings_ai_endpoint">エンドポイント</string>
     <string name="settings_ai_endpoint_absent">未設定</string>
-    <string name="settings_ai_action_set_endpoint">エンドポイントを設定</string>
     <string name="settings_ai_action_edit_endpoint">エンドポイントを編集</string>
     <string name="settings_ai_endpoint_insecure">HTTPS 必須</string>
     <string name="settings_ai_endpoint_credentials">URL から認証情報を削除</string>
@@ -380,7 +355,6 @@
     <string name="lyrics_ai_current_status">現在の状態</string>
     <string name="lyrics_ai_pronunciation_running">この曲の AI 発音リクエストが実行中です。</string>
     <string name="lyrics_ai_translation_running">この曲の AI 翻訳リクエストが実行中です。</string>
-    <string name="lyrics_ai_request_not_started">%1$s リクエストが開始されていません。リリックスまたは AI 構成が準備されていない可能性があります。</string>
     <string name="lyrics_ai_request_no_output">%1$s が使用可能な出力なしで完了しました。ステータスを確認するかもう一度試してください。</string>
     <string name="lyrics_ai_song_loading">現在の曲のリリックスが読み込み中です。AI コントロールは準備ができたら利用可能になります。</string>
     <string name="lyrics_ai_pronunciation_processing">この曲の発音がまだ処理中です。</string>
@@ -410,8 +384,8 @@
     <string name="lyrics_ai_failure_protocol">プロバイダ応答無効</string>
     <string name="lyrics_ai_failure_request">リクエスト却下</string>
     <string name="lyrics_ai_failure_refused">プロバイダがリクエストを拒否</string>
-    <string name="lyrics_ai_failure_storage_full">有料 AI ストレージ満杯</string>
-    <string name="lyrics_ai_failure_storage_unavailable">有料 AI ストレージ利用不可</string>
+    <string name="lyrics_ai_failure_storage_full">AI ストレージ満杯</string>
+    <string name="lyrics_ai_failure_storage_unavailable">AI ストレージ利用不可</string>
     <string name="lyrics_ai_failure_truncated">応答が切り詰められました</string>
     <string name="lyrics_ai_failure_oversized">リリックスまたは応答が大きすぎます</string>
     <string name="lyrics_ai_failure_runtime">AI ランタイム利用不可</string>
@@ -437,16 +411,13 @@
     <string name="share_backdrop_lyrics">歌詞の背景</string>
     <string name="share_code_unavailable">Spotifyコードを取得できません</string>
     <string name="share_save">保存</string>
-    <string name="share_share">共有</string>
     <string name="share_full">このカードにはこれ以上入りません</string>
     <string name="share_saved">ピクチャ/SpicyExに保存しました</string>
     <string name="share_save_failed">カードを保存できませんでした</string>
     <string name="share_chooser">歌詞を共有</string>
     <string name="settings_label_lyrics_show_fullscreen_back_button">戻るボタンを表示</string>
-    <string name="settings_layout_editor_options_button">オプション</string>
     <string name="settings_layout_editor_layout">レイアウト</string>
     <string name="settings_layout_editor_hide_options">オプションを隠す</string>
-    <string name="settings_layout_editor_show_options">オプションを表示</string>
     <string name="settings_layout_editor_show_all_elements">すべての要素を表示</string>
     <string name="settings_layout_editor_show_selected_element">選択した要素を表示</string>
     <string name="settings_layout_editor_all_elements">すべての要素</string>
@@ -474,7 +445,6 @@
     <string name="settings_layout_editor_visibility">表示</string>
     <string name="settings_layout_editor_artwork_hint">角のハンドルをドラッグしてサイズを変更し、アートワーク自体を上下にドラッグして位置を変更します。</string>
     <string name="settings_layout_editor_focus_hint">または歌詞の上の線を直接ドラッグしてください。</string>
-    <string name="settings_layout_editor_font_hint">システムフォントを選ぶか、+をタップしてファイルパスやフォント名を直接入力してください。</string>
     <string name="settings_layout_editor_blur_intensity_hint">0%でオフ。値を上げるほど離れた行が強くぼけます。</string>
     <string name="lyrics_follow_chip_label">歌詞を追従</string>
     <string name="settings_section_pip">ピクチャー・イン・ピクチャー</string>
@@ -487,14 +457,9 @@
     <string name="settings_option_lyrics_pip_shape_tall">細長 (9:16)</string>
     <string name="settings_option_lyrics_pip_focus_same_as_lyrics_screen">歌詞画面と同じ</string>
     <string name="settings_option_lyrics_pip_focus_center">中央</string>
-    <string name="settings_search_lyrics_pip_shape">pip サイズ, 比率, 正方形, 縦長</string>
-    <string name="settings_search_lyrics_pip_controls">pip ボタン, 再生 一時停止, 次の曲, 前の曲</string>
-    <string name="settings_search_lyrics_pip_focus">pip フォーカス, 現在の歌詞, 中央</string>
-    <string name="settings_search_lyrics_pip_leave_spotify">pip ホーム, バックグラウンド, 戻る</string>
     <string name="settings_option_lyrics_pip_shape_landscape">横長 (4:3)</string>
     <string name="settings_option_lyrics_pip_shape_wide">ワイド (16:9)</string>
     <string name="settings_label_lyrics_pip_enabled">PiPボタンを表示</string>
-    <string name="settings_search_lyrics_pip_enabled">pip ボタン, 歌詞を小窓で表示</string>
     <string name="settings_label_lyrics_spicy_org_client_key">SpicyLyrics.org クライアントキー</string>
     <string name="settings_spicy_key_edit">キーを追加・変更</string>
     <string name="settings_spicy_key_delete">キーを削除</string>
@@ -507,17 +472,14 @@
     <string name="source_picker_spicy_key_required">設定で個人用クライアントキーを追加してください</string>
     <string name="settings_label_lyric_background_effect">背景エフェクト</string>
     <string name="settings_label_lyric_background_random_effects">ランダムに含めるエフェクト</string>
+    <string name="settings_label_lyric_background_adaptive_speed">速度を自動調整</string>
     <string name="settings_option_random">ランダム</string>
-    <string name="settings_background_random_hint">曲が変わるたびにエフェクトを選びます。少なくとも1つ選択してください。</string>
-    <string name="settings_background_effect_hint">Kawarp と Paper のエフェクトを検索します。ランダムは曲が変わるたびに選択したエフェクトを切り替えます。</string>
     <string name="settings_layout_editor_background_effect_title">背景エフェクト</string>
-    <string name="settings_layout_editor_background_effect_search">エフェクトを検索</string>
     <string name="settings_layout_editor_background_effect_change">変更</string>
     <string name="settings_layout_editor_background_effect_change_description">背景エフェクトを選択</string>
     <string name="settings_layout_editor_background_effect_current">現在のエフェクト: %1$s</string>
     <string name="settings_layout_editor_background_effect_requires_api">Android 13 以降が必要です</string>
     <string name="settings_layout_editor_background_random_title">ランダムのエフェクト</string>
-    <string name="settings_layout_editor_background_random_search">エフェクトを検索</string>
     <string name="settings_layout_editor_background_random_choose">選択</string>
     <string name="settings_layout_editor_background_random_choose_description">ランダムのエフェクトを選択</string>
     <string name="settings_layout_editor_background_random_count">%1$d/%2$d 件選択</string>

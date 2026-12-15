@@ -53,6 +53,8 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
                     main.post(this::readEnabled);
                 if (com.eza.spicyex.Settings.CHINESE_CHARACTER_FORM.key.equals(key))
                     main.post(this::refreshCharacterForm);
+                if (com.eza.spicyex.Settings.SYNC_OFFSET_MS.key.equals(key))
+                    main.post(this::refreshSyncOffset);
                 if (key != null && key.startsWith("auto_")) main.post(() -> configurationRevision++);
                 // The enabled heartbeat reads the secondary-text choice before publication.
             };
@@ -84,6 +86,13 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
         if (document.chineseCharacterForm == form) return;
         document.chineseCharacterForm = form;
         LyricTimeline.applySyncedRows(document);
+        publish(lastSnapshot);
+    }
+    private int syncOffsetMs() {
+        return settings.get(com.eza.spicyex.Settings.SYNC_OFFSET_MS);
+    }
+    private void refreshSyncOffset() {
+        if (!enabled || lastSnapshot == null) return;
         publish(lastSnapshot);
     }
     static LyricsDocument projectDocument(LyricsDocument source, ChineseCharacterForm form) {
@@ -202,13 +211,14 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
     }
     private void publish(LyricsSessionManager.Snapshot s) {
         if (!com.eza.spicyex.auto.AutoResponseCredit.documentAllowed(document, System.currentTimeMillis())) document = null;
+        long pos = Math.max(0L, s.positionMs + syncOffsetMs());
         Bundle b = new Bundle();
         b.putString("trackUri", s.trackUri);
         b.putString("title", s.track == null ? "" : s.track.title);
         b.putString("artist", s.track == null ? "" : s.track.artist);
         b.putInt("generation", s.generation); b.putBoolean("playing", s.playing);
         b.putDouble("playbackRate", s.playbackRate);
-        b.putLong("sampledAt", s.sampledAtMs); b.putLong("positionMs", s.positionMs);
+        b.putLong("sampledAt", s.sampledAtMs); b.putLong("positionMs", pos);
         b.putBoolean("documentResolved", document != null);
         boolean org = com.eza.spicyex.lyrics.SpicyOrgPolicy.isRestricted(document);
         b.putBoolean("orgSource", org);
@@ -226,18 +236,18 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
             if (!row.dotLine && !row.bgLine && row.text != null && !row.text.trim().isEmpty()) {
                 firstVocal = Math.min(firstVocal, row.startMs);
                 lastVocal = Math.max(lastVocal, LyricTimeline.fillEndMs(row));
-                if (row.startMs > s.positionMs) nextVocal = Math.min(nextVocal, row.startMs);
+                if (row.startMs > pos) nextVocal = Math.min(nextVocal, row.startMs);
             }
         b.putLong("nextVocalStartMs", nextVocal);
         b.putLong("firstVocalStartMs", firstVocal);
         b.putLong("lastVocalEndMs", lastVocal);
         b.putBoolean("hasSyncedLyrics", AutoLyricPresentation.hasSyncedLyrics(document));
-        int index = AutoLyricPresentation.rowAt(document, s.positionMs);
+        int index = AutoLyricPresentation.rowAt(document, pos);
         AppliedLine line = index < 0 ? null : document.appliedLines.get(index);
         encodeRow(b, line, index);
         if (document != null && index >= 0) {
             int duet = com.eza.spicyex.auto.AutoDuetLayout.concurrentRowAt(
-                    document.appliedLines, index, s.positionMs);
+                    document.appliedLines, index, pos);
             if (duet >= 0) {
                 Bundle companion = new Bundle();
                 encodeRow(companion, document.appliedLines.get(duet), duet);
@@ -245,12 +255,12 @@ final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
                 b.putBundle("duet", companion);
             }
         }
-        b.putBoolean("vocalActive", AutoLyricPresentation.vocalActiveAt(document, s.positionMs));
+        b.putBoolean("vocalActive", AutoLyricPresentation.vocalActiveAt(document, pos));
         b.putString("presentation", AutoLyricPresentation.mode(document, index));
         if (document != null) {
             long nextAt = Long.MAX_VALUE;
             for (AppliedLine row : document.appliedLines)
-                if (row.startMs > s.positionMs) nextAt = Math.min(nextAt, row.startMs);
+                if (row.startMs > pos) nextAt = Math.min(nextAt, row.startMs);
             if (nextAt != Long.MAX_VALUE) {
                 int nextIndex = AutoLyricPresentation.rowAt(document, nextAt);
                 if (nextIndex >= 0 && nextIndex != index) {

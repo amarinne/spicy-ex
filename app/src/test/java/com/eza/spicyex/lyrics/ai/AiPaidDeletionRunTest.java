@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
+
 import static org.junit.Assert.*;
 import com.eza.spicyex.lyrics.session.LayerKind;
 import java.util.Collections;
@@ -160,7 +162,7 @@ public class AiPaidDeletionRunTest {
         storage.seed(sound, partial);
         AiPaidRecords soundRun = new AiPaidRecords(storage);
         assertNotNull(soundRun.read(sound));
-        assertTrue(soundRun.reserve(sound, 4096).accepted());
+        assertTrue(soundRun.reserve(sound, 4096) instanceof Reservation.Claim);
         storage.seed(meaning, AiPaidRecord.begin(meaning, 1));
         storage.clear(LayerKind.MEANING);
         AiSignal signal = new AiSignal();
@@ -215,7 +217,7 @@ public class AiPaidDeletionRunTest {
         final Map<LayerKind, Long> generations = new HashMap<>();
         long allGeneration;
         int reads, reservations, puts;
-        AIPaidArtifactCache.Reservation lastReservation;
+        Reservation.Claim lastReservation;
         Runnable afterRead;
 
         long generation(LayerKind layer) { return generations.getOrDefault(layer, 0L); }
@@ -231,23 +233,22 @@ public class AiPaidDeletionRunTest {
             if (afterRead != null) afterRead.run();
             return read;
         }
-        public AIPaidArtifactCache.Reservation reserve(PaidArtifactIdentity identity, long bytes,
-                AIPaidArtifactCache.Reservation current, AIPaidArtifactCache.Read read) {
+        public Reservation reserve(PaidArtifactIdentity identity, long bytes,
+                Reservation.Claim current, AIPaidArtifactCache.Read read) {
             reservations++;
             return accepts(identity, read)
-                    ? AIPaidArtifactCache.Reservation.admitted("token", identity.storageKey())
-                    : AIPaidArtifactCache.Reservation.rejected(
-                            AIPaidArtifactCache.Reservation.Status.UNAVAILABLE, "run-revoked");
+                    ? new Reservation.Claim("token", identity.storageKey())
+                    : Reservation.UNAVAILABLE;
         }
         public boolean put(PaidArtifactIdentity identity, String payload,
-                AIPaidArtifactCache.Reservation reservation, AIPaidArtifactCache.Read read) {
+                Reservation.Claim claim, AIPaidArtifactCache.Read read) {
             puts++;
-            lastReservation = reservation;
+            lastReservation = claim;
             if (!accepts(identity, read)) return false;
             payloads.put(identity.storageKey(), payload);
             return true;
         }
-        public void release(AIPaidArtifactCache.Reservation reservation) {}
+        public void release(Reservation.Claim claim) {}
         public void remove(PaidArtifactIdentity identity) { payloads.remove(identity.storageKey()); }
         void clear(LayerKind layer) {
             if (layer == null) {

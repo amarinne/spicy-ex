@@ -77,22 +77,24 @@ public final class PanelDialogs {
         SettingsUiStrings strings = host.strings();
         final String current = host.store().get(setting);
         final UiContext context = host.uiContext();
-        // Cache size only: recompute once per dialog so the selected option carries the usage suffix.
-        final String usageSuffix = setting == Settings.CACHE_SIZE
-                ? " · " + CacheStoragePolicy.formatBytes(
-                CacheStoragePolicy.saturatingAdd(
+        // Cache size only: recompute once per dialog so the selected option carries its usage,
+        // in the same localized form as the row summary.
+        final String usage = setting == Settings.CACHE_SIZE
+                ? CacheStoragePolicy.formatBytes(CacheStoragePolicy.saturatingAdd(
                         CacheStoragePolicy.localStoredTotal(style.context()),
-                        AIPaidArtifactCache.usageBytes(style.context()))) + " used"
+                        AIPaidArtifactCache.usageBytes(style.context())))
                 : null;
         List<PanelDialog.Option> options = new ArrayList<>();
         for (String val : values) {
-            PanelDialog.Option option = PanelDialog.Option.of(val, host.labelFor(setting, val));
             String reason = PanelPolicy.optionUnavailableReason(setting, val, context, host.panelStrings());
+            String label = host.labelFor(setting, val);
+            if (reason.isEmpty() && usage != null && val.equals(current)) {
+                label = SettingLabels.cacheUsageSummary(host.panelStrings(), label, usage);
+            }
+            PanelDialog.Option option = PanelDialog.Option.of(val, label);
             if (!reason.isEmpty()) {
                 option.unavailable = true;
                 option.suffix = "  · " + reason;
-            } else if (usageSuffix != null && val.equals(current)) {
-                option.suffix = usageSuffix;
             }
             option.preview = SettingLabels.optionPreview(setting.key, val);
             if (setting == Settings.LIKED_SONGS_BUTTON) {
@@ -215,9 +217,10 @@ public final class PanelDialogs {
         dialog.paragraph(strings.get("settings_spicy_key_help",
                 "Add Spicy EX from the catalog. Paste your personal client key. Save the key. Enable SpicyLyrics.org in Lyrics source."));
         EditText field = dialog.field(true, "");
-        dialog.primary(strings.get("settings_ai_save", "Save"), () -> {
+        // A rejected key keeps the dialog and the typed text, so it can be corrected in place.
+        dialog.primaryButton(strings.get("settings_ai_save", "Save"), null).setOnClickListener(v -> {
             if (SpicyOrgKeyStore.save(style.context(), field.getText().toString().trim())) {
-                host.onSpicyKeyChanged();
+                dialog.dismissThen(host::onSpicyKeyChanged);
             } else {
                 android.widget.Toast.makeText(style.context(),
                         strings.get("settings_spicy_key_rejected", "The key is not saved. Use a client key that starts with sl_pk_."),

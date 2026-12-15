@@ -49,6 +49,21 @@ public final class G2pMModel {
     private final float[] fc1Weight;
     private final float[] fc1Bias;
 
+    private static final class FirstStepCache {
+        final int tokenId;
+        final float[] hidden;
+        final float[] cell;
+
+        FirstStepCache(int tokenId, float[] hidden, float[] cell) {
+            this.tokenId = tokenId;
+            this.hidden = hidden;
+            this.cell = cell;
+        }
+    }
+
+    private volatile FirstStepCache cachedFwdFirst;
+    private volatile FirstStepCache cachedBwdFirst;
+
     public G2pMModel(Map<String, float[]> tensors, int vocabularySize, int classCount) {
         this.vocabularySize = vocabularySize;
         this.classCount = classCount;
@@ -79,19 +94,31 @@ public final class G2pMModel {
     public float[][] logits(int[] inputIds, int[] positions) {
         validateIds(inputIds);
         float[][] result = new float[positions.length][];
+        if (positions.length == 0) return result;
         int length = inputIds.length;
-        float[] forward = runLayer(inputIds, false);
-        float[] backwardReversed = runLayer(reversed(inputIds), true);
-        float[] combined = new float[HIDDEN_SIZE * 2];
+        int minPos = length;
+        int maxPos = -1;
         for (int at = 0; at < positions.length; at++) {
             int position = positions[at];
             if (position < 0 || position >= length) {
                 throw new IllegalArgumentException("Invalid g2pM position " + position + ".");
             }
+            if (position < minPos) minPos = position;
+            if (position > maxPos) maxPos = position;
+        }
+        // Forward LSTM only needs steps 0..maxPos; backward LSTM only needs 0..(length - 1 - minPos).
+        float[] forward = runLayer(inputIds, false, maxPos + 1);
+        float[] backwardReversed = runLayer(inputIds, true, length - minPos);
+        float[] combined = new float[HIDDEN_SIZE * 2];
+        float[] fcHidden = new float[HIDDEN_SIZE];
+        int[] nzIdx = new int[HIDDEN_SIZE];
+        double[] nzVal = new double[HIDDEN_SIZE];
+        for (int at = 0; at < positions.length; at++) {
+            int position = positions[at];
             System.arraycopy(forward, position * HIDDEN_SIZE, combined, 0, HIDDEN_SIZE);
             int source = (length - 1 - position) * HIDDEN_SIZE;
             System.arraycopy(backwardReversed, source, combined, HIDDEN_SIZE, HIDDEN_SIZE);
-            result[at] = logits(combined);
+            result[at] = logits(combined, fcHidden, nzIdx, nzVal);
         }
         return result;
     }
@@ -133,28 +160,60 @@ public final class G2pMModel {
         return out;
     }
 
-    /** One LSTM direction. {@code reverse} selects the reverse weights, not a different traversal. */
-    private float[] runLayer(int[] inputIds, boolean reverse) {
+    /** One LSTM direction up to {@code steps}. When {@code reverse} is true, traverses from the end. */
+    private float[] runLayer(int[] inputIds, boolean reverse, int steps) {
         float[] weightIh = reverse ? this.weightIhReverse : this.weightIh;
         float[] weightHh = reverse ? this.weightHhReverse : this.weightHh;
         float[] biasIh = reverse ? this.biasIhReverse : this.biasIh;
         float[] biasHh = reverse ? this.biasHhReverse : this.biasHh;
         int length = inputIds.length;
-        float[] hiddenStates = new float[length * HIDDEN_SIZE];
+        float[] hiddenStates = new float[steps * HIDDEN_SIZE];
         float[] hidden = new float[HIDDEN_SIZE];
         float[] cell = new float[HIDDEN_SIZE];
         float[] nextHidden = new float[HIDDEN_SIZE];
         float[] nextCell = new float[HIDDEN_SIZE];
-        float[] input = new float[INPUT_SIZE];
         float[] gates = new float[HIDDEN_SIZE * 4];
         int gateCount = HIDDEN_SIZE * 4;
 
-        for (int position = 0; position < length; position++) {
-            int embeddingOffset = inputIds[position] * INPUT_SIZE;
-            System.arraycopy(embedding, embeddingOffset, input, 0, INPUT_SIZE);
+        // Step 0 is almost always <BOS> (forward) or <EOS> (backward) with zero initial state;
+        // reuse its computed (hidden, cell) across calls.
+        int startPosition = 0;
+        if (steps > 0) {
+            int firstToken = inputIds[reverse ? (length - 1) : 0];
+            FirstStepCache cached = reverse ? cachedBwdFirst : cachedFwdFirst;
+            if (cached != null && cached.tokenId == firstToken) {
+                System.arraycopy(cached.hidden, 0, hiddenStates, 0, HIDDEN_SIZE);
+                System.arraycopy(cached.hidden, 0, hidden, 0, HIDDEN_SIZE);
+                System.arraycopy(cached.cell, 0, cell, 0, HIDDEN_SIZE);
+                startPosition = 1;
+            } else {
+                int embeddingOffset = firstToken * INPUT_SIZE;
+                for (int gate = 0; gate < gateCount; gate++) {
+                    float inputPart = (float) (biasIh[gate]
+                            + dot(embedding, embeddingOffset, weightIh, gate * INPUT_SIZE, INPUT_SIZE));
+                    gates[gate] = inputPart + biasHh[gate];
+                }
+                for (int unit = 0; unit < HIDDEN_SIZE; unit++) {
+                    float inputGate = sigmoid(gates[unit]);
+                    float cellGate = (float) Math.tanh(gates[HIDDEN_SIZE * 2 + unit]);
+                    float outputGate = sigmoid(gates[HIDDEN_SIZE * 3 + unit]);
+                    float next = inputGate * cellGate;
+                    cell[unit] = next;
+                    hidden[unit] = outputGate * (float) Math.tanh(next);
+                }
+                System.arraycopy(hidden, 0, hiddenStates, 0, HIDDEN_SIZE);
+                FirstStepCache fresh = new FirstStepCache(firstToken, hidden.clone(), cell.clone());
+                if (reverse) cachedBwdFirst = fresh; else cachedFwdFirst = fresh;
+                startPosition = 1;
+            }
+        }
+
+        for (int position = startPosition; position < steps; position++) {
+            int tokenId = inputIds[reverse ? (length - 1 - position) : position];
+            int embeddingOffset = tokenId * INPUT_SIZE;
             for (int gate = 0; gate < gateCount; gate++) {
                 float inputPart = (float) (biasIh[gate]
-                        + dot(input, 0, weightIh, gate * INPUT_SIZE, INPUT_SIZE));
+                        + dot(embedding, embeddingOffset, weightIh, gate * INPUT_SIZE, INPUT_SIZE));
                 float hiddenPart = (float) (biasHh[gate]
                         + dot(hidden, 0, weightHh, gate * HIDDEN_SIZE, HIDDEN_SIZE));
                 gates[gate] = inputPart + hiddenPart;
@@ -169,23 +228,34 @@ public final class G2pMModel {
                 nextHidden[unit] = outputGate * (float) Math.tanh(next);
             }
             System.arraycopy(nextHidden, 0, hiddenStates, position * HIDDEN_SIZE, HIDDEN_SIZE);
-            System.arraycopy(nextHidden, 0, hidden, 0, HIDDEN_SIZE);
-            System.arraycopy(nextCell, 0, cell, 0, HIDDEN_SIZE);
+            float[] swapH = hidden; hidden = nextHidden; nextHidden = swapH;
+            float[] swapC = cell; cell = nextCell; nextCell = swapC;
         }
         return hiddenStates;
     }
 
-    private float[] logits(float[] combined) {
-        float[] hidden = new float[HIDDEN_SIZE];
+    private float[] logits(float[] combined, float[] hidden, int[] nzIdx, double[] nzVal) {
+        int nzCount = 0;
         for (int unit = 0; unit < HIDDEN_SIZE; unit++) {
             float value = (float) (fc0Bias[unit]
                     + dot(combined, 0, fc0Weight, unit * HIDDEN_SIZE * 2, HIDDEN_SIZE * 2));
-            hidden[unit] = value > 0 ? value : 0;
+            if (value > 0f) {
+                hidden[unit] = value;
+                nzIdx[nzCount] = unit;
+                nzVal[nzCount] = value;
+                nzCount++;
+            } else {
+                hidden[unit] = 0f;
+            }
         }
         float[] output = new float[classCount];
         for (int classIndex = 0; classIndex < classCount; classIndex++) {
-            output[classIndex] = (float) (fc1Bias[classIndex]
-                    + dot(hidden, 0, fc1Weight, classIndex * HIDDEN_SIZE, HIDDEN_SIZE));
+            int rowOff = classIndex * HIDDEN_SIZE;
+            double sum = 0.0;
+            for (int k = 0; k < nzCount; k++) {
+                sum += nzVal[k] * fc1Weight[rowOff + nzIdx[k]];
+            }
+            output[classIndex] = (float) (fc1Bias[classIndex] + sum);
         }
         return output;
     }

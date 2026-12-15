@@ -6,6 +6,7 @@ import com.eza.spicyex.settings.values.AnimationStyle;
 import com.eza.spicyex.settings.values.FullscreenControlsTimeout;
 import com.eza.spicyex.settings.values.LiveCardAnimation;
 import com.eza.spicyex.settings.values.LiveCardOverflow;
+import com.eza.spicyex.settings.values.LiveCardTapMode;
 import com.eza.spicyex.settings.values.LyricsFont;
 import com.eza.spicyex.settings.values.WordBounceMode;
 import com.eza.spicyex.settings.values.BackgroundStyle;
@@ -97,6 +98,10 @@ public final class ControlRegistry {
     /** The picture-in-picture options follow the PiP switch. */
     private static final Visibility PIP_ON = context ->
             Boolean.TRUE.equals(context.settings.get(Settings.PIP_ENABLED));
+    /** The card tap target only matters while a tap opens lyrics. */
+    private static final Visibility CARD_TAP_ON = context ->
+            context.settings.get(Settings.LIVE_CARD_TAP_MODE, LiveCardTapMode.class)
+                    != LiveCardTapMode.OFF;
     /** The Apple section exists only while the animation style is Apple Music. */
     private static final Visibility APPLE_STYLE = APPLE;
     /** The language pack is installed, so the Japanese reading rows can show. */
@@ -248,7 +253,7 @@ public final class ControlRegistry {
                 Visibility.ALWAYS, REBUILD, null, "spotify", "apple", "custom");
         // The dropdown writes path + mode; its owning setting is the path, not a second font row.
         composite(rows, Settings.LYRICS_FONT_CUSTOM_PATH, null, LYRICS, 0, label(Settings.LYRICS_FONT),
-                "custom_font_chooser", CUSTOM_FONT, REBUILD, "settings_layout_editor_font_hint");
+                "custom_font_chooser", CUSTOM_FONT, REBUILD, null);
         choice(rows, Settings.LYRICS_WEIGHT, LYRICS, 0, null, Visibility.ALWAYS, NONE,
                 "Regular", "Medium", "Bold");
         modeSlider(rows, Settings.LINE_SPACING, Settings.LINE_SPACING_CUSTOM,
@@ -293,12 +298,15 @@ public final class ControlRegistry {
         Visibility effectAvailable = context -> context.settings
                 .get(Settings.BACKGROUND_STYLE, BackgroundStyle.class).usesTexture();
         composite(rows, Settings.BACKGROUND_EFFECT, null, BACKGROUND, null, null,
-                "background_effect_picker", effectAvailable, ControlSpec.Effect.BACKGROUND,
-                "settings_background_effect_hint");
+                "background_effect_picker", effectAvailable, ControlSpec.Effect.BACKGROUND, null);
         composite(rows, Settings.BACKGROUND_RANDOM_EFFECTS, null, BACKGROUND, null, null,
                 "background_random_effects", context -> effectAvailable.test(context)
                         && context.settings.get(Settings.BACKGROUND_EFFECT, BackgroundEffect.class) == BackgroundEffect.RANDOM,
-                ControlSpec.Effect.BACKGROUND, "settings_background_random_hint");
+                ControlSpec.Effect.BACKGROUND, null);
+        Visibility animatedBackground = context -> context.settings
+                .get(Settings.BACKGROUND_STYLE, BackgroundStyle.class).isAnimated();
+        toggle(rows, Settings.BACKGROUND_ADAPTIVE_SPEED, BACKGROUND, null, null,
+                animatedBackground, ControlSpec.Effect.BACKGROUND);
         // One darkening value: 0 is off, 1-100 darkens the background by that percent.
         slider(rows, Settings.LYRICS_DARKENING, BACKGROUND, null, "settings_unit_percent", NONE);
 
@@ -396,16 +404,17 @@ public final class ControlRegistry {
         // Layout editor. The looks are edited on the screen itself; tap behaviour and transition
         // feel stay in the ordinary settings rows.
         panelChoice(rows, Settings.LIVE_CARD_TAP_MODE, Visibility.ALWAYS);
-        panelChoice(rows, Settings.LIVE_CARD_TAP_TARGET, Visibility.ALWAYS);
+        panelChoice(rows, Settings.LIVE_CARD_TAP_TARGET, CARD_TAP_ON);
         panelChoice(rows, Settings.TRANSITION_FEEL, Visibility.ALWAYS);
         // Apple Music, shown only while the animation style is Apple Music.
         panelToggle(rows, Settings.APPLE_COMPACT_TEXT, APPLE_STYLE);
         // Reading and transliteration
+        // Master toggle stays first so it does not jump when the optional language-pack row clears.
+        panelToggle(rows, Settings.TRANSLITERATION_ENABLED, Visibility.ALWAYS);
         // The language pack download is an action, not a setting: the row stores nothing and
         // shows only while the pack is missing.
         panelAction(rows, Settings.TRANSLITERATION, "download_language_models",
                 LANGUAGE_PACK_MISSING);
-        panelToggle(rows, Settings.TRANSLITERATION_ENABLED, Visibility.ALWAYS);
         panelToggle(rows, Settings.ALIGNED_PER_WORD_ROMAJI, TRANSLITERATION_ON);
         panelChoice(rows, Settings.JAPANESE_READING_MODE, JAPANESE_READING);
         // TODO shape gap (registry:377): the furigana design rows have never rendered. The

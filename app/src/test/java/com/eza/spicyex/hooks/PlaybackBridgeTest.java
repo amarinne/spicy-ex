@@ -38,4 +38,15 @@ public class PlaybackBridgeTest {
         public boolean isPlaying() { throw new IllegalStateException(); }
         public boolean isPaused() { throw new IllegalStateException(); }
     }
+
+    static class Wrapper {
+        public Object getState() { return null; }
+        public Object getState(int ignored) { return null; }
+    }
+
+    @Test public void wrapperPreflightRejectsOverloadsAndUnrelatedMethods() throws Exception {
+        assertEquals(true, PlaybackBridge.isStateGetter(Wrapper.class.getMethod("getState")));
+        assertEquals(false, PlaybackBridge.isStateGetter(Wrapper.class.getMethod("getState", int.class)));
+        assertEquals(false, PlaybackBridge.isStateGetter(Wrapper.class.getMethod("toString")));
+    }
 }

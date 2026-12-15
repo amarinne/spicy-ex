@@ -6,7 +6,12 @@ final class LyricsLayoutEditorRuntimePolicy {
     }
 
     static boolean chromeAutoHideAllowed(boolean editorAttached, int timeoutSeconds) {
-        return !editorAttached && timeoutSeconds > 0;
+        return chromeAutoHideAllowed(editorAttached, false, timeoutSeconds);
+    }
+
+    static boolean chromeAutoHideAllowed(boolean editorAttached, boolean aiPending,
+            int timeoutSeconds) {
+        return !editorAttached && !aiPending && timeoutSeconds > 0;
     }
 
     static boolean chipShouldBeVisible(boolean requestedVisible, boolean editorPinnedVisible) {

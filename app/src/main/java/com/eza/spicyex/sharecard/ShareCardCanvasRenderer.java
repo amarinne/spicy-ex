@@ -911,7 +911,7 @@ final class ShareCardCanvasRenderer {
                 baseline = 82;
                 break;
         }
-        canvas.drawText("SpicyEx", right, baseline, mark);
+        canvas.drawText("Spicy EX", right, baseline, mark);
     }
 
     private static void drawFitted(Canvas canvas, Fitted f, TextBox box, float top) {

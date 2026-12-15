@@ -1,6 +1,20 @@
+import net.ltgt.gradle.errorprone.CheckSeverity
+
 plugins {
     id 'com.android.application'
+    id 'net.ltgt.errorprone'
 }
+
+// Same-version development builds must not reuse descriptors from different code.
+def sourceDigest = java.security.MessageDigest.getInstance('SHA-256')
+def sourceInputs = fileTree('src/main').files + [file('build.gradle'), rootProject.file('build.gradle'),
+        rootProject.file('settings.gradle')]
+sourceInputs.sort { rootProject.relativePath(it) }.each { input ->
+    sourceDigest.update(rootProject.relativePath(input).getBytes('UTF-8'))
+    sourceDigest.update((byte) 0)
+    sourceDigest.update(input.bytes)
+}
+def moduleSourceHash = sourceDigest.digest().encodeHex().toString()
 
 android {
     namespace 'com.eza.spicyex'
@@ -40,7 +54,8 @@ android {
                     'com.eza.spicyex.lyrics.language.JapaneseReadingPolicyResultExporterTest',
                     'com.eza.spicyex.lyrics.language.JapaneseRomajiProjectionResultExporterTest'
             ],
-            'model-survey': ['com.eza.spicyex.lyrics.ai.OpenRouterModelSurveyTest']
+            'model-survey': ['com.eza.spicyex.lyrics.ai.OpenRouterModelSurveyTest'],
+            'perf-bench': ['com.eza.spicyex.perf.PerformanceBenchmarkTest']
     ]
     def requestedTestGroup = providers.gradleProperty('testGroup').orNull
     if (requestedTestGroup != null && !unitTestGroups.containsKey(requestedTestGroup)) {
@@ -95,8 +110,9 @@ android {
         applicationId "com.eza.spicyex"
         minSdk 27
         targetSdk 35
-        versionCode 1220
-        versionName "2.4.6+B1220-20261128T2157Z"
+        buildConfigField 'String', 'MODULE_SOURCE_SHA256', '"' + moduleSourceHash + '"'
+        versionCode 1233
+        versionName "2.4.16+B1233-20261214T2236Z"
         def diagnosticIntakeUrl = providers.gradleProperty("DIAGNOSTIC_INTAKE_URL")
                 .orElse("https://reports.eza.dpdns.org/v1/reports")
                 .get()
@@ -154,6 +170,11 @@ android {
 
     testOptions {
         unitTests.all {
+            if (requestedTestTools == 'perf-bench') {
+                testLogging {
+                    showStandardStreams = true
+                }
+            }
             filter {
                 if (requestedTestTools != null) {
                     optInTestTools[requestedTestTools].each { includeTestsMatching(it) }
@@ -173,8 +194,8 @@ android {
     }
 
     // AGP otherwise adds a dependency block to the APK signing block, encrypted with a fresh
-    // random key on each packaging run, so the same source and version gave different APK bytes
-    // (PC-0304). Only Google Play reads that block. check_repo_invariants.py guards this setting.
+    // random key on each packaging run, so the same source and version give different APK bytes.
+    // Only Google Play reads that block.
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -208,12 +229,33 @@ dependencies {
     implementation 'org.luckypray:dexkit:2.0.0'
     // OkHttp 5 races IPv4/IPv6 (Happy Eyeballs fast fallback, on by default) instead of
     // trying routes in order. Required baseline on networks with a blackholed IPv6 route,
-    // where 4.x burned the full connect timeout per new connection. See
-    // docs/backlog/HAPPY_EYEBALLS_TRANSPORT_REQUIREMENTS.md.
+    // where 4.x burned the full connect timeout per new connection.
     implementation 'com.squareup.okhttp3:okhttp:5.0.0'
     implementation 'org.apache.tika:tika-langdetect-charsoup-core:4.0.0'
     implementation 'com.atilika.kuromoji:kuromoji-unidic:0.9.0'
     implementation 'com.belerweb:pinyin4j:2.5.1'
+    errorprone 'com.google.errorprone:error_prone_core:2.53.0'
+    errorprone 'com.uber.nullaway:nullaway:0.14.4'
+    compileOnly 'org.jspecify:jspecify:1.0.0'
+}
+
+configurations.named('annotationProcessor') {
+    extendsFrom configurations.errorprone
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.errorprone {
+        enabled = !name.contains('UnitTest') && !name.contains('AndroidTest')
+        disableWarningsInGeneratedCode = true
+        excludedPaths = '.*/build/generated/.*'
+        check('NullAway', CheckSeverity.ERROR)
+        option('NullAway:OnlyNullMarked', 'true')
+        [
+                'MissingCasesInEnumSwitch',
+                'ReturnValueIgnored',
+                'DeadException'
+        ].each { check(it, CheckSeverity.ERROR) }
+    }
 }
 
 // Creates the ZIP consumed by LanguageModelPack. Publish it from a trusted HTTPS

@@ -133,7 +133,8 @@ public final class AiSoundRun {
         args.store = AiRecordStores.forRun(context, document);
         args.rows = rows;
         args.signal = signal;
-        args.monitor = withPartials(monitor, onPartial, base, config, orthography);
+        args.monitor = AiRunMonitor.withPartials(monitor, config, onPartial,
+                record -> artifactOf(base, config, record, orthography));
         args.useBaseline = layered;
         // The runner still reads the paid store first. A missing/deleted credential therefore
         // keeps exact reuse available, but can never fall through into a live request.
@@ -214,37 +215,5 @@ public final class AiSoundRun {
                         AiIdentity.promptContractId(LayerKind.SOUND, config.configId),
                         config.modelName, System.currentTimeMillis()),
                 entries, !record.isComplete());
-    }
-
-    private static AiRunMonitor withPartials(final AiRunMonitor monitor,
-                                             final java.util.function.Consumer<SoundArtifact> onPartial,
-                                             final CanonicalBase base, final AiRunConfig config,
-                                             final String orthography) {
-        if (monitor == null || onPartial == null) return monitor;
-        final Map<String, String> shown = new java.util.LinkedHashMap<>();
-        return new AiRunMonitor() {
-            @Override public void onAttempt(String chunkId, int attempt, String wirePayload) {
-                monitor.onAttempt(chunkId, attempt, wirePayload);
-            }
-
-            @Override public void onReasoning(String chunkId, int attempt, String reasoning) {
-                monitor.onReasoning(chunkId, attempt, reasoning);
-            }
-
-            @Override public void onStreamProgress(String chunkId, int receivedRows, int totalRows) {
-                monitor.onStreamProgress(chunkId, receivedRows, totalRows);
-            }
-
-            @Override public void onPartialRows(String chunkId, List<AiResponseItem> partial) {
-                monitor.onPartialRows(chunkId, partial);
-                for (AiResponseItem item : partial) shown.put(item.id, item.text);
-                AiPaidRecord provisional = AiPaidRecord.begin(config, System.currentTimeMillis());
-                for (Map.Entry<String, String> row : shown.entrySet()) {
-                    provisional.putItem(row.getKey(), row.getValue());
-                }
-                SoundArtifact artifact = artifactOf(base, config, provisional, orthography);
-                if (artifact != null) onPartial.accept(artifact);
-            }
-        };
     }
 }

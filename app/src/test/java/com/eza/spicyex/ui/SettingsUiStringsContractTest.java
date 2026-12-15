@@ -7,11 +7,20 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertEquals;
 
@@ -22,7 +31,6 @@ public class SettingsUiStringsContractTest {
         assertTrue(names.contains("settings_locale_code"));
         assertTrue(names.contains("settings_locale_name"));
         String[] fixedPanelStrings = {
-                "settings_unavailable_android_13",
                 "settings_enable_transliteration",
                 "settings_enable_translation",
                 "settings_sync_offset_summary",
@@ -41,12 +49,6 @@ public class SettingsUiStringsContractTest {
                 "settings_diagnostic_source_chosen",
                 "settings_diagnostic_candidates_seen",
                 "settings_diagnostic_type_chosen",
-                "settings_diagnostic_spicy_version_sent",
-                "settings_diagnostic_spicy_latest_version",
-                "settings_diagnostic_token_present",
-                "settings_diagnostic_spicy_query_status",
-                "settings_diagnostic_packed_payload",
-                "settings_diagnostic_poison_result",
                 "settings_diagnostic_cache_write",
                 "settings_yes",
                 "settings_no"
@@ -97,9 +99,151 @@ public class SettingsUiStringsContractTest {
 
     @Test
     public void contributionTemplateCoversSettingsAndDiagnosticsStrings() throws Exception {
-        Set<String> expected = defaultStringNames();
-        expected.addAll(stringNames("src/main/res/values/diagnostics.xml"));
-        assertEquals(expected, stringNames("translation/strings-template.xml"));
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.putAll(stringValues("src/main/res/values/strings.xml"));
+        expected.putAll(stringValues("src/main/res/values/diagnostics.xml"));
+        Map<String, String> actual = stringValues("translation/strings-template.xml");
+        assertEquals("strings-template.xml keys must match values/{strings,diagnostics}.xml",
+                expected.keySet(), actual.keySet());
+        List<String> drifted = new ArrayList<>();
+        for (Map.Entry<String, String> entry : expected.entrySet()) {
+            String tplValue = actual.get(entry.getKey());
+            if (!entry.getValue().equals(tplValue)) {
+                drifted.add(entry.getKey() + ": expected '" + entry.getValue()
+                        + "' but template has '" + tplValue + "'");
+            }
+        }
+        assertEquals("strings-template.xml value drift: " + drifted, 0, drifted.size());
+    }
+
+    private static final Pattern FORMAT_SPECIFIER =
+            Pattern.compile("%(?:(\\d+)\\$)?([-+# 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z%])");
+
+    static List<String> extractFormatSpecifiers(String text) {
+        List<String> specs = new ArrayList<>();
+        if (text == null) return specs;
+        Matcher matcher = FORMAT_SPECIFIER.matcher(text);
+        while (matcher.find()) {
+            if ("%".equals(matcher.group(2))) continue;
+            specs.add(matcher.group(0));
+        }
+        Collections.sort(specs);
+        return specs;
+    }
+
+    static List<String> findEmptyStringValues(String label, Map<String, String> values) {
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().trim().isEmpty()) {
+                violations.add(label + ":" + entry.getKey());
+            }
+        }
+        return violations;
+    }
+
+    static List<String> findOrphanLocaleKeys(String label, Map<String, String> base,
+                                             Map<String, String> locale) {
+        List<String> orphans = new ArrayList<>();
+        for (String key : locale.keySet()) {
+            if (!base.containsKey(key)) orphans.add(label + ":" + key);
+        }
+        return orphans;
+    }
+
+    static List<String> findFormatSpecifierMismatches(String label, Map<String, String> base,
+                                                      Map<String, String> locale) {
+        List<String> mismatches = new ArrayList<>();
+        for (Map.Entry<String, String> entry : locale.entrySet()) {
+            String baseValue = base.get(entry.getKey());
+            if (baseValue == null) continue;
+            List<String> expected = extractFormatSpecifiers(baseValue);
+            List<String> actual = extractFormatSpecifiers(entry.getValue());
+            if (!expected.equals(actual)) {
+                mismatches.add(label + ":" + entry.getKey()
+                        + " expected " + expected + " but was " + actual);
+            }
+        }
+        return mismatches;
+    }
+
+    @Test
+    public void noEmptyStringValuesExistAcrossBaseTemplateOrLocales() throws Exception {
+        Map<String, String> badFixture = new HashMap<>();
+        badFixture.put("empty_key", "   ");
+        assertFalse("empty string fixture must fail",
+                findEmptyStringValues("fixture", badFixture).isEmpty());
+        Map<String, String> okFixture = new HashMap<>();
+        okFixture.put("ok_key", "Ready");
+        assertTrue("non-empty string fixture must pass",
+                findEmptyStringValues("fixture", okFixture).isEmpty());
+
+        List<String> violations = new ArrayList<>();
+        violations.addAll(findEmptyStringValues("values/strings.xml",
+                stringValues("src/main/res/values/strings.xml")));
+        violations.addAll(findEmptyStringValues("values/diagnostics.xml",
+                stringValues("src/main/res/values/diagnostics.xml")));
+        violations.addAll(findEmptyStringValues("translation/strings-template.xml",
+                stringValues("translation/strings-template.xml")));
+
+        int localeFilesChecked = 0;
+        for (File localeDir : localeResourceDirs()) {
+            for (String fileName : new String[]{"strings.xml", "diagnostics.xml"}) {
+                File file = new File(localeDir, fileName);
+                if (!file.isFile()) continue;
+                localeFilesChecked++;
+                violations.addAll(findEmptyStringValues(
+                        localeDir.getName() + "/" + fileName, stringValues(file)));
+            }
+        }
+        assertTrue("expected locale XML files", localeFilesChecked > 0);
+        assertEquals("empty string values: " + violations, 0, violations.size());
+    }
+
+    @Test
+    public void localeFilesContainNoOrphanKeysAndMatchBaseFormatSpecifiers() throws Exception {
+        Map<String, String> baseFixture = new HashMap<>();
+        baseFixture.put("msg", "%1$s: %2$d%%");
+        Map<String, String> badLocaleFixture = new HashMap<>();
+        badLocaleFixture.put("orphan_key", "Stale");
+        badLocaleFixture.put("msg", "%1$d");
+        assertFalse("orphan key fixture must fail",
+                findOrphanLocaleKeys("fixture", baseFixture, badLocaleFixture).isEmpty());
+        assertFalse("format mismatch fixture must fail",
+                findFormatSpecifierMismatches("fixture", baseFixture, badLocaleFixture).isEmpty());
+        Map<String, String> okLocaleFixture = new HashMap<>();
+        okLocaleFixture.put("msg", "%2$d%% (%1$s)");
+        assertTrue("valid locale fixture must have no orphans",
+                findOrphanLocaleKeys("fixture", baseFixture, okLocaleFixture).isEmpty());
+        assertTrue("reordered matching specifiers fixture must pass",
+                findFormatSpecifierMismatches("fixture", baseFixture, okLocaleFixture).isEmpty());
+
+        Map<String, String> baseStrings = stringValues("src/main/res/values/strings.xml");
+        Map<String, String> baseDiagnostics = stringValues("src/main/res/values/diagnostics.xml");
+        List<String> orphans = new ArrayList<>();
+        List<String> mismatches = new ArrayList<>();
+        int localeFilesChecked = 0;
+
+        for (File localeDir : localeResourceDirs()) {
+            File stringsFile = new File(localeDir, "strings.xml");
+            if (stringsFile.isFile()) {
+                localeFilesChecked++;
+                Map<String, String> localeStrings = stringValues(stringsFile);
+                String label = localeDir.getName() + "/strings.xml";
+                orphans.addAll(findOrphanLocaleKeys(label, baseStrings, localeStrings));
+                mismatches.addAll(findFormatSpecifierMismatches(label, baseStrings, localeStrings));
+            }
+            File diagFile = new File(localeDir, "diagnostics.xml");
+            if (diagFile.isFile()) {
+                localeFilesChecked++;
+                Map<String, String> localeDiag = stringValues(diagFile);
+                String label = localeDir.getName() + "/diagnostics.xml";
+                orphans.addAll(findOrphanLocaleKeys(label, baseDiagnostics, localeDiag));
+                mismatches.addAll(findFormatSpecifierMismatches(label, baseDiagnostics, localeDiag));
+            }
+        }
+        assertTrue("expected locale XML files", localeFilesChecked > 0);
+        assertEquals("orphan locale keys: " + orphans, 0, orphans.size());
+        assertEquals("format specifier mismatches: " + mismatches, 0, mismatches.size());
     }
 
     @Test
@@ -112,6 +256,105 @@ public class SettingsUiStringsContractTest {
             covered++;
         }
         assertTrue("the AI string family was expected to be non-empty", covered > 100);
+    }
+
+    @Test
+    public void zhLocaleCoversEveryDiagnosticString() throws Exception {
+        Set<String> expected = stringNames("src/main/res/values/diagnostics.xml");
+        Set<String> actual = stringNames("src/main/res/values-zh-rCN/diagnostics.xml");
+        List<String> missing = new ArrayList<>();
+        for (String name : expected) {
+            if (!actual.contains(name)) missing.add(name);
+        }
+        assertTrue("values-zh-rCN/diagnostics.xml is missing: " + missing, missing.isEmpty());
+    }
+
+    private static final Map<String, String> VERBATIM_ENGLISH_STRINGS = new LinkedHashMap<>();
+    static {
+        // Interface language stays English in every locale so users can always find it.
+        VERBATIM_ENGLISH_STRINGS.put("settings_label_settings_ui_language", "Interface language");
+        // Brand-only source/app names never translate.
+        VERBATIM_ENGLISH_STRINGS.put("app_name", "Spicy EX");
+        VERBATIM_ENGLISH_STRINGS.put("settings_option_apple_music", "Apple Music");
+        VERBATIM_ENGLISH_STRINGS.put("settings_option_spicy", "Spicy");
+        VERBATIM_ENGLISH_STRINGS.put("settings_option_lrclib", "LRCLIB");
+        VERBATIM_ENGLISH_STRINGS.put("settings_option_spotify", "Spotify");
+    }
+
+    static List<String> findVerbatimStringViolations(String label, Map<String, String> values) {
+        List<String> violations = new ArrayList<>();
+        for (Map.Entry<String, String> rule : VERBATIM_ENGLISH_STRINGS.entrySet()) {
+            String actual = values.get(rule.getKey());
+            if (actual != null && !rule.getValue().equals(actual)) {
+                violations.add(label + ":" + rule.getKey() + " expected '" + rule.getValue()
+                        + "' but was '" + actual + "'");
+            }
+        }
+        return violations;
+    }
+
+    @Test
+    public void interfaceLanguageAndBrandNamesStayEnglishAcrossEveryLocale() throws Exception {
+        Map<String, String> badFixture = new HashMap<>();
+        badFixture.put("settings_label_settings_ui_language", "界面语言");
+        assertFalse("translated interface language fixture must fail",
+                findVerbatimStringViolations("fixture", badFixture).isEmpty());
+        Map<String, String> okFixture = new HashMap<>();
+        okFixture.put("settings_label_settings_ui_language", "Interface language");
+        okFixture.put("settings_option_spotify", "Spotify");
+        assertTrue("verbatim English fixture must pass",
+                findVerbatimStringViolations("fixture", okFixture).isEmpty());
+
+        List<String> violations = new ArrayList<>();
+        violations.addAll(findVerbatimStringViolations("values/strings.xml",
+                stringValues("src/main/res/values/strings.xml")));
+        violations.addAll(findVerbatimStringViolations("translation/strings-template.xml",
+                stringValues("translation/strings-template.xml")));
+
+        int localesChecked = 0;
+        for (File child : localeResourceDirs()) {
+            File stringsFile = new File(child, "strings.xml");
+            if (!stringsFile.isFile()) continue;
+            localesChecked++;
+            violations.addAll(findVerbatimStringViolations(
+                    child.getName() + "/strings.xml",
+                    stringValues(stringsFile)));
+        }
+        assertTrue("expected at least one locale strings.xml", localesChecked > 0);
+        assertEquals("verbatim English string violations: " + violations, 0, violations.size());
+    }
+
+    private static List<File> localeResourceDirs() {
+        File resDir = new File("src/main/res");
+        if (!resDir.isDirectory()) resDir = new File("app/src/main/res");
+        assertTrue("res directory not found", resDir.isDirectory());
+        File[] children = resDir.listFiles();
+        assertTrue("res directory empty", children != null && children.length > 0);
+        List<File> dirs = new ArrayList<>();
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().startsWith("values-")) {
+                dirs.add(child);
+            }
+        }
+        return dirs;
+    }
+
+    private static Map<String, String> stringValues(String path) throws Exception {
+        File file = new File(path);
+        if (!file.isFile()) file = new File("app/" + path);
+        return stringValues(file);
+    }
+
+    private static Map<String, String> stringValues(File file) throws Exception {
+        assertTrue("strings XML not found: " + file.getPath(), file.isFile());
+        NodeList strings = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+                .getElementsByTagName("string");
+        Map<String, String> values = new LinkedHashMap<>();
+        for (int i = 0; i < strings.getLength(); i++) {
+            Element element = (Element) strings.item(i);
+            values.put(element.getAttribute("name"), element.getTextContent());
+        }
+        return values;
     }
 
     /**

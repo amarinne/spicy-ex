@@ -61,7 +61,7 @@ public class SkipGapPolicyTest {
 
     @Test
     public void defaultLabelsPerKind() {
-        assertEquals("Skip Intro", SkipGapPolicy.defaultLabel(SkipGapPolicy.GapKind.LEADING));
+        assertEquals("Skip intro", SkipGapPolicy.defaultLabel(SkipGapPolicy.GapKind.LEADING));
         assertEquals("Skip", SkipGapPolicy.defaultLabel(SkipGapPolicy.GapKind.INTERLUDE));
         assertEquals("Next track", SkipGapPolicy.defaultLabel(SkipGapPolicy.GapKind.TRAILING));
         assertEquals("Skip", SkipGapPolicy.defaultLabel(null));

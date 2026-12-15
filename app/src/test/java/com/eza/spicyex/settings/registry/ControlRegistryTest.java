@@ -127,11 +127,13 @@ public class ControlRegistryTest {
         UiContext animatedContext = new UiContext(false, false, false, new SettingsSnapshot(animated), false);
         List<ControlSpec> animatedRows = ControlRegistry.optionControls(
                 ControlSpec.Element.BACKGROUND, animatedContext);
-        assertEquals(Arrays.asList(Settings.BACKGROUND_STYLE.key, Settings.BACKGROUND_EFFECT.key, Settings.LYRICS_DARKENING.key),
+        assertEquals(Arrays.asList(Settings.BACKGROUND_STYLE.key, Settings.BACKGROUND_EFFECT.key,
+                Settings.BACKGROUND_ADAPTIVE_SPEED.key, Settings.LYRICS_DARKENING.key),
                 keys(animatedRows));
-        assertEquals(ControlSpec.Kind.SLIDER, animatedRows.get(2).kind);
+        assertEquals(ControlSpec.Kind.TOGGLE, animatedRows.get(2).kind);
+        assertEquals(ControlSpec.Kind.SLIDER, animatedRows.get(3).kind);
         assertEquals("One control writes one value: 0 is off",
-                null, animatedRows.get(2).customValue);
+                null, animatedRows.get(3).customValue);
     }
 
     @Test public void backgroundEffectIsOneCompactSearchablePicker() {

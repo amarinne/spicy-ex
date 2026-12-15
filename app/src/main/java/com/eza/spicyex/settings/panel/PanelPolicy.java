@@ -22,7 +22,9 @@ public final class PanelPolicy {
     /** Why one option is dimmed; empty means selectable. Locale-resolved, never hardcoded. */
     public static String optionUnavailableReason(Settings.StringSetting setting, String value,
                                                  UiContext context, PanelStrings strings) {
-        if (setting != Settings.LIVE_CARD_SECONDARY_MODE) return "";
+        // Both secondary-text pickers offer the same modes, so they share one requirement rule.
+        if (setting != Settings.LIVE_CARD_SECONDARY_MODE
+                && setting != Settings.AUTO_SECONDARY_TEXT) return "";
         boolean needsTransliteration = "Transliteration".equals(value) || "Both".equals(value);
         boolean needsTranslation = "Translation".equals(value) || "Both".equals(value);
         if (needsTransliteration
@@ -77,6 +79,7 @@ public final class PanelPolicy {
                 || setting == Settings.BACKGROUND_STYLE
                 || setting == Settings.ANIMATION_STYLE
                 || setting == Settings.LIVE_CARD_ANIMATION
+                || setting == Settings.LIVE_CARD_TAP_MODE
                 || setting == Settings.LYRICS_TEXT_SIZE
                 || setting == Settings.LINE_SPACING
                 || setting == Settings.LIVE_CARD_TEXT_SIZE

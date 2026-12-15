@@ -29,10 +29,8 @@ public final class Motion {
     public static final int FAST = 90;
     public static final int BASE = 200;
     public static final int EXIT = 160;
-    public static final int SLOW = 260;
     public static final int REVEAL = 150;
     public static final int SWAP = 240;
-    public static final int BACKDROP = 600;
 
     /** Transition feel labels, from {@code Settings.TRANSITION_FEEL}'s declared order. */
     public static final String FEEL_INSTANT = TransitionFeel.INSTANT.storedLabel();
@@ -164,15 +162,6 @@ public final class Motion {
         Exit exit = new Exit(view, liveness, continuation);
         EXITS.put(view, exit);
         exit.start();
-    }
-
-    /** Press feedback on small controls, matching NativeIconButtons' scale language. */
-    public static void pressScale(View view) {
-        view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(FAST).start();
-    }
-
-    public static void releasePress(View view) {
-        view.animate().scaleX(1f).scaleY(1f).setDuration(2 * FAST).start();
     }
 
     /** Supplies true only when the owning surface should run follow-up UI work. */

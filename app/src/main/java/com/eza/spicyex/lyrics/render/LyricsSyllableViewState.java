@@ -8,12 +8,9 @@ import android.view.ViewGroup;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /** Registers renderer-owned mounted views for one syllable/word segment. */
 public final class LyricsSyllableViewState {
-    private static final Map<SyllableSegment, SyllableRenderState> STATES = new WeakHashMap<>();
 
     private LyricsSyllableViewState() {
     }
@@ -26,15 +23,21 @@ public final class LyricsSyllableViewState {
      */
     public static void syncSegmentMotion(SyllableSegment segment, boolean enabled) {
         if (segment == null) return;
-        SyllableRenderState state = state(segment);
-        if (state.appleMotion == enabled) return;
-        state.appleMotion = enabled;
-        state.scaleSpring = null;
-        state.ySpring = null;
-        state.glowSpring = null;
-        state.localScaleSpring = null;
-        state.localYSpring = null;
-        for (AnimatedLetterState letter : state.letters) {
+        SyllableRenderState existing = existingState(segment);
+        if (existing == null) {
+            if (!enabled) return;
+            SyllableRenderState created = state(segment);
+            created.appleMotion = true;
+            return;
+        }
+        if (existing.appleMotion == enabled) return;
+        existing.appleMotion = enabled;
+        existing.scaleSpring = null;
+        existing.ySpring = null;
+        existing.glowSpring = null;
+        existing.localScaleSpring = null;
+        existing.localYSpring = null;
+        for (AnimatedLetterState letter : existing.letters) {
             if (letter == null) continue;
             letter.appleMotion = enabled;
             letter.scaleSpring = null;
@@ -193,15 +196,36 @@ public final class LyricsSyllableViewState {
     }
 
     public static boolean isWordAttached(SyllableSegment segment) {
-        return segment != null
-                && state(segment).view != null
-                && state(segment).view.isAttachedToWindow();
+        SyllableRenderState st = existingState(segment);
+        return st != null && st.view != null && st.view.isAttachedToWindow();
     }
 
     public static boolean isMotionAttached(SyllableSegment segment) {
-        View motion = motionView(segment);
-        return segment != null && state(segment).motionOwner
-                && motion != null && motion.isAttachedToWindow();
+        SyllableRenderState st = existingState(segment);
+        if (st == null || !st.motionOwner) return false;
+        View motion = st.motionView != null ? st.motionView : st.view;
+        return motion != null && motion.isAttachedToWindow();
+    }
+
+    static LyricEmphasis.Params cachedLetterEmphasis(SyllableSegment segment, boolean lastWord) {
+        if (segment == null) return null;
+        SyllableRenderState st = state(segment);
+        if (st.emphasisCached
+                && st.emphasisStartMs == segment.startMs
+                && st.emphasisEndMs == segment.endMs
+                && st.emphasisLastWord == lastWord
+                && st.emphasisText == segment.text) {
+            return st.cachedEmphasis;
+        }
+        LyricEmphasis.Params params = LyricEmphasis.forWord(
+                segment.text, segment.startMs, segment.endMs, lastWord);
+        st.emphasisCached = true;
+        st.emphasisText = segment.text;
+        st.emphasisStartMs = segment.startMs;
+        st.emphasisEndMs = segment.endMs;
+        st.emphasisLastWord = lastWord;
+        st.cachedEmphasis = params;
+        return params;
     }
 
     public static float stepWordScale(SyllableSegment segment, float targetScale, float deltaSeconds) {
@@ -702,12 +726,17 @@ public final class LyricsSyllableViewState {
         if (state.localYSpring != null) state.localYSpring.snap(y);
     }
 
+    private static SyllableRenderState existingState(SyllableSegment segment) {
+        if (segment == null) return null;
+        Object raw = segment.renderState;
+        return raw instanceof SyllableRenderState ? (SyllableRenderState) raw : null;
+    }
+
     private static SyllableRenderState state(SyllableSegment segment) {
-        SyllableRenderState state = STATES.get(segment);
-        if (state == null) {
-            state = new SyllableRenderState();
-            STATES.put(segment, state);
-        }
+        Object raw = segment.renderState;
+        if (raw instanceof SyllableRenderState) return (SyllableRenderState) raw;
+        SyllableRenderState state = new SyllableRenderState();
+        segment.renderState = state;
         return state;
     }
 

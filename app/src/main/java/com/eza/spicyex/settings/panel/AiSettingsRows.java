@@ -4,11 +4,16 @@ import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SettingsStore;
 
 import android.content.Context;
+import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+
+import androidx.swiperefreshlayout.widget.CircularProgressDrawable;
 import com.eza.spicyex.settings.AiCredentialStore;
 import com.eza.spicyex.lyrics.ai.AiEndpoint;
 import com.eza.spicyex.lyrics.ai.AiGeminiProvider;
@@ -127,12 +132,15 @@ public final class AiSettingsRows {
                 v -> promptForKey(), keyActions.toArray(new IconAction[0]));
 
         String model = settings.modelName();
+        // Testing needs a complete setup; offering it earlier only yields "Complete AI setup first".
+        IconAction test = isReady()
+                ? icon(ActionIconDrawable.Kind.TEST,
+                        "settings_ai_action_test_model", "Test selected model",
+                        v -> testModel(v))
+                : null;
         host.selector(content, host.string("settings_ai_model", "Model"),
                 model.isEmpty() ? host.string("settings_ai_model_absent", "Not chosen") : model,
-                v -> chooseModel(v),
-                icon(ActionIconDrawable.Kind.TEST,
-                        "settings_ai_action_test_model", "Test selected model",
-                        v -> testModel()));
+                v -> chooseModel(v), test);
     }
 
     /**
@@ -179,16 +187,23 @@ public final class AiSettingsRows {
      */
     private void promptForKey() {
         PanelDialog dialog = new PanelDialog(context,
-                host.string("settings_ai_api_key", "API key"));
+                host.string("settings_ai_api_key", "API key"))
+                .secure();
         final EditText field = dialog.field(true, "");
-        dialog.primary(host.string("settings_ai_save", "Save"), () -> {
+        if (keyRow.hasCredential()) {
+            field.setHint(keyRow.displayed());
+        }
+        // A rejected key keeps the dialog and the typed text, so it can be corrected in place.
+        dialog.primaryButton(host.string("settings_ai_save", "Save"), null).setOnClickListener(v -> {
             boolean saved = settings.credentials()
                     .save(settings.credentialScope(), field.getText().toString().trim());
-            if (saved) AiModelLiveState.invalidate();
-            toast(saved
-                    ? host.string("settings_ai_key_saved", "API key saved")
-                    : host.string("settings_ai_key_rejected", "Key not saved"));
-            host.rebuild();
+            if (!saved) {
+                toast(host.string("settings_ai_key_rejected", "Key not saved"));
+                return;
+            }
+            AiModelLiveState.invalidate();
+            toast(host.string("settings_ai_key_saved", "API key saved"));
+            dialog.dismissThen(host::rebuild);
         });
         dialog.secondary(host.string("settings_ai_cancel", "Cancel"), null);
         dialog.show();
@@ -211,14 +226,15 @@ public final class AiSettingsRows {
         PanelDialog dialog = new PanelDialog(context,
                 host.string("settings_ai_endpoint", "Endpoint"));
         final EditText field = dialog.field(false, settings.endpoint());
-        dialog.primary(host.string("settings_ai_save", "Save"), () -> {
+        // An invalid URL keeps the dialog and the typed text, so it can be corrected in place.
+        dialog.primaryButton(host.string("settings_ai_save", "Save"), null).setOnClickListener(v -> {
             AiEndpoint.Validated validated = AiEndpoint.validate(field.getText().toString());
             if (!validated.ok()) {
                 toast(endpointProblem(validated.problem));
                 return;
             }
             writer.put(Settings.AI_ENDPOINT, validated.normalized);
-            host.rebuild();
+            dialog.dismissThen(host::rebuild);
         });
         dialog.secondary(host.string("settings_ai_cancel", "Cancel"), null);
         dialog.show();
@@ -256,7 +272,7 @@ public final class AiSettingsRows {
                     settings.setModelName(name);
                     host.rebuild();
                 });
-        picker.status(host.string("settings_ai_checking", "Checking…"));
+        picker.status(host.string("settings_ai_checking", "Checking…"), true);
         final Handler handler = new Handler(context.getMainLooper());
         // Backstop only: paged discovery on a slow link (dead-route fallback plus several
         // model-list pages) legitimately exceeds 30s. The transport enforces its own ceiling;
@@ -310,19 +326,22 @@ public final class AiSettingsRows {
         picker.models(models);
     }
 
-    private void testModel() {
+    private void testModel(View trigger) {
         final AiModelLiveState.Attempt attempt = AiModelLiveState.begin(settings, true);
         if (attempt == null) {
             toast(host.string("settings_ai_not_ready", "Complete AI setup first"));
             return;
         }
-        toast(host.string("settings_ai_testing_model", "Testing selected model…"));
+        final ImageView button = trigger instanceof ImageView ? (ImageView) trigger : null;
+        final Drawable originalIcon = button == null ? null : button.getDrawable();
+        final CircularProgressDrawable spinner = startButtonSpinner(button);
         final Handler handler = new Handler(context.getMainLooper());
         new Thread(() -> {
             try {
                 AiModelProbe.Result result = AiModelProbe.probe(
                         attempt.snapshot.provider, attempt.snapshot.config, null);
                 handler.post(() -> {
+                    stopButtonSpinner(button, spinner, originalIcon);
                     if (!AiModelLiveState.finish(settings, attempt, result)) return;
                     if (result.ok) {
                         toast(host.string("settings_ai_model_ready", "Model ready"));
@@ -337,6 +356,7 @@ public final class AiSettingsRows {
                 XpLog.log("[SpotifyPlusAiSettings] model probe failed: "
                         + AiRuntimeFailureLog.describe(failure));
                 handler.post(() -> {
+                    stopButtonSpinner(button, spinner, originalIcon);
                     if (!AiModelLiveState.finish(settings, attempt, null)) return;
                     toast(host.string("settings_ai_runtime_unavailable",
                             "AI runtime unavailable"));
@@ -344,6 +364,29 @@ public final class AiSettingsRows {
                 });
             }
         }, "ai-model-probe").start();
+    }
+
+    private CircularProgressDrawable startButtonSpinner(ImageView button) {
+        if (button == null) return null;
+        float density = context.getResources().getDisplayMetrics().density;
+        CircularProgressDrawable spinner = new CircularProgressDrawable(context);
+        spinner.setStyle(CircularProgressDrawable.DEFAULT);
+        spinner.setColorSchemeColors(PanelStyle.COL_ACCENT);
+        spinner.setStrokeCap(Paint.Cap.ROUND);
+        spinner.setStrokeWidth(Math.max(2f, 2f * density));
+        spinner.setCenterRadius(Math.max(5f, 6.5f * density));
+        button.setEnabled(false);
+        button.setImageDrawable(spinner);
+        spinner.start();
+        return spinner;
+    }
+
+    private static void stopButtonSpinner(ImageView button, CircularProgressDrawable spinner,
+                                          Drawable originalIcon) {
+        if (spinner != null) spinner.stop();
+        if (button == null) return;
+        button.setEnabled(true);
+        if (originalIcon != null) button.setImageDrawable(originalIcon);
     }
 
     /** Failure text from the typed kind only — never a provider body, which can echo the request. */

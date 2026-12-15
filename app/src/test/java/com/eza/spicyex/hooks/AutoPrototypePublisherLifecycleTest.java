@@ -4,6 +4,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 import com.eza.spicyex.Settings;
+import com.eza.spicyex.SpotifyTrack;
+import com.eza.spicyex.lyrics.LyricsDocument;
+import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.auto.AutoPrototypeClient;
 import com.eza.spicyex.auto.IAutoPrototype;
@@ -92,6 +95,47 @@ public class AutoPrototypePublisherLifecycleTest {
         new SettingsStore(f.context).put(Settings.AUTO_ENABLED, false);
         assertTrue(f.context.receivers.isEmpty());
         f.assertDormant();
+    }
+
+    @Test public void syncOffsetShiftsPublishedPositionAndRowLookupAndRepublishesOnChange() throws Exception {
+        Fixture f = new Fixture(true);
+        SettingsStore store = new SettingsStore(f.context);
+        store.put(Settings.SYNC_OFFSET_MS, 2000);
+        f.connect();
+        f.worker.tick();
+
+        LyricsDocument doc = new LyricsDocument();
+        doc.type = "Line";
+        doc.durationMs = 10000L;
+        LyricsLine first = new LyricsLine();
+        first.text = "First line";
+        first.startMs = 0L;
+        first.endMs = 1500L;
+        LyricsLine second = new LyricsLine();
+        second.text = "Second line";
+        second.startMs = 1500L;
+        second.endMs = 4000L;
+        doc.lines.add(first);
+        doc.lines.add(second);
+
+        SpotifyTrack track = new SpotifyTrack("Song", "Artist", "Album", "spotify:track:sync1",
+                500L, "", 1000L, "", 10000L, false);
+        LyricsSessionManager.Snapshot snap = new LyricsSessionManager.Snapshot(
+                track, track.uri, 1, "ready", true, 500L, 1000L, 1.0);
+        f.publisher.onSessionChanged(snap);
+        f.publisher.onDocumentChanged(snap, doc);
+
+        Bundle published = (Bundle) get(f.publisher, "latest");
+        assertNotNull(published);
+        assertEquals(2500L, published.getLong("positionMs"));
+        assertEquals("Second line", published.getString("line"));
+
+        // Updating SYNC_OFFSET_MS dynamically republishes with the new clamped offset.
+        store.put(Settings.SYNC_OFFSET_MS, -1500);
+        Bundle updated = (Bundle) get(f.publisher, "latest");
+        assertNotNull(updated);
+        assertEquals(0L, updated.getLong("positionMs"));
+        assertEquals("First line", updated.getString("line"));
     }
 
     private static final class Fixture {

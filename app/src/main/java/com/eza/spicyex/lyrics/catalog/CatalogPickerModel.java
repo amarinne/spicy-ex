@@ -180,7 +180,8 @@ public final class CatalogPickerModel {
         if (status == null || status == ProviderStatus.NOT_CHECKED) return "Tap to check";
         switch (status) {
             case AVAILABLE:
-                return "Tap to check";
+                // A source that already answered without a stored candidate is not unchecked.
+                return "Found · tap to retry";
             case NOT_FOUND:
                 return "Not found · tap to retry";
             case TRANSIENT_ERROR:

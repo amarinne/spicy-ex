@@ -78,13 +78,14 @@ public final class AndroidAutoPrototype {
     private static Object backgroundOpacity;
     private static long backgroundFadeStarted, backgroundFades;
     private static String backgroundFadeSamples = "";
+    private static final long FRAME_INTERVAL_MS = 32L;
     private static final Runnable backgroundFrame = new Runnable() {
         @Override public void run() {
             if (backgroundFadeStarted == 0) return;
             backgroundAlpha = Math.max(0f, 1f - (android.os.SystemClock.elapsedRealtime() - backgroundFadeStarted)
                     / (float) Math.max(300, com.eza.spicyex.ui.Motion.dur(300)));
             writeBackgroundOpacity();
-            if (backgroundAlpha > 0f) main.postDelayed(this, 32);
+            if (backgroundAlpha > 0f) main.postDelayed(this, FRAME_INTERVAL_MS);
             else backgroundFadeStarted = 0;
         }
     };
@@ -589,7 +590,7 @@ public final class AndroidAutoPrototype {
     static void playerDrawn() {
         if (backgroundFadeStarted != -1 || backgroundOpacity == null) return;
         backgroundFadeStarted = android.os.SystemClock.elapsedRealtime();
-        main.postDelayed(backgroundFrame, 32);
+        main.postDelayed(backgroundFrame, FRAME_INTERVAL_MS);
     }
 
     private interface Function { Object call(Object[] args) throws Throwable; }
@@ -763,7 +764,7 @@ public final class AndroidAutoPrototype {
                 wantsLyrics(), valid, com.eza.spicyex.ui.Motion.animationsEnabled() && symbols.graphicsLayer != null, now);
         nativeAlpha = artworkRelease.nativeAlpha(now);
         main.removeCallbacks(releaseFrame);
-        if (artworkRelease.running()) main.postDelayed(releaseFrame, 32);
+        if (artworkRelease.running()) main.postDelayed(releaseFrame, FRAME_INTERVAL_MS);
         boolean active = ready(), weather = weatherVisible(), fullActive = fullReady(), playerActive = surfaceReady("player");
         if (active && spotify && connectionWeatherEmissions == 0) {
             if (weatherReadySinceMs == 0) weatherReadySinceMs = now;

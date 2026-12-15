@@ -61,6 +61,9 @@ public final class SourceOrderEditor {
         /** Currently playing track, or null when the hook cannot see one. */
         com.eza.spicyex.SpotifyTrack currentTrack();
 
+        /** True when a song is playing and the lyrics manager can open for it. */
+        boolean canManageCurrentTrackLyrics();
+
         /** Opens the lyrics manager scoped to the current song. */
         void manageCurrentTrackLyrics();
     }
@@ -115,8 +118,7 @@ public final class SourceOrderEditor {
         LinearLayout row = style.newRow(content);
         TextView value = style.titleColumn(row, strings.setting(Settings.LYRICS_SOURCE_OVERRIDE), summary);
         value.setTextColor(PanelStyle.COL_ACCENT);
-        row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
-                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+        row.addView(style.trailingChevron(), style.trailingParams());
         row.setOnClickListener(v -> showDialog());
     }
 
@@ -140,9 +142,20 @@ public final class SourceOrderEditor {
         LinearLayout row = style.newRow(content);
         TextView value = style.titleColumn(row,
                 strings.get("settings_source_track_title", "Current song lyrics"), subtitle);
+        boolean available;
+        try {
+            available = host.canManageCurrentTrackLyrics();
+        } catch (Throwable ignored) {
+            available = false;
+        }
+        // Without a playing song the row is a dimmed status, not an action that does nothing.
+        if (!available) {
+            row.setEnabled(false);
+            row.setAlpha(0.48f);
+            return;
+        }
         value.setTextColor(PanelStyle.COL_ACCENT);
-        row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
-                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+        row.addView(style.trailingChevron(), style.trailingParams());
         row.setOnClickListener(v -> {
             try {
                 host.manageCurrentTrackLyrics();
@@ -235,6 +248,8 @@ public final class SourceOrderEditor {
             grips.add(grip);
             row.addView(grip, new LinearLayout.LayoutParams(style.dp(40), style.dp(40)));
             attachSourceDrag(grip, row, list, order);
+            // The whole row flips its switch; the grip keeps its own touch handling for drags.
+            row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked(), true));
             list.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }

@@ -1,7 +1,5 @@
 package com.eza.spicyex.lyrics.ai;
 
-import com.eza.spicyex.lyrics.session.LayerKind;
-
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -11,6 +9,8 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 import com.eza.spicyex.Diagnostics;
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
+import com.eza.spicyex.lyrics.session.LayerKind;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -234,7 +234,7 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
     }
 
     AIPaidArtifactCache.Write put(String key, String layer, byte[] value,
-                                  AIPaidArtifactCache.Reservation reservation,
+                                  Reservation.Claim claim,
                                   AIPaidArtifactCache.Read read, long maxBytes) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
@@ -242,7 +242,7 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
             if (isRevoked(db, key, layer, read)) {
                 return AIPaidArtifactCache.Write.rejected("run-revoked");
             }
-            long reserved = matchingReservationBytes(db, key, reservation);
+            long reserved = matchingReservationBytes(db, key, claim);
             long target = Math.max(value.length, reserved);
             long other = footprintExcluding(db, key);
             String rejection = AIPaidArtifactCache.admissionReason(other, target, maxBytes);
@@ -258,33 +258,29 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
         }
     }
 
-    AIPaidArtifactCache.Reservation reserve(String key, String layer, long maxRecordBytes,
-                                             AIPaidArtifactCache.Reservation current,
-                                             AIPaidArtifactCache.Read read, long maxBytes) {
+    Reservation reserve(String key, String layer, long maxRecordBytes,
+                        Reservation.Claim current, AIPaidArtifactCache.Read read, long maxBytes) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             if (isRevoked(db, key, layer, read)) {
-                return AIPaidArtifactCache.Reservation.rejected(
-                        AIPaidArtifactCache.Reservation.Status.UNAVAILABLE, "run-revoked");
+                return Reservation.UNAVAILABLE;
             }
             long now = System.currentTimeMillis();
             db.delete(TABLE_RESERVATIONS, "touched_at_ms < ?",
                     new String[]{String.valueOf(now - STALE_RESERVATION_MS)});
             ReservationRow held = reservationForKey(db, key);
             if (held != null && (current == null || !held.token.equals(current.token))) {
-                return AIPaidArtifactCache.Reservation.rejected(
-                        AIPaidArtifactCache.Reservation.Status.BUSY, "storage-busy");
+                return Reservation.UNAVAILABLE;
             }
             long actual = entryBytes(db, key);
             long requested = Math.max(actual, Math.max(0L, maxRecordBytes));
             long other = footprintExcluding(db, key);
             String rejection = AIPaidArtifactCache.admissionReason(other, requested, maxBytes);
             if (!rejection.isEmpty()) {
-                return AIPaidArtifactCache.Reservation.rejected(
-                        AIPaidArtifactCache.Reservation.Status.FULL, rejection);
+                return Reservation.FULL;
             }
-            String token = current != null && current.accepted()
+            String token = current != null
                     ? current.token : java.util.UUID.randomUUID().toString();
             ContentValues values = new ContentValues();
             values.put("token", token);
@@ -297,21 +293,20 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
                 throw new IllegalStateException("reservation insert failed");
             }
             db.setTransactionSuccessful();
-            return AIPaidArtifactCache.Reservation.admitted(token, key);
+            return new Reservation.Claim(token, key);
         } catch (Throwable failure) {
             Diagnostics.warn("AIPaidArtifactDatabase", "reserve", failure);
-            return AIPaidArtifactCache.Reservation.rejected(
-                    AIPaidArtifactCache.Reservation.Status.UNAVAILABLE, "storage-unavailable");
+            return Reservation.UNAVAILABLE;
         } finally {
             db.endTransaction();
         }
     }
 
-    void release(AIPaidArtifactCache.Reservation reservation) {
-        if (reservation == null || !reservation.accepted()) return;
+    void release(Reservation.Claim claim) {
+        if (claim == null) return;
         try {
             getWritableDatabase().delete(TABLE_RESERVATIONS, "token = ? AND entry_key = ?",
-                    new String[]{reservation.token, reservation.entryKey});
+                    new String[]{claim.token, claim.entryKey});
         } catch (Throwable failure) {
             Diagnostics.warn("AIPaidArtifactDatabase", "release", failure);
         }
@@ -501,12 +496,12 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
     }
 
     private static long matchingReservationBytes(SQLiteDatabase db, String key,
-                                                  AIPaidArtifactCache.Reservation reservation) {
-        if (reservation == null || !reservation.accepted()) return 0L;
+                                                  Reservation.Claim claim) {
+        if (claim == null) return 0L;
         return DatabaseUtils.longForQuery(db,
                 "SELECT COALESCE(MAX(reserved_bytes), 0) FROM " + TABLE_RESERVATIONS
                         + " WHERE entry_key = ? AND token = ?",
-                new String[]{key, reservation.token});
+                new String[]{key, claim.token});
     }
 
     private static ReservationRow reservationForKey(SQLiteDatabase db, String key) {

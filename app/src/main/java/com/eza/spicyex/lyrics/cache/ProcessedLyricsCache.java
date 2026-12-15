@@ -40,7 +40,7 @@ import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 import static com.eza.spicyex.lyrics.LyricUtils.safe;
 import com.eza.spicyex.lyrics.Json;
-import com.eza.spicyex.lyrics.LyricUtils;
+import com.eza.spicyex.lyrics.LyricsDisplayMode;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 
@@ -117,6 +117,10 @@ public final class ProcessedLyricsCache {
     public static Applied applySound(Context context, LyricsDocument doc, CanonicalBase base,
                                      String soundConfigId) {
         JsonObject record = read(context, true, base, soundConfigId);
+        return applySoundRecord(doc, base, record);
+    }
+
+    static Applied applySoundRecord(LyricsDocument doc, CanonicalBase base, JsonObject record) {
         if (record == null) return Applied.NONE;
         JsonObject rows = Json.optObject(record, "rows");
         if (rows == null) return Applied.NONE;
@@ -133,34 +137,42 @@ public final class ProcessedLyricsCache {
         return new Applied(applied > 0, Json.optBoolean(record, false, "complete"), applied);
     }
 
+    static JsonObject buildSoundRecord(LyricsDocument doc, CanonicalBase base,
+                                       String soundConfigId, boolean complete) {
+        if (doc == null || base == null || base.isEmpty()) return null;
+        JsonObject rows = new JsonObject();
+        for (CanonicalRow row : base.rows) {
+            LyricsLine line = lineFor(doc, row);
+            if (line == null) continue;
+            boolean hasPlan = line.readingRenderPlan != null;
+            boolean hasLegacy = !isBlank(line.romanizedText);
+            boolean hasReading = line.japaneseReading != null;
+            if (!hasPlan && !hasLegacy && !hasReading && isBlank(line.chineseMode)) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("text", safe(line.text));
+            // A valid plan owns displayed reading text. Write legacy romaji only when no plan
+            // exists, so restore cannot combine two independently-derived projections.
+            if (!hasPlan && hasLegacy) item.addProperty("romanizedText", line.romanizedText);
+            if (!isBlank(line.chineseMode)) {
+                item.addProperty("chineseMode", normalizeChineseMode(line.chineseMode));
+            }
+            if (hasReading) item.add("JapaneseReading", japaneseReadingToJson(line.japaneseReading));
+            if (hasPlan) item.add("readingRenderPlan", renderPlanToJson(line.readingRenderPlan));
+            rows.add(row.rowId, item);
+        }
+        if (rows.size() == 0) return null;
+        JsonObject record = newRecord("SOUND", base, soundConfigId, complete);
+        record.add("rows", rows);
+        return record;
+    }
+
     public static boolean saveSound(Context context, LyricsDocument doc, CanonicalBase base,
                                     String soundConfigId, boolean complete) {
         if (context == null || doc == null || base == null || base.isEmpty()) return false;
         if (base.fetchSource.startsWith("spicy_org")) return false;
         try {
-            JsonObject rows = new JsonObject();
-            for (CanonicalRow row : base.rows) {
-                LyricsLine line = lineFor(doc, row);
-                if (line == null) continue;
-                boolean hasPlan = line.readingRenderPlan != null;
-                boolean hasLegacy = !isBlank(line.romanizedText);
-                boolean hasReading = line.japaneseReading != null;
-                if (!hasPlan && !hasLegacy && !hasReading && isBlank(line.chineseMode)) continue;
-                JsonObject item = new JsonObject();
-                item.addProperty("text", safe(line.text));
-                // A valid plan owns displayed reading text. Write legacy romaji only when no plan
-                // exists, so restore cannot combine two independently-derived projections.
-                if (!hasPlan && hasLegacy) item.addProperty("romanizedText", line.romanizedText);
-                if (!isBlank(line.chineseMode)) {
-                    item.addProperty("chineseMode", normalizeChineseMode(line.chineseMode));
-                }
-                if (hasReading) item.add("JapaneseReading", japaneseReadingToJson(line.japaneseReading));
-                if (hasPlan) item.add("readingRenderPlan", renderPlanToJson(line.readingRenderPlan));
-                rows.add(row.rowId, item);
-            }
-            if (rows.size() == 0) return false;
-            JsonObject record = newRecord("SOUND", base, soundConfigId, complete);
-            record.add("rows", rows);
+            JsonObject record = buildSoundRecord(doc, base, soundConfigId, complete);
+            if (record == null) return false;
             return LyricCaches.putSoundArtifact(context,
                     LyricCaches.soundArtifactKey(base.digest, soundConfigId), record.toString());
         } catch (Throwable t) {
@@ -609,9 +621,8 @@ public final class ProcessedLyricsCache {
         return reading == null || isBlank(reading.romaji) || safe(reading.romaji).equals(safe(plan.joinedDisplayText));
     }
 
-    private static String normalizeChineseMode(String mode) {
-        if ("jyutping".equalsIgnoreCase(mode) || "cantonese".equalsIgnoreCase(mode)) return SpotifyPlusConfig.CHINESE_MODE_JYUTPING;
-        return SpotifyPlusConfig.CHINESE_MODE_PINYIN;
+    static String normalizeChineseMode(String mode) {
+        return LyricsDisplayMode.normalizeChineseMode(mode);
     }
 
 }

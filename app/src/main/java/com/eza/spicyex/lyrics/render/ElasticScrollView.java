@@ -71,11 +71,22 @@ public class ElasticScrollView extends ScrollView {
      * crosses - and costs nothing when both are 0.
      */
     public void setEdgeFade(int topPx, int bottomPx) {
-        topPx = Math.max(0, topPx);
-        bottomPx = Math.max(0, bottomPx);
-        if (topPx == edgeFadeTop && bottomPx == edgeFadeBottom) return;
-        edgeFadeTop = topPx;
-        edgeFadeBottom = bottomPx;
+        setEdgeFade(0, topPx, bottomPx);
+    }
+
+    /**
+     * Variant that first clears {@code topClearPx} pixels at the very top to full transparency
+     * (e.g. behind a visible system status bar) before starting the soft top fade ramp.
+     */
+    public void setEdgeFade(int topClearPx, int topFadePx, int bottomFadePx) {
+        topClearPx = Math.max(0, topClearPx);
+        topFadePx = Math.max(0, topFadePx);
+        bottomFadePx = Math.max(0, bottomFadePx);
+        if (topClearPx == edgeFadeTopClear && topFadePx == edgeFadeTop
+                && bottomFadePx == edgeFadeBottom) return;
+        edgeFadeTopClear = topClearPx;
+        edgeFadeTop = topFadePx;
+        edgeFadeBottom = bottomFadePx;
         invalidate();
     }
 
@@ -178,8 +189,10 @@ public class ElasticScrollView extends ScrollView {
                 content -> ElasticScrollView.super.draw(content));
     }
 
+    private int edgeFadeTopClear;
     private int edgeFadeTop;
     private int edgeFadeBottom;
+    private android.graphics.Paint edgeClearPaint;
     private android.graphics.Paint edgeFadePaint;
     private android.graphics.LinearGradient edgeFadeShader;
     private final android.graphics.Matrix edgeFadeMatrix = new android.graphics.Matrix();
@@ -190,18 +203,23 @@ public class ElasticScrollView extends ScrollView {
         int h = getHeight();
         boolean blur = (backdropTop > 0 || backdropBottom > 0) && w > 0 && h > 0
                 && canvas.isHardwareAccelerated();
-        if (blur && edgeFadeTop <= 0 && edgeFadeBottom <= 0) {
+        boolean hasEdgeFade = edgeFadeTopClear > 0 || edgeFadeTop > 0 || edgeFadeBottom > 0;
+        if (blur && !hasEdgeFade) {
             drawWithBackdropBlur(canvas, w, h, getScrollY());
             return;
         }
-        if ((edgeFadeTop <= 0 && edgeFadeBottom <= 0) || w <= 0 || h <= 0) {
+        if (!hasEdgeFade || w <= 0 || h <= 0) {
             super.draw(canvas);
             return;
         }
         if (edgeFadePaint == null) {
+            android.graphics.PorterDuffXfermode dstOut = new android.graphics.PorterDuffXfermode(
+                    android.graphics.PorterDuff.Mode.DST_OUT);
+            edgeClearPaint = new android.graphics.Paint();
+            edgeClearPaint.setColor(0xFF000000);
+            edgeClearPaint.setXfermode(dstOut);
             edgeFadePaint = new android.graphics.Paint();
-            edgeFadePaint.setXfermode(new android.graphics.PorterDuffXfermode(
-                    android.graphics.PorterDuff.Mode.DST_OUT));
+            edgeFadePaint.setXfermode(dstOut);
             // A unit-length ramp, stretched to the current length by the shader matrix. Eased
             // rather than linear: the line thins out gently first and only vanishes right at
             // the edge, which reads softer than an even fade.
@@ -215,11 +233,16 @@ public class ElasticScrollView extends ScrollView {
         int save = canvas.saveLayer(0, top, w, top + h, null);
         if (blur) drawWithBackdropBlur(canvas, w, h, top);
         else super.draw(canvas);
+        int topClear = Math.min(h, edgeFadeTopClear);
+        if (topClear > 0) {
+            canvas.drawRect(0, top, w, top + topClear, edgeClearPaint);
+        }
         if (edgeFadeTop > 0) {
+            int fadeStart = top + topClear;
             edgeFadeMatrix.setScale(1f, edgeFadeTop);
-            edgeFadeMatrix.postTranslate(0f, top);
+            edgeFadeMatrix.postTranslate(0f, fadeStart);
             edgeFadeShader.setLocalMatrix(edgeFadeMatrix);
-            canvas.drawRect(0, top, w, top + edgeFadeTop, edgeFadePaint);
+            canvas.drawRect(0, fadeStart, w, fadeStart + edgeFadeTop, edgeFadePaint);
         }
         if (edgeFadeBottom > 0) {
             // The same ramp flipped, its edge at the bottom.

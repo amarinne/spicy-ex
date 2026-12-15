@@ -27,7 +27,7 @@ final class DemoLyricsContent {
 
     /** Sentinel URI/imageId: never matches a real {@code SpotifyArtworkCache} entry. */
     static SpotifyTrack demoTrack() {
-        return new SpotifyTrack("Layout Preview", "SpicyEx", "Demo",
+        return new SpotifyTrack("Layout Preview", "Spicy EX", "Demo",
                 "spotify:track:spicyexlayoutpreviewdemo00", 45_000L, "#1ED760",
                 SystemClock.elapsedRealtime(), "spotify:image:spicyexlayoutpreviewdemo00",
                 180_000L, false);
@@ -69,7 +69,7 @@ final class DemoLyricsContent {
         // syllable/word-highlight one above - is still represented in the demo.
         addLine(doc, 33_000, 36_000, "Yeah (demo)");
         addSyllableLine(doc, 40_000, 43_000, "One", "more", "(line)", "to", "check", "spacing");
-        addLine(doc, 43_000, 46_000, "Thanks! (SpicyEx)");
+        addLine(doc, 43_000, 46_000, "Thanks! (Spicy EX)");
         return doc;
     }
 

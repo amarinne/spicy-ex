@@ -460,16 +460,34 @@ final class NativeSpicyShellView extends FrameLayout {
                 ? pipScreenHeightPx : getResources().getDisplayMetrics().heightPixels;
     }
 
+    private boolean chromeHeldForAiPending;
+
+    private boolean isAiRequestInFlight() {
+        boolean romanAiPending = romanToggle != null
+                && soundAiFeedback.isPending(document != null && document.readingAiPending)
+                && romanToggle.getVisibility() == View.VISIBLE;
+        boolean translationAiPending = translationToggle != null
+                && meaningAiFeedback.isPending(document != null && document.translationAiPending)
+                && translationToggle.getVisibility() == View.VISIBLE;
+        return romanAiPending || translationAiPending;
+    }
+
     private void hideChrome() {
-        // The editor's top-control capture is a real editing target. Never fade its source out
-        // underneath the outline; close() calls revealChrome() after removing the editor, which
-        // resumes the configured timer from a clean baseline.
+        // The editor's top-control capture is a real editing target, and the chip spinners are
+        // the only visible signal during an in-flight AI request. Never fade chrome out under
+        // either; close() or AI completion calls revealChrome() to resume the configured timer.
         boolean editorAttached = findViewWithTag(LyricsLayoutEditController.OVERLAY_TAG) != null;
         if (running && chromeHeader != null
                 && LyricsLayoutEditorRuntimePolicy.chromeAutoHideAllowed(
-                        editorAttached, fullscreenControlsTimeoutSeconds())) {
+                        editorAttached, isAiRequestInFlight(), fullscreenControlsTimeoutSeconds())) {
             chromeRevealAnimating = false;
-            chromeHeader.animate().alpha(0f).setDuration(240L).start();
+            chromeHeader.animate().cancel();
+            if (!com.eza.spicyex.ui.Motion.animationsEnabled()) {
+                chromeHeader.setAlpha(0f);
+            } else {
+                chromeHeader.animate().alpha(0f)
+                        .setDuration(com.eza.spicyex.ui.Motion.dur(240L)).start();
+            }
         }
     }
     private TransliterationShellState readingState;
@@ -486,6 +504,10 @@ final class NativeSpicyShellView extends FrameLayout {
             sessionStatus = snapshot.status;
             if (changed && document == null && "no_lyrics".equals(snapshot.status)) {
                 showError("Lyrics unavailable");
+            } else if (document == null && "loading".equals(snapshot.status)
+                    && snapshot.loadingStage != null && !snapshot.loadingStage.isEmpty()
+                    && emptyStateController != null) {
+                emptyStateController.updateLoadingStage(snapshot.loadingStage);
             }
         }
 
@@ -1261,6 +1283,7 @@ final class NativeSpicyShellView extends FrameLayout {
         applyChromeHeaderPadding();
         lyricsTopInsetPx = Math.max(NativeLyricsUtils.statusBarClearance(activity), cutoutTopPx);
         applyLyricsScrollPadding();
+        applyEdgeRowScale();
         if (trackInfoController != null) trackInfoController.onPreferenceChanged();
     }
 
@@ -1740,25 +1763,36 @@ final class NativeSpicyShellView extends FrameLayout {
         preferences = activity.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE);
         renderConfig = LyricsRenderConfig.read(activity, config, pipTextBoost());
         motion = renderConfig.motion;
-        // Mandarin readings load once from the module's verified data pack. Start the parse on its
-        // own worker when the selected mode can use it; a Chinese line never blocks the main thread
-        // on first use, and an unavailable pack leaves the reading off rather than falling back.
-        if (!"off".equalsIgnoreCase(renderConfig.defaultChineseMode)) {
-            MandarinReadings.warm();
-        }
         // SettingsStore normally attaches this context when the settings panel is opened, but
         // lyrics can be mounted first (or restored from a warm Spotify process). Attach it here as
         // well so post-install model packs are visible to the tokenizer/detector on every entry
         // path, not only after the user has visited Settings.
         com.eza.spicyex.lyrics.language.LanguageModelPack.attachContext(activity);
         com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.attachContext(activity);
+        // Mandarin readings load once from the module's verified data pack. Start the parse on its
+        // own worker only when the selected mode can use it; a Chinese line never blocks the main
+        // thread on first use, and an unavailable pack leaves the reading off rather than falling back.
+        if (MandarinReadings.neededForMode(renderConfig.defaultChineseMode)) {
+            MandarinReadings.warm();
+        }
         autoResumeFollow = config.get(Settings.AUTO_RESUME_FOLLOW);
         slideAnimationEnabled = readSlideEnabled();
         com.eza.spicyex.lyrics.render.FuriganaText.applySettings(
                 config.get(Settings.FURIGANA_BRIGHTNESS), config.get(Settings.FURIGANA_POSITION_PERCENT));
         readingState = TransliterationShellState.read(config);
+        boolean explicitRomanizationChoice = preferences != null
+                && preferences.contains(Settings.NATIVE_SPICY_ROMANIZATION.key);
+        boolean initialShowRomanization = readingState.showRomanization() || !explicitRomanizationChoice;
+        if (initialShowRomanization && !readingState.showRomanization()) {
+            readingState.setShowRomanization(true);
+        }
+        boolean explicitTranslationChoice = preferences != null
+                && preferences.contains(Settings.NATIVE_SPICY_TRANSLATION.key);
+        if (!explicitTranslationChoice && !readingState.showTranslation()) {
+            readingState.setShowTranslation(true);
+        }
         transliterationSession = new LyricsTransliterationSession(
-                readingState.showRomanization(),
+                initialShowRomanization,
                 renderConfig,
                 readingState.japaneseMode(),
                 readingState.chineseMode(),
@@ -2058,6 +2092,7 @@ final class NativeSpicyShellView extends FrameLayout {
                 lyricsTopInsetPx = wanted;
                 applyLyricsScrollPadding();
                 applyChromeHeaderPadding();
+                applyEdgeRowScale();
             }
             int side = computeSafeSideInset(insets);
             if (side != lyricsSideInsetPx) {
@@ -2213,18 +2248,26 @@ final class NativeSpicyShellView extends FrameLayout {
         View layoutEditor = findViewWithTag(LyricsLayoutEditController.OVERLAY_TAG);
         if (layoutEditor != null) layoutEditor.bringToFront();
         chromeHeader.setVisibility(View.VISIBLE);
-        if (chromeHeader.getAlpha() < 0.99f && !chromeRevealAnimating) {
+        if (chromeHeader.getAlpha() < 0.99f && !chromeRevealAnimating
+                && com.eza.spicyex.ui.Motion.animationsEnabled()) {
             chromeRevealAnimating = true;
             chromeHeader.animate().cancel();
-            chromeHeader.animate().alpha(1f).setDuration(100L)
-                    .withEndAction(() -> chromeRevealAnimating = false).start();
+            chromeHeader.animate().alpha(1f)
+                    .setDuration(com.eza.spicyex.ui.Motion.dur(100L))
+                    .setListener(new android.animation.AnimatorListenerAdapter() {
+                        @Override public void onAnimationEnd(android.animation.Animator animation) {
+                            chromeHeader.animate().setListener(null);
+                            chromeRevealAnimating = false;
+                        }
+                    }).start();
         } else {
+            chromeHeader.animate().setListener(null).cancel();
             chromeHeader.setAlpha(1f);
             chromeRevealAnimating = false;
         }
         int timeoutSeconds = fullscreenControlsTimeoutSeconds();
         if (!LyricsLayoutEditorRuntimePolicy.chromeAutoHideAllowed(
-                layoutEditor != null, timeoutSeconds)) return;
+                layoutEditor != null, isAiRequestInFlight(), timeoutSeconds)) return;
         handler.postDelayed(hideChromeRunnable, timeoutSeconds * 1000L);
     }
 
@@ -2467,8 +2510,10 @@ final class NativeSpicyShellView extends FrameLayout {
 
     private boolean showTranslation() {
         if (demoModeActive) return true;
-        return renderConfig != null && renderConfig.translationEnabled
-                && readingState != null && readingState.showTranslation();
+        if (renderConfig == null || !renderConfig.translationEnabled || readingState == null) return false;
+        boolean explicitShellChoice = preferences != null
+                && preferences.contains(Settings.NATIVE_SPICY_TRANSLATION.key);
+        return readingState.showTranslation() || !explicitShellChoice;
     }
 
     private String japaneseReadingMode() {
@@ -3419,7 +3464,14 @@ final class NativeSpicyShellView extends FrameLayout {
         if (s > 0f || edgeFadePx != target) edgeScaleSettling = true;
         if (lyricsScroll instanceof com.eza.spicyex.lyrics.render.ElasticScrollView) {
             int px = Math.round(edgeFadePx);
-            ((com.eza.spicyex.lyrics.render.ElasticScrollView) lyricsScroll).setEdgeFade(px, px);
+            int topClearPx = 0;
+            if (!pipPresentation && !statusBarHiddenByUs) {
+                int scrollTop = lyricsScroll.getTop() + (lyricsFrame == null ? 0 : lyricsFrame.getTop());
+                if (scrollTop < lyricsTopInsetPx) {
+                    topClearPx = Math.max(0, lyricsTopInsetPx - scrollTop);
+                }
+            }
+            ((com.eza.spicyex.lyrics.render.ElasticScrollView) lyricsScroll).setEdgeFade(topClearPx, px, px);
         }
         // Rows keep their own size; only the long-press feedback scales them.
         for (int i = 0; i < mountedRowsHost.getChildCount(); i++) {
@@ -4400,9 +4452,14 @@ final class NativeSpicyShellView extends FrameLayout {
         followState.clearHold();
         boolean ok = host.seekSpotifyTo(target);
         if (ok) {
-            playbackClock.forcePosition(target, host.isPlayerActuallyPlaying());
+            // Tapping a line while paused starts playback from it; the play command is async,
+            // so pass playing=true to the clock instead of reading stale paused state.
+            boolean playing = host.isPlayerActuallyPlaying();
+            if (!playing && host.togglePlayPause()) playing = true;
+            playbackClock.forcePosition(target, playing);
             long lyricTarget = adjustedLyricPositionMs(target);
-            setActiveLine(index, lyricTarget, host.getCurrentTrackSafely(), true);
+            // Animated glide (spring in Apple Music style, smooth scroll otherwise) instead of a hard cut.
+            setActiveLine(index, lyricTarget, host.getCurrentTrackSafely(), false);
             frameRenderer.applySynced(document, rowMountController.mountedIndices(), mountedRowsHost,
                     renderConfig, lyricTarget, index, 1f / 60f, false, 0, Integer.MAX_VALUE);
             XpLog.log(TAG + " seek line index=" + index + " ms=" + target + " lyricMs=" + lyricTarget);
@@ -5196,6 +5253,11 @@ final class NativeSpicyShellView extends FrameLayout {
                 hasAiLayerOutput(com.eza.spicyex.lyrics.session.LayerKind.MEANING)
                         && showTranslation(),
                 romanAiPending, translationAiPending, romanAiFailed, translationAiFailed);
+        boolean aiPending = romanAiPending || translationAiPending;
+        if (aiPending != chromeHeldForAiPending) {
+            chromeHeldForAiPending = aiPending;
+            revealChrome();
+        }
     }
 
     /**
@@ -5339,7 +5401,7 @@ final class NativeSpicyShellView extends FrameLayout {
                 payload.setText(next);
             }
             if (status.isShowing() && isLayerBusy(layer)) {
-                handler.postDelayed(refresh[0], 250L);
+                handler.postDelayed(refresh[0], NativeRuntime.IDLE_FRAME_PROBE_MS);
             }
         };
         status.onDismiss(() -> handler.removeCallbacks(refresh[0]));
@@ -5385,7 +5447,7 @@ final class NativeSpicyShellView extends FrameLayout {
                                       String heading) {
         if (dialog == null || attempt == null || !attempt.isFailure()) return;
         StringBuilder summary = new StringBuilder(heading);
-        if (!attempt.failureToken.isEmpty()) summary.append(" · ").append(attempt.failureToken);
+        if (!attempt.failureToken.isEmpty()) summary.append(" · ").append(aiFailureReason(attempt.failureToken));
         if (attempt.httpStatus > 0) summary.append(" · HTTP ").append(attempt.httpStatus);
         if (!attempt.failureDetail.isEmpty()) summary.append(" · ").append(attempt.failureDetail);
         dialog.paragraph(summary.toString());
@@ -5623,8 +5685,8 @@ final class NativeSpicyShellView extends FrameLayout {
                                        String token) {
         String label = aiLayerLabel(layer);
         if ("delivery_unknown".equals(token)) {
-            return uiFormat("lyrics_ai_delivery_unknown_inline",
-                    "%1$s status unknown. The request may have been billed. Tap to review.", label);
+            return uiText("lyrics_ai_delivery_unknown_inline",
+                    "Request failed. Tap to review.");
         }
         return uiFormat("lyrics_ai_failure_inline", "%1$s failed: %2$s. Tap to retry.",
                 label, aiFailureReason(token));
@@ -5641,8 +5703,8 @@ final class NativeSpicyShellView extends FrameLayout {
             case "protocol_invalid": return uiText("lyrics_ai_failure_protocol", "Invalid provider response");
             case "request_rejected": return uiText("lyrics_ai_failure_request", "Request rejected");
             case "provider_refused": return uiText("lyrics_ai_failure_refused", "Provider refused the request");
-            case "storage_full": return uiText("lyrics_ai_failure_storage_full", "Paid AI storage is full");
-            case "storage_unavailable": return uiText("lyrics_ai_failure_storage_unavailable", "Paid AI storage is unavailable");
+            case "storage_full": return uiText("lyrics_ai_failure_storage_full", "AI storage is full");
+            case "storage_unavailable": return uiText("lyrics_ai_failure_storage_unavailable", "AI storage is unavailable");
             case "truncated": return uiText("lyrics_ai_failure_truncated", "Response truncated");
             case "oversized": return uiText("lyrics_ai_failure_oversized", "Lyrics or response too large");
             case "runtime_unavailable": return uiText("lyrics_ai_failure_runtime", "AI runtime unavailable");
@@ -5656,9 +5718,9 @@ final class NativeSpicyShellView extends FrameLayout {
             return;
         }
         com.eza.spicyex.ui.PanelDialog warning = new com.eza.spicyex.ui.PanelDialog(activity,
-                uiText("lyrics_ai_retry_warning_title", "Retry may duplicate a billed request"));
+                uiText("lyrics_ai_retry_warning_title", "Retry AI request?"));
         warning.paragraph(uiText("lyrics_ai_retry_warning",
-                "The previous request did not confirm delivery. It may already have been billed. Retry only if you accept that risk."));
+                "Request failed. Retry anyway?"));
         warning.primary(uiText("lyrics_ai_retry_anyway", "Retry anyway"),
                 () -> requestAiLayerWithFeedback(layer));
         warning.secondary(uiText("lyrics_ai_cancel", "Cancel"), null);
@@ -5685,7 +5747,7 @@ final class NativeSpicyShellView extends FrameLayout {
         if (!result.started()) {
             android.widget.Toast.makeText(activity,
                     aiRequestRefusalMessage(result, label),
-                    android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.LENGTH_SHORT).show();
             updateToggleVisuals();
             return false;
         }
@@ -5749,14 +5811,14 @@ final class NativeSpicyShellView extends FrameLayout {
         if (outcome == com.eza.spicyex.lyrics.ai.AiRequestFeedbackState.Outcome.FAILED) {
             android.widget.Toast.makeText(activity,
                     aiFailureInlineText(layer, failureToken),
-                    android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.LENGTH_SHORT).show();
         } else if (outcome
                 == com.eza.spicyex.lyrics.ai.AiRequestFeedbackState.Outcome.NO_OUTPUT) {
             android.widget.Toast.makeText(activity,
                     uiFormat("lyrics_ai_request_no_output",
                             "%1$s finished without usable output. Tap for status or retry.",
                             aiLayerLabel(layer)),
-                    android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -6156,11 +6218,21 @@ final class NativeSpicyShellView extends FrameLayout {
     }
 
     private boolean documentHasTranslationCandidate() {
-        if (document == null || document.lines == null) return false;
-        for (LyricsLine line : document.lines) {
+        String target = renderConfig != null && !isBlank(renderConfig.translationTarget)
+                ? renderConfig.translationTarget
+                : Settings.TRANSLATION_TARGET.defaultValue;
+        return hasTranslationCandidate(document, target);
+    }
+
+    static boolean hasTranslationCandidate(LyricsDocument doc, String translationTarget) {
+        if (doc == null || doc.lines == null) return false;
+        String target = isBlank(translationTarget)
+                ? Settings.TRANSLATION_TARGET.defaultValue
+                : translationTarget;
+        for (LyricsLine line : doc.lines) {
             if (line == null || isBlank(line.text) || line.interlude) continue;
             if (!isBlank(com.eza.spicyex.lyrics.SecondaryDisplayText.translation(line.text, line.translatedText))) return true;
-            if (SpicyProcessing.shouldTranslateLine(line.text, document.language, "en",
+            if (SpicyProcessing.shouldTranslateLine(line.text, doc.language, target,
                     line.detection)) return true;
         }
         return false;
@@ -6178,14 +6250,18 @@ final class NativeSpicyShellView extends FrameLayout {
         switch (language) {
             case "ja": romanGlyph.setGlyph("あ"); break;
             case "zh":
-                romanGlyph.setGlyph(SpotifyPlusConfig.CHINESE_MODE_JYUTPING.equals(
-                        LyricsDisplayMode.normalizeChineseMode(romanizationOptions().chineseMode)) ? "粤" : "拼");
+                romanGlyph.setGlyph(chineseChipGlyph(romanizationOptions().chineseMode));
                 break;
             case "ko": romanGlyph.setGlyph("한"); break;
             case "cy": romanGlyph.setGlyph("Я"); break;
             case "el": romanGlyph.setGlyph("Ω"); break;
             default: romanGlyph.setGlyph("A"); break;
         }
+    }
+
+    static String chineseChipGlyph(String chineseMode) {
+        return LyricsDisplayMode.normalizeChineseMode(chineseMode)
+                .startsWith(SpotifyPlusConfig.CHINESE_MODE_JYUTPING) ? "粤" : "拼";
     }
 
     private void onLikeTapped() {
@@ -6261,7 +6337,7 @@ final class NativeSpicyShellView extends FrameLayout {
                 com.eza.spicyex.ui.ActionIconDrawable.likedSongsKind(likedMode.storedLabel());
         // An ad (or any non-song, e.g. a podcast episode) can never be saved - showing the button
         // there just invites a tap that does nothing but pop the "unavailable" toast.
-        if (kind == null || (track != null && !SpotifyCollectionAction.isSong(track))) {
+        if (kind == null || track == null || !SpotifyCollectionAction.isSong(track)) {
             if (likeButton.getVisibility() != View.GONE) {
                 likeButton.setVisibility(View.GONE);
                 chromeLayoutApplied = false;
@@ -6277,8 +6353,8 @@ final class NativeSpicyShellView extends FrameLayout {
             chromeLayoutApplied = false;
         }
         refreshChromeClusterSpacing();
-        boolean saved = track != null && track.saved;
-        if (track != null && !pendingLikedUri.isEmpty()) {
+        boolean saved = track.saved;
+        if (!pendingLikedUri.isEmpty()) {
             if (!pendingLikedUri.equals(safe(track.uri))) {
                 pendingLikedUri = "";
             } else if (lastLikedSaved != null && lastLikedSaved == track.saved) {

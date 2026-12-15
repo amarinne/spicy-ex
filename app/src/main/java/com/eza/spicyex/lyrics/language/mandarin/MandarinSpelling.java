@@ -4,6 +4,7 @@ import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Layer 4 of Mandarin eza式 revision 3: spelling and tone marks, policy {@code eza-2026-11-15.3}.
@@ -26,12 +27,27 @@ public final class MandarinSpelling {
     private static final List<String> LABIAL = Arrays.asList("b", "p", "m", "f");
     private static final List<String> VELAR = Arrays.asList("g", "k", "h");
 
+    private static final int SPELL_CACHE_LIMIT = 4096;
+    private static final ConcurrentHashMap<String, String> CACHE_TONED = new ConcurrentHashMap<>(1024);
+    private static final ConcurrentHashMap<String, String> CACHE_PLAIN = new ConcurrentHashMap<>(512);
+
     private MandarinSpelling() {
     }
 
     /** Spell one numbered syllable ({@code zhong1}, {@code de6}, {@code nü3}). */
     public static String spell(String numbered, boolean tones) {
         if (numbered == null || numbered.isEmpty()) return numbered;
+        ConcurrentHashMap<String, String> cache = tones ? CACHE_TONED : CACHE_PLAIN;
+        String cached = cache.get(numbered);
+        if (cached != null) return cached;
+        String computed = computeSpell(numbered, tones);
+        if (cache.size() < SPELL_CACHE_LIMIT) {
+            cache.putIfAbsent(numbered, computed);
+        }
+        return computed;
+    }
+
+    private static String computeSpell(String numbered, boolean tones) {
         String normalized = numbered.toLowerCase(Locale.ROOT)
                 .replace("u:", "ü").replace('v', 'ü');
         int tone = 5;
@@ -45,23 +61,29 @@ public final class MandarinSpelling {
         if (normalized.isEmpty()) return numbered;
 
         String onset = "";
-        for (String candidate : ONSETS) {
+        int onsetIndex = -1;
+        for (int i = 0; i < ONSETS.length; i++) {
+            String candidate = ONSETS[i];
             if (normalized.startsWith(candidate)) {
                 onset = candidate;
+                onsetIndex = i;
                 break;
             }
         }
-        String mappedOnset = onset.isEmpty() ? "" : MAPPED[indexOf(ONSETS, onset)];
+        String mappedOnset = onsetIndex < 0 ? "" : MAPPED[onsetIndex];
         String fin = normalized.substring(onset.length());
 
         if (RETROFLEX.contains(onset) && fin.equals("i")) {
             return mark(mappedOnset + "ư", tone, tones, mappedOnset.length());
         }
         if (PALATAL.contains(onset)) {
-            fin = fin.replaceFirst("^(?:ü|u)an", "yuen")
-                    .replaceFirst("^(?:ü|u)e", "yue")
-                    .replaceFirst("^(?:ü|u)n", "yun")
-                    .replaceFirst("^(?:ü|u)", "yu");
+            if (fin.startsWith("ü") || fin.startsWith("u")) {
+                String rest = fin.substring(1);
+                if (rest.startsWith("an")) fin = "yuen" + rest.substring(2);
+                else if (rest.startsWith("e")) fin = "yue" + rest.substring(1);
+                else if (rest.startsWith("n")) fin = "yun" + rest.substring(1);
+                else fin = "yu" + rest;
+            }
         } else if (fin.startsWith("ü")) {
             fin = "yu" + fin.substring(1);
         }

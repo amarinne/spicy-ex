@@ -135,7 +135,7 @@ public final class ReadingPlanFactory {
         List<String> parts = SpicyJapaneseChineseProcessor.romanizeJapaneseSyllables(reading, texts);
         for (int index = 0; index < parts.size(); index++) {
             if ((parts.get(index) == null || parts.get(index).isEmpty())
-                    && texts.get(index).matches(".*\\p{IsLatin}.*")
+                    && containsLatin(texts.get(index))
                     && !ownedByEarlierReadingGroup(reading, texts, index)) {
                 parts.set(index, texts.get(index));
             }
@@ -195,34 +195,44 @@ public final class ReadingPlanFactory {
         return false;
     }
 
+    private static boolean containsLatin(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+                    || (cp >= 0x80 && Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN)) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
     private static List<String> align(List<String> input, String display) {
-        StringBuilder inputShape = new StringBuilder();
-        for (String value : input) inputShape.append(alignmentShape(value));
-        String displayShape = alignmentShape(display);
-        if (inputShape.toString().equals(displayShape)) {
-            List<String> exact = new ArrayList<>();
+        int inputSize = input.size();
+        int[] chunkShapeLengths = new int[inputSize];
+        StringBuilder inputShape = new StringBuilder(display.length());
+        for (int i = 0; i < inputSize; i++) {
+            chunkShapeLengths[i] = appendAlignmentShape(input.get(i), inputShape);
+        }
+        StringBuilder displayShapeBuf = new StringBuilder(display.length());
+        int displayShapeLen = appendAlignmentShape(display, displayShapeBuf);
+        if (inputShape.length() == displayShapeBuf.length()
+                && inputShape.toString().contentEquals(displayShapeBuf)) {
+            int[] shapeEndUtf16 = buildShapeEndOffsets(display, displayShapeLen);
+            List<String> exact = new ArrayList<>(inputSize);
             int displayCursor = 0;
             int shapeCursor = 0;
-            for (String value : input) {
-                String chunk = value == null ? "" : value;
-                int chunkShapeLength = CodePointRanges.length(alignmentShape(chunk));
+            for (int i = 0; i < inputSize; i++) {
+                int chunkShapeLength = chunkShapeLengths[i];
                 if (chunkShapeLength == 0) {
                     exact.add("");
                     continue;
                 }
                 shapeCursor += chunkShapeLength;
-                int displayEnd = display.length();
-                int seen = 0;
-                for (int index = 0; index < display.length();) {
-                    int cp = display.codePointAt(index);
-                    int next = index + Character.charCount(cp);
-                    seen = CodePointRanges.length(alignmentShape(display.substring(0, next)));
-                    if (seen == shapeCursor) {
-                        displayEnd = next;
-                        break;
-                    }
-                    index = next;
-                }
+                int displayEnd = (shapeCursor > 0 && shapeCursor <= displayShapeLen
+                        && shapeEndUtf16[shapeCursor] > 0)
+                        ? shapeEndUtf16[shapeCursor] : display.length();
                 exact.add(display.substring(displayCursor, displayEnd));
                 displayCursor = displayEnd;
             }
@@ -261,16 +271,79 @@ public final class ReadingPlanFactory {
     }
 
     /**
-     * Alignment compares pronunciation shape, not tone-mark spelling. Tone marks may legitimately
-     * differ between a phrase reading and an isolated provider span, so they are folded out of the
-     * comparison. The full-line reading remains authoritative; this folded shape only decides
-     * whether its exact text can be projected over existing spans.
+     * Single linear pass mapping each alignment-shape code point count to the first UTF-16 end
+     * index in {@code display} where {@code alignmentShape(display.substring(0, end))} reaches it.
      */
-    private static String alignmentShape(String value) {
-        String normalized = Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFD);
-        StringBuilder out = new StringBuilder();
+    private static int[] buildShapeEndOffsets(String display, int displayShapeLen) {
+        int[] ends = new int[displayShapeLen + 1];
+        int seen = 0;
         boolean previousBaseWasLatin = false;
-        for (int index = 0; index < normalized.length();) {
+        int len = display.length();
+        for (int index = 0; index < len; ) {
+            int cp = display.codePointAt(index);
+            int next = index + Character.charCount(cp);
+            if (cp < 0x80) {
+                if (Character.isWhitespace(cp)) {
+                    previousBaseWasLatin = false;
+                } else {
+                    seen++;
+                    previousBaseWasLatin = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+                    if (seen <= displayShapeLen && ends[seen] == 0) ends[seen] = next;
+                }
+            } else {
+                String nfd = Normalizer.normalize(display.substring(index, next), Normalizer.Form.NFD);
+                for (int j = 0; j < nfd.length(); ) {
+                    int dcp = nfd.codePointAt(j);
+                    int type = Character.getType(dcp);
+                    boolean mark = type == Character.NON_SPACING_MARK
+                            || type == Character.COMBINING_SPACING_MARK
+                            || type == Character.ENCLOSING_MARK;
+                    if (mark) {
+                        if (!previousBaseWasLatin) seen++;
+                    } else if (Character.isWhitespace(dcp)) {
+                        previousBaseWasLatin = false;
+                    } else {
+                        seen++;
+                        previousBaseWasLatin = Character.UnicodeScript.of(dcp) == Character.UnicodeScript.LATIN;
+                    }
+                    j += Character.charCount(dcp);
+                }
+                if (seen <= displayShapeLen && ends[seen] == 0) ends[seen] = next;
+            }
+            index = next;
+        }
+        return ends;
+    }
+
+    /**
+     * Appends the alignment shape of {@code value} to {@code out} and returns the number of code
+     * points appended. Fast-paths pure ASCII strings without invoking {@link Normalizer}.
+     */
+    private static int appendAlignmentShape(String value, StringBuilder out) {
+        if (value == null || value.isEmpty()) return 0;
+        int len = value.length();
+        boolean allAscii = true;
+        for (int i = 0; i < len; i++) {
+            if (value.charAt(i) >= 0x80) {
+                allAscii = false;
+                break;
+            }
+        }
+        if (allAscii) {
+            int added = 0;
+            for (int i = 0; i < len; i++) {
+                char c = value.charAt(i);
+                if (!Character.isWhitespace(c)) {
+                    out.append(c);
+                    added++;
+                }
+            }
+            return added;
+        }
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFD);
+        int added = 0;
+        boolean previousBaseWasLatin = false;
+        for (int index = 0; index < normalized.length(); ) {
             int cp = normalized.codePointAt(index);
             int type = Character.getType(cp);
             boolean mark = type == Character.NON_SPACING_MARK
@@ -279,16 +352,20 @@ public final class ReadingPlanFactory {
             if (mark) {
                 // Tone marks may differ between whole-phrase and isolated pinyin. Thai, Indic,
                 // and other script marks carry letters' meaning and must remain part of shape.
-                if (!previousBaseWasLatin) out.appendCodePoint(cp);
+                if (!previousBaseWasLatin) {
+                    out.appendCodePoint(cp);
+                    added++;
+                }
             } else if (Character.isWhitespace(cp)) {
                 previousBaseWasLatin = false;
             } else {
                 out.appendCodePoint(cp);
+                added++;
                 previousBaseWasLatin = Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN;
             }
             index += Character.charCount(cp);
         }
-        return out.toString();
+        return added;
     }
 
     private static String joined(List<String> values) {

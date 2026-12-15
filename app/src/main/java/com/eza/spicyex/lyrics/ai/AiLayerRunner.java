@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
+
 import java.util.List;
 
 /**
@@ -241,9 +243,13 @@ public final class AiLayerRunner {
                 return new ChunkRunResult(durable, false,
                         AiChunkFailure.of(AiFailureReason.OVERSIZED), null);
             }
-            AiRecordStore.Reservation reservation = reserve(store, config, record);
-            if (!reservation.accepted()) {
-                return new ChunkRunResult(durable, false, storageFailure(reservation), null);
+            if (store != null) {
+                Reservation reservation = java.util.Objects.requireNonNull(
+                        store.reserve(config, AiStorageBudget.maxRecordBytes(record)));
+                if (reservation instanceof Reservation.Denied) {
+                    AiFailureReason reason = ((Reservation.Denied) reservation).reason;
+                    return new ChunkRunResult(durable, false, AiChunkFailure.of(reason), null);
+                }
             }
             AiChunkExecution execution;
             try {
@@ -338,17 +344,6 @@ public final class AiLayerRunner {
 
     private static boolean commit(AiRecordStore store, AiRunConfig config, AiPaidRecord record) {
         return store == null || store.commit(config, record);
-    }
-
-    private static AiRecordStore.Reservation reserve(AiRecordStore store, AiRunConfig config,
-                                                      AiPaidRecord record) {
-        return store == null ? AiRecordStore.Reservation.admitted()
-                : store.reserve(config, AiStorageBudget.maxRecordBytes(record));
-    }
-
-    private static AiChunkFailure storageFailure(AiRecordStore.Reservation reservation) {
-        return AiChunkFailure.of(reservation.status == AiRecordStore.Reservation.Status.FULL
-                ? AiFailureReason.STORAGE_FULL : AiFailureReason.STORAGE_UNAVAILABLE);
     }
 
     private static boolean isStorageFailure(AiChunkFailure failure) {

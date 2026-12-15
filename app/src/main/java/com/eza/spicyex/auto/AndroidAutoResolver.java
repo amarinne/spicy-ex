@@ -1,5 +1,7 @@
 package com.eza.spicyex.auto;
 
+import com.eza.spicyex.xposed.platform.ResolvedSymbolCache;
+import com.eza.spicyex.xposed.platform.XpLog;
 import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
@@ -26,9 +28,20 @@ import java.util.Map;
 /** Experimental APK discovery. A match proves structure, not visibility or hook safety. */
 public final class AndroidAutoResolver {
     private AndroidAutoResolver() {}
-    private static String cachedIdentity;
-    private static ClassLoader cachedLoader;
-    private static Results cachedResults;
+    // Publish all three values together. The attach thread never takes the native scan lock.
+    private static volatile Entry latest;
+
+    private static final class Entry {
+        final String identity;
+        final ClassLoader loader;
+        final Results results;
+
+        Entry(String identity, ClassLoader loader, Results results) {
+            this.identity = identity;
+            this.loader = loader;
+            this.results = results;
+        }
+    }
 
     public static final class Results {
         public Method weatherRenderer, legacyWeatherRenderer;
@@ -84,27 +97,52 @@ public final class AndroidAutoResolver {
         public final Map<String, String> diagnostics = new LinkedHashMap<>();
 
         public boolean weatherMapped() { return weatherRenderer != null; }
-        public boolean mediaMapped() { return mediaComposeEntry != null; }
-        public boolean expandedMediaMapped() { return mediaPlaybackUpdate != null; }
     }
 
     public static Results resolve(String apk, ClassLoader loader, int temperatureId, int explicitId) {
         return resolve(apk, loader, temperatureId, explicitId, null);
     }
 
-    public static synchronized Results loadCached(File cacheFile, String cacheIdentity, ClassLoader loader) {
-        if (cacheIdentity == null || cacheIdentity.isEmpty() || loader == null) return null;
-        if (cacheIdentity.equals(cachedIdentity) && loader == cachedLoader && cachedResults != null
-                && AutoSymbolCache.isCacheable(cachedResults)) {
-            return cachedResults;
+    public static Results loadCached(File file, String identity, ClassLoader loader) {
+        if (identity == null || identity.isEmpty() || loader == null) return null;
+        long start = System.nanoTime();
+        Entry entry = latest;
+        if (entry != null && entry.loader == loader && identity.equals(entry.identity)
+                && AutoSymbolCache.isCacheable(entry.results)) {
+            return trace(identity, entry.results, "memory", start);
         }
-        Results loaded = AutoSymbolCache.load(cacheFile, cacheIdentity, loader);
-        if (loaded != null) {
-            cachedIdentity = cacheIdentity;
-            cachedLoader = loader;
-            cachedResults = loaded;
-        }
-        return loaded;
+        Results loaded = AutoSymbolCache.load(file, identity, loader);
+        if (loaded == null) return null;
+        latest = new Entry(identity, loader, loaded);
+        return trace(identity, loaded, "disk", start);
+    }
+
+    private static Results trace(String identity, Results r, String source, long start) {
+        String run = "host=auto generation=" + Integer.toHexString(identity.hashCode()) + " source=" + source;
+        XpLog.log("[SpicyAuto] dexkit_trace " + run + " nativeAttempts=" + ("scan".equals(source) ? 1 : 0)
+                + " elapsedMs=" + (System.nanoTime() - start) / 1_000_000);
+        family(run, r, "weather", r.weatherRenderer);
+        family(run, r, "dashboardCards", r.dashboardLayout);
+        family(run, r, "media", r.mediaComposeEntry);
+        family(run, r, "interop", r.androidViewEmitter);
+        family(run, r, "compositionRecovery", r.compositionSlots);
+        family(run, r, "weatherGeometry", r.weatherSizeModifier);
+        family(run, r, "fullTemplate", r.fullMediaDispatcher);
+        family(run, r, "playerSpace", r.fullMediaProgress);
+        family(run, r, "compactBadge", r.mediaBadgeContent);
+        family(run, r, "fullBadge", r.fullBadgePainter);
+        family(run, r, "explicitBadgeProducer", r.explicitBadgeProducer);
+        family(run, r, "expandedMedia", r.metadataApply);
+        return r;
+    }
+
+    private static void family(String run, Results r, String name, java.lang.reflect.Member member) {
+        boolean failed = r.diagnostics.containsKey("resolverUnresolved") || r.diagnostics.containsKey(name + "Unresolved");
+        String status = failed ? "query_error" : member == null ? "no_match" : "resolved";
+        String descriptor = member instanceof Method ? ResolvedSymbolCache.signature((Method) member)
+                : member == null ? "-" : member.getDeclaringClass().getName() + "|" + member.getName();
+        XpLog.log("[SpicyAuto] dexkit_family " + run + " family=" + name + " status=" + status
+                + " descriptor=" + descriptor);
     }
 
     /**
@@ -122,20 +160,16 @@ public final class AndroidAutoResolver {
                                                Consumer<Results> onWeatherReady) {
         String identity = (cacheIdentity != null && !cacheIdentity.isEmpty())
                 ? cacheIdentity : AutoSymbolCache.apkIdentity(apk, temperatureId, explicitId);
-        if (identity.equals(cachedIdentity) && loader == cachedLoader && cachedResults != null) {
-            if (onWeatherReady != null) onWeatherReady.accept(cachedResults);
-            return cachedResults;
-        }
-        Results diskCached = AutoSymbolCache.load(cacheFile, identity, loader);
-        if (diskCached != null) {
-            cachedIdentity = identity;
-            cachedLoader = loader;
-            cachedResults = diskCached;
+        long start = System.nanoTime();
+        Entry entry = latest;
+        Results cached = entry != null && entry.loader == loader && identity.equals(entry.identity)
+                ? trace(identity, entry.results, "memory", start) : loadCached(cacheFile, identity, loader);
+        if (cached != null) {
             if (onWeatherReady != null) {
-                try { onWeatherReady.accept(diskCached); }
-                catch (Throwable error) { diskCached.diagnostics.put("weatherInstallUnresolved", error.toString()); }
+                try { onWeatherReady.accept(cached); }
+                catch (Throwable error) { XpLog.log("[SpicyAuto] weather install failed", error); }
             }
-            return diskCached;
+            return cached;
         }
         Results result = new Results();
         try {
@@ -174,10 +208,8 @@ public final class AndroidAutoResolver {
         boolean saved = AutoSymbolCache.save(cacheFile, identity, result);
         if (cacheFile != null) result.diagnostics.put("symbolCache", saved ? "miss-saved" : "miss-unsaved");
         // Cache failures too. Repeated attachment must not rescan the APK or repeatedly load native code.
-        cachedIdentity = identity;
-        cachedLoader = loader;
-        cachedResults = result;
-        return result;
+        latest = new Entry(identity, loader, result);
+        return trace(identity, result, "scan", start);
     }
 
     private static List<MethodData> find(DexKitBridge dex, MethodMatcher matcher) {

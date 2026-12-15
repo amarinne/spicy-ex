@@ -10,7 +10,7 @@ final class AutoHookInstallation {
 
     boolean attempt(String role, Action action) {
         try {
-            action.run();
+            com.eza.spicyex.xposed.platform.XpHooks.installGroup(action::run);
             synchronized (results) { results.put(role, "installed"); }
             return true;
         } catch (Throwable error) {

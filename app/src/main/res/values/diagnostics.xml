@@ -14,6 +14,7 @@
     <string name="diagnostic_description_hint">Describe what happened</string>
     <string name="diagnostic_description_count">%1$d/%2$d</string>
     <string name="diagnostic_description_required">A description is required.</string>
+    <string name="diagnostic_description_secret">Remove API keys or tokens from the description.</string>
     <string name="diagnostic_start_capture">Start capture</string>
     <string name="diagnostic_preview_now">Preview</string>
     <string name="diagnostic_capture_title">Diagnostic capture</string>
@@ -26,8 +27,6 @@
     <string name="diagnostic_capture_failed">Could not start capture.</string>
     <string name="diagnostic_capture_cancelled">Capture cancelled.</string>
     <string name="diagnostic_prepare_failed">Could not prepare the report.</string>
-    <string name="diagnostic_retention_notice">Report data, including current song, lyric evidence, and recent AI request payloads, is kept until manually deleted or redacted.</string>
-    <string name="diagnostic_accept_retention">I understand the retention policy and want to upload this report.</string>
     <string name="diagnostic_data_policy">Diagnostic data policy ↗</string>
     <string name="diagnostic_accept_policy">I accept the policy.</string>
     <string name="diagnostic_included_json">Included JSON</string>
@@ -38,8 +37,6 @@
     <string name="diagnostic_report_id">Report ID</string>
     <string name="diagnostic_follow_up_notice">This report system does not support replies from the developer or maintainer. For follow-up, contact them directly through GitHub or the Telegram group.</string>
     <string name="diagnostic_clip_label">Spicy EX report ID</string>
-    <string name="diagnostic_retention_status">Retention</string>
-    <string name="diagnostic_retention_indefinite">Indefinite; maintainer deletion or redaction only</string>
     <string name="diagnostic_copy_id">Copy ID</string>
     <string name="diagnostic_open_issue">Open GitHub issue</string>
     <string name="diagnostic_view_json">View JSON</string>

@@ -48,20 +48,33 @@ public final class LyricsRepository {
     private final NativeLyricsProvider nativeLyricsProvider;
     private final ScheduledExecutorService ioScheduler;
     private final java.util.function.BooleanSupplier reportFetch;
+    private final SpicyCircuitBreaker appleBreakerOverride;
 
     public LyricsRepository(OkHttpClient http, Parser parser, NativeLyricsProvider nativeLyricsProvider,
                             ScheduledExecutorService ioScheduler) {
-        this(http, parser, nativeLyricsProvider, ioScheduler, () -> true);
+        this(http, parser, nativeLyricsProvider, ioScheduler, () -> true, null);
     }
 
     public LyricsRepository(OkHttpClient http, Parser parser, NativeLyricsProvider nativeLyricsProvider,
                             ScheduledExecutorService ioScheduler,
                             java.util.function.BooleanSupplier reportFetch) {
+        this(http, parser, nativeLyricsProvider, ioScheduler, reportFetch, null);
+    }
+
+    LyricsRepository(OkHttpClient http, Parser parser, NativeLyricsProvider nativeLyricsProvider,
+                     ScheduledExecutorService ioScheduler,
+                     java.util.function.BooleanSupplier reportFetch,
+                     SpicyCircuitBreaker appleBreakerOverride) {
         this.http = http;
         this.parser = parser;
         this.nativeLyricsProvider = nativeLyricsProvider;
         this.ioScheduler = ioScheduler;
         this.reportFetch = reportFetch;
+        this.appleBreakerOverride = appleBreakerOverride;
+    }
+
+    private SpicyCircuitBreaker appleBreaker(Context context) {
+        return appleBreakerOverride != null ? appleBreakerOverride : SpicyTransport.breaker(context);
     }
 
     private void recordFetch(String source, List<String> candidates, LyricsDocument document,
@@ -143,7 +156,7 @@ public final class LyricsRepository {
             return;
         }
         fetchSingleSource(context, track, generation, sourceId, "",
-                karaokeOriginalLyrics, callback, 0);
+                karaokeOriginalLyrics, callback, 0, true);
     }
 
     /** Only an explicit source check may verify restored access with a terminated key. */
@@ -178,6 +191,7 @@ public final class LyricsRepository {
                     accessToken, karaokeOriginalLyrics, callback);
             return;
         }
+        callback.onStage(source.label);
         fetchSingleSource(context, track, generation, source, accessToken,
                 karaokeOriginalLyrics, new ResultCallback() {
             @Override public void onSuccess(LyricsDocument document) {
@@ -189,7 +203,7 @@ public final class LyricsRepository {
                 attemptOrderedSource(context, track, generation, enabledOrder, index + 1,
                         accessToken, karaokeOriginalLyrics, callback);
             }
-        }, 0);
+        }, 0, false);
     }
 
 
@@ -217,17 +231,26 @@ public final class LyricsRepository {
     private void fetchSingleSource(Context context, SpotifyTrack track, int generation,
                                    CatalogSource.SourceId source, String accessToken,
                                    boolean karaokeOriginalLyrics, ResultCallback callback,
-                                   int nativeRetryCount) {
+                                   int nativeRetryCount, boolean userProbe) {
+        if (source != null) callback.onStage(source.label);
         if (source == CatalogSource.SourceId.SPICY_ORG) {
             new SpicyOrgAdapter(http, parser).fetch(context, track, callback);
             return;
         }
         if (source == CatalogSource.SourceId.APPLE) {
-            Request request = buildLenerdLyricsRequest(trackIdFromUri(track.uri));
-            http.newCall(request).enqueue(new Callback() {
+            OkHttpClient appleHttp = SpicyTransport.client(http, appleBreaker(context));
+            Request.Builder requestBuilder = buildLenerdLyricsRequest(trackIdFromUri(track.uri)).newBuilder();
+            if (userProbe) {
+                requestBuilder.tag(SpicyTransport.Probe.class, new SpicyTransport.Probe());
+            }
+            Request request = requestBuilder.build();
+            appleHttp.newCall(request).enqueue(new Callback() {
                 @Override public void onFailure(Call call, IOException error) {
+                    String message = error instanceof SpicyCircuitBreaker.Suppressed
+                            ? safe(error.getMessage())
+                            : source.label + " source unavailable: " + safe(error.getMessage());
                     recordStrictError(context, track, CatalogSource.SourceId.APPLE, callback,
-                            transientError(source.label + " source unavailable: " + safe(error.getMessage())));
+                            transientError(message));
                 }
 
                 @Override public void onResponse(Call call, Response response) throws IOException {
@@ -510,7 +533,7 @@ public final class LyricsRepository {
             return;
         }
 
-        OkHttpClient remoteHttp = SpicyTransport.client(http, SpicyTransport.breaker(context));
+        OkHttpClient remoteHttp = SpicyTransport.client(http, appleBreaker(context));
 
         final boolean hasToken = hasUsableToken(sendToken, accessToken);
         final String cached = remoteEnabled ? LyricsResponseCache.get(context, trackId) : null;
@@ -560,6 +583,7 @@ public final class LyricsRepository {
             }
             return;
         }
+        callback.onStage(CatalogSource.SourceId.APPLE.label);
         remoteHttp.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
@@ -812,6 +836,9 @@ public final class LyricsRepository {
                                                  ResultCallback callback, int nativeRetryCount, String reason,
                                                  LyricsProviderChain chain, boolean tokenPresent,
                                                  boolean nativeEnabled, boolean lrclibEnabled) {
+        if (nativeEnabled && nativeRetryCount == 0) {
+            callback.onStage(CatalogSource.SourceId.SPOTIFY_NATIVE.label);
+        }
         LyricsDocument nativeDoc = nativeEnabled
                 ? nativeLyricsProvider.getNativeLyricsDocument(track) : null;
         if (nativeDoc != null && !nativeDoc.lines.isEmpty()) {
@@ -920,6 +947,7 @@ public final class LyricsRepository {
                     rankAgainstStatic);
             return;
         }
+        callback.onStage(CatalogSource.SourceId.AMLL.label);
         fetchAmllDirect(context, track, generation, callback, reason, chain, tokenPresent,
                 lrclibEnabled, rankAgainstStatic);
     }
@@ -1279,6 +1307,7 @@ public final class LyricsRepository {
 
     private void fetchLrclib(Context context, SpotifyTrack track, int generation, ResultCallback callback,
                              String reason, LyricsProviderChain chain, boolean tokenPresent) {
+        callback.onStage(CatalogSource.SourceId.LRCLIB.label);
         // A replay of a track that already resolved through LRCLIB answers from the raw search
         // response it left behind; only an absent or unusable entry costs the network again.
         if (deliverCachedLrclib(context, track, generation, callback, chain, tokenPresent)) return;
@@ -1602,6 +1631,7 @@ public final class LyricsRepository {
         void onSuccess(LyricsDocument document);
         void onError(String error);
         default void onFailure(ProviderFailure failure) { onError(failure.message); }
+        default void onStage(String sourceName) {}
     }
 
     /**

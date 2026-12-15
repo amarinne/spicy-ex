@@ -6,13 +6,27 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.eza.spicyex.lyrics.AppliedLine;
+import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
+import com.eza.spicyex.lyrics.language.SpicyRomanizer;
 import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalSpanMapping;
 import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
 import com.eza.spicyex.lyrics.reading.ReadingModels.TextRange;
 import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.render.LyricTimeline;
+import com.eza.spicyex.lyrics.session.CanonicalBase;
+import com.eza.spicyex.lyrics.session.LayerAuthority;
+import com.eza.spicyex.lyrics.session.LayerKind;
+import com.eza.spicyex.lyrics.session.LayerProvenance;
+import com.eza.spicyex.lyrics.session.LayerState;
+import com.eza.spicyex.lyrics.session.LayerStatus;
+import com.eza.spicyex.lyrics.session.LegacyDocumentComposer;
+import com.eza.spicyex.lyrics.session.LyricSession;
+import com.eza.spicyex.lyrics.session.SoundArtifact;
+import com.eza.spicyex.lyrics.session.SoundEntry;
+import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -221,6 +235,87 @@ public class SpicyLyricBridgeDocumentSerializerTest {
         assertEquals(5000, word.get("endMs").getAsLong());
         assertEquals(9000, row.endMs);
         assertEquals(7000, crossing.endMs);
+    }
+
+    @Test
+    public void hyperGlowBridgeOmitsProviderKoreanTranslitAndSerializesSpicyKoreanEngine()
+            throws Exception {
+        LyricsDocument canonical = new LyricsDocument();
+        canonical.trackId = "kr-bridge";
+        canonical.language = "ko";
+        canonical.type = "Syllable";
+        canonical.durationMs = 120_000L;
+
+        LyricsLine krLine = new LyricsLine();
+        krLine.text = "한국어 사랑해";
+        krLine.romanizedText = "apple-provider-kr";
+        krLine.startMs = 1_000L;
+        krLine.endMs = 3_000L;
+        BackgroundLine krBg = new BackgroundLine();
+        krBg.text = "사랑해";
+        krBg.romanizedText = "apple-provider-kr-bg";
+        krBg.startMs = 2_000L;
+        krBg.endMs = 3_000L;
+        krLine.backgroundLines.add(krBg);
+        canonical.lines.add(krLine);
+
+        LyricsLine thaiLine = new LyricsLine();
+        thaiLine.text = "สวัสดี";
+        thaiLine.romanizedText = "sawatdi";
+        thaiLine.startMs = 4_000L;
+        thaiLine.endMs = 6_000L;
+        canonical.lines.add(thaiLine);
+
+        LyricSession unsettled = LyricSession.of(
+                CanonicalBase.fromDocument("spotify:track:kr-bridge", canonical), 1);
+
+        // Before SoundLane settles (or when Korean is Off), HyperGlow receives empty romanized on
+        // KR lead + background rows, while non-local fallback script (Thai) stays preserved.
+        LyricsDocument beforeSound = LegacyDocumentComposer.compose(canonical, unsettled);
+        LyricTimeline.applySyncedRows(beforeSound);
+        JsonObject initialJson = JsonParser.parseString(unzip(
+                SpicyLyricBridgeDocumentSerializer.serialize(
+                        beforeSound, "producer", 1, "spotify:track:kr-bridge"))).getAsJsonObject();
+        assertEquals("", rowByText(initialJson, "LEAD", "한국어 사랑해")
+                .get("romanized").getAsString());
+        assertEquals("", rowByText(initialJson, "BACKGROUND", "사랑해")
+                .get("romanized").getAsString());
+        assertEquals("sawatdi", rowByText(initialJson, "LEAD", "สวัสดี")
+                .get("romanized").getAsString());
+
+        // After SoundLane settles with Spicy's KR engine plan, HyperGlow receives Spicy's output.
+        RenderPlan krPlan = ReadingPlanFactory.korean(krLine, KoreanDisplayMode.VN_PRONUNCIATION);
+        SoundEntry entry = SoundEntry.plan(unsettled.base.rowAt(0).rowId, "", krPlan);
+        SoundArtifact artifact = new SoundArtifact(
+                unsettled.base.digest, "sound-vn",
+                new LayerProvenance(LayerAuthority.DETERMINISTIC, "local-romanizer", "sound-vn", 1L),
+                Collections.singletonList(entry), false);
+        LyricSession settled = unsettled.withSound(
+                LayerState.absent(LayerKind.SOUND).withArtifact(LayerStatus.READY, artifact, "run"));
+
+        LyricsDocument afterSound = LegacyDocumentComposer.compose(canonical, settled);
+        LyricTimeline.applySyncedRows(afterSound);
+        JsonObject settledJson = JsonParser.parseString(unzip(
+                SpicyLyricBridgeDocumentSerializer.serialize(
+                        afterSound, "producer", 1, "spotify:track:kr-bridge"))).getAsJsonObject();
+        assertEquals(SpicyRomanizer.romanizeKoreanForDisplay("한국어 사랑해",
+                KoreanDisplayMode.VN_PRONUNCIATION).display,
+                rowByText(settledJson, "LEAD", "한국어 사랑해").get("romanized").getAsString());
+        assertEquals("", rowByText(settledJson, "BACKGROUND", "사랑해")
+                .get("romanized").getAsString());
+        assertEquals("sawatdi", rowByText(settledJson, "LEAD", "สวัสดี")
+                .get("romanized").getAsString());
+    }
+
+    private static JsonObject rowByText(JsonObject doc, String role, String text) {
+        for (com.google.gson.JsonElement element : doc.getAsJsonArray("rows")) {
+            JsonObject row = element.getAsJsonObject();
+            if (role.equals(row.get("role").getAsString())
+                    && text.equals(row.get("text").getAsString())) {
+                return row;
+            }
+        }
+        throw new AssertionError("Missing bridge row role=" + role + " text=" + text);
     }
 
     private static SyllableSegment word(String spanId, String text) {

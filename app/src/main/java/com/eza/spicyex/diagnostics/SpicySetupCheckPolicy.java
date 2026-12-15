@@ -7,20 +7,27 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Pure fail-closed setup policy for rooted LSPosed and rootless LSPatch installs. */
+/** Pure fail-closed setup policy for rooted LSPosed and rootless patcher installs. */
 public final class SpicySetupCheckPolicy {
     private SpicySetupCheckPolicy() {
     }
 
-    static String installationMode(boolean lspatchMarker, boolean lsposedMarker,
-                                   int xposedApiVersion, String... runtimeEvidence) {
-        if (lspatchMarker) return "lspatch";
-        if (lsposedMarker || hasStrongLsposedEvidence(runtimeEvidence)) return "lsposed";
+    static String installationMode(boolean lspatchMarker, boolean npatchMarker,
+                                   boolean lsposedMarker, int xposedApiVersion,
+                                   String frameworkName, String... runtimeEvidence) {
+        String lowerName = frameworkName == null ? ""
+                : frameworkName.toLowerCase(java.util.Locale.ROOT);
+        if (lspatchMarker || lowerName.contains("lspatch")) return "lspatch";
+        if (npatchMarker || lowerName.contains("npatch")) return "npatch";
+        if (lsposedMarker || hasStrongLsposedEvidence(lowerName, runtimeEvidence)) return "lsposed";
         if (xposedApiVersion >= MODERN_LSPOSED_API_VERSION) return "lsposed";
         return "xposed_unknown";
     }
 
-    private static boolean hasStrongLsposedEvidence(String[] runtimeEvidence) {
+    private static boolean hasStrongLsposedEvidence(String lowerName, String[] runtimeEvidence) {
+        if (lowerName.contains("lsposed") || lowerName.contains("vector")) {
+            return true;
+        }
         if (runtimeEvidence == null) return false;
         for (String evidence : runtimeEvidence) {
             if (evidence == null) continue;

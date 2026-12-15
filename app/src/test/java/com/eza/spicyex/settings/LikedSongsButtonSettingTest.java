@@ -21,8 +21,7 @@ import java.util.Set;
 public class LikedSongsButtonSettingTest {
     @Test
     public void defaultsOffWithThreeOptions() {
-        // "Plus" retired per owner decision 2026-09-17; it never shipped on private main,
-        // so there is no stored-Plus migration path to guard.
+        // "Plus" was retired before release, so there is no stored-Plus migration path to guard.
         assertEquals("Off", Settings.LIKED_SONGS_BUTTON.defaultValue);
         assertEquals(Arrays.asList("Off", "Heart", "Star"),
                 Settings.LIKED_SONGS_BUTTON.allowedValues);

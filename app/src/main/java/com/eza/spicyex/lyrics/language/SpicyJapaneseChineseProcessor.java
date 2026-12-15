@@ -267,17 +267,41 @@ public final class SpicyJapaneseChineseProcessor {
     private static final class PinyinTrieNode {
         final Map<Integer, PinyinTrieNode> children = new HashMap<>();
         String reading;
+        String plainReading;
+        String tonedReading;
+
+        String formatted(boolean tones) {
+            if (tones) {
+                String cached = tonedReading;
+                if (cached == null) {
+                    cached = formatNumberedPinyinPhrase(reading, true);
+                    tonedReading = cached;
+                }
+                return cached;
+            }
+            String cached = plainReading;
+            if (cached == null) {
+                cached = formatNumberedPinyinPhrase(reading, false);
+                plainReading = cached;
+            }
+            return cached;
+        }
     }
 
     private static final class PinyinPhraseMatch {
         final int endIndex;
-        final String reading;
+        final PinyinTrieNode node;
 
-        PinyinPhraseMatch(int endIndex, String reading) {
+        PinyinPhraseMatch(int endIndex, PinyinTrieNode node) {
             this.endIndex = endIndex;
-            this.reading = reading;
+            this.node = node;
         }
     }
+
+    private static final int PINYIN_CACHE_START = 0x3400;
+    private static final int PINYIN_CACHE_END = 0xA000;
+    private static final String[] PINYIN_CHAR_PLAIN = new String[PINYIN_CACHE_END - PINYIN_CACHE_START];
+    private static final String[] PINYIN_CHAR_TONED = new String[PINYIN_CACHE_END - PINYIN_CACHE_START];
 
     private static volatile PinyinTrieNode pinyinPhraseTrie;
     private static final Map<String, String> KANA = new HashMap<>();
@@ -308,9 +332,21 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static NormalizedText normalizeWithOffsets(String rawText) {
         String raw = safe(rawText);
-        int[] map = new int[raw.length() + 1];
+        int len = raw.length();
+        int[] map = new int[len + 1];
+        if (Normalizer.isNormalized(raw, Normalizer.Form.NFKC)) {
+            for (int i = 0; i < len; ) {
+                int cp = raw.codePointAt(i);
+                int next = i + Character.charCount(cp);
+                map[i] = i;
+                for (int j = i + 1; j < next; j++) map[j] = i;
+                i = next;
+            }
+            map[len] = len;
+            return new NormalizedText(raw, raw, map);
+        }
         map[0] = 0;
-        for (int i = 0; i < raw.length();) {
+        for (int i = 0; i < len; ) {
             int cp = raw.codePointAt(i);
             int next = i + Character.charCount(cp);
             int before = map[i];
@@ -739,9 +775,18 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static String romanizeChineseBase(String text, String mode, boolean tones, ChineseOutputStyle style) {
-        String effectiveMode = mode == null ? "" : mode.toLowerCase(Locale.ROOT)
-                .replace("-eza", "").replace("_eza", "");
-        if ("jyutping".equalsIgnoreCase(effectiveMode) || "cantonese".equalsIgnoreCase(effectiveMode)) {
+        boolean isJyutping;
+        if ("pinyin".equals(mode)) {
+            isJyutping = false;
+        } else if ("jyutping".equals(mode) || "cantonese".equals(mode)) {
+            isJyutping = true;
+        } else {
+            String effectiveMode = mode == null ? "" : mode.toLowerCase(Locale.ROOT)
+                    .replace("-eza", "").replace("_eza", "");
+            isJyutping = "jyutping".equalsIgnoreCase(effectiveMode)
+                    || "cantonese".equalsIgnoreCase(effectiveMode);
+        }
+        if (isJyutping) {
             if (style == ChineseOutputStyle.EZA) {
                 // Convert each dictionary/trie reading before appending passthrough content.
                 return convertJyutpingSegments(text, tones);
@@ -1872,29 +1917,34 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static String romanizeChinesePinyinBase(String text, boolean tones) {
         if (isBlank(text)) return text;
-        HanyuPinyinOutputFormat format = tones ? PINYIN_FORMAT_TONED : PINYIN_FORMAT;
         PinyinTrieNode phrases = pinyinPhraseTrie();
-        StringBuilder out = new StringBuilder();
+        StringBuilder out = new StringBuilder(text.length() * 5);
         boolean lastWasPinyin = false;
-        for (int i = 0; i < text.length(); ) {
-            PinyinPhraseMatch phrase = matchPinyinPhrase(phrases, text, i);
-            if (phrase != null) {
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            PinyinTrieNode matchedNode = null;
+            int matchedEnd = i;
+            PinyinTrieNode cursor = phrases;
+            for (int j = i; j < len; ) {
+                int cp = text.codePointAt(j);
+                cursor = cursor.children.get(cp);
+                if (cursor == null) break;
+                j += Character.charCount(cp);
+                if (cursor.reading != null) {
+                    matchedNode = cursor;
+                    matchedEnd = j;
+                }
+            }
+            if (matchedNode != null) {
                 if (out.length() > 0 && lastWasPinyin) out.append(' ');
-                out.append(formatNumberedPinyinPhrase(phrase.reading, tones));
+                out.append(matchedNode.formatted(tones));
                 lastWasPinyin = true;
-                i = phrase.endIndex;
+                i = matchedEnd;
                 continue;
             }
 
             int cp = text.codePointAt(i);
-            String part = null;
-            if (Character.charCount(cp) == 1) {
-                try {
-                    String[] values = PinyinHelper.toHanyuPinyinStringArray((char) cp, format);
-                    if (values != null && values.length > 0) part = values[0];
-                } catch (Throwable ignored) {
-                }
-            }
+            String part = Character.charCount(cp) == 1 ? lookupSinglePinyin((char) cp, tones) : null;
             if (part != null) {
                 if (out.length() > 0 && lastWasPinyin) out.append(' ');
                 out.append(part);
@@ -1906,6 +1956,26 @@ public final class SpicyJapaneseChineseProcessor {
             i += Character.charCount(cp);
         }
         return normalizeSpaces(out.toString());
+    }
+
+    private static String lookupSinglePinyin(char ch, boolean tones) {
+        int idx = ch - PINYIN_CACHE_START;
+        String[] cache = tones ? PINYIN_CHAR_TONED : PINYIN_CHAR_PLAIN;
+        if (idx >= 0 && idx < cache.length) {
+            String cached = cache[idx];
+            if (cached != null) return cached.isEmpty() ? null : cached;
+        }
+        String part = null;
+        try {
+            String[] values = PinyinHelper.toHanyuPinyinStringArray(
+                    ch, tones ? PINYIN_FORMAT_TONED : PINYIN_FORMAT);
+            if (values != null && values.length > 0) part = values[0];
+        } catch (Throwable ignored) {
+        }
+        if (idx >= 0 && idx < cache.length) {
+            cache[idx] = part == null ? "" : part;
+        }
+        return part;
     }
 
     /** Longest-match phrase ranges for display wrapping. These ranges never change timing owners. */
@@ -1964,7 +2034,7 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static PinyinPhraseMatch matchPinyinPhrase(PinyinTrieNode root, String text, int startIndex) {
         PinyinTrieNode node = root;
-        String reading = null;
+        PinyinTrieNode matched = null;
         int readingEnd = startIndex;
         for (int i = startIndex; i < text.length();) {
             int cp = text.codePointAt(i);
@@ -1972,27 +2042,43 @@ public final class SpicyJapaneseChineseProcessor {
             if (node == null) break;
             i += Character.charCount(cp);
             if (node.reading != null) {
-                reading = node.reading;
+                matched = node;
                 readingEnd = i;
             }
         }
-        return reading == null ? null : new PinyinPhraseMatch(readingEnd, reading);
+        return matched == null ? null : new PinyinPhraseMatch(readingEnd, matched);
     }
 
     private static String formatNumberedPinyinPhrase(String reading, boolean tones) {
         if (isBlank(reading)) return "";
-        StringBuilder out = new StringBuilder();
-        String[] syllables = reading.trim().split("\\s+");
-        for (String syllable : syllables) {
-            if (isBlank(syllable)) continue;
+        int len = reading.length();
+        StringBuilder out = new StringBuilder(len);
+        int i = 0;
+        while (i < len) {
+            while (i < len && Character.isWhitespace(reading.charAt(i))) i++;
+            if (i >= len) break;
+            int start = i;
+            while (i < len && !Character.isWhitespace(reading.charAt(i))) i++;
             if (out.length() > 0) out.append(' ');
-            out.append(tones ? numberedPinyinToToneMark(syllable) : stripPinyinToneNumber(syllable));
+            if (tones) {
+                out.append(numberedPinyinToToneMark(reading.substring(start, i)));
+            } else {
+                int end = i;
+                if (end > start) {
+                    char last = reading.charAt(end - 1);
+                    if (last >= '1' && last <= '5') end--;
+                }
+                out.append(reading, start, end);
+            }
         }
         return out.toString();
     }
 
     private static String stripPinyinToneNumber(String syllable) {
-        return syllable.replaceAll("[1-5]$", "");
+        if (syllable == null || syllable.isEmpty()) return syllable == null ? "" : syllable;
+        int last = syllable.length() - 1;
+        char c = syllable.charAt(last);
+        return (c >= '1' && c <= '5') ? syllable.substring(0, last) : syllable;
     }
 
     private static String numberedPinyinToToneMark(String syllable) {
@@ -2600,7 +2686,52 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static String normalizeSpaces(String value) {
-        return safe(value).replaceAll("[ \\t]+", " ").trim();
+        String s = safe(value);
+        int len = s.length();
+        int start = 0;
+        while (start < len && s.charAt(start) <= ' ') start++;
+        int end = len;
+        while (end > start && s.charAt(end - 1) <= ' ') end--;
+        if (start >= end) return "";
+        // Fast path: already trimmed with no tabs or consecutive spaces.
+        boolean clean = true;
+        boolean prevSpace = false;
+        for (int i = start; i < end; i++) {
+            char c = s.charAt(i);
+            if (c == '\t') {
+                clean = false;
+                break;
+            }
+            if (c == ' ') {
+                if (prevSpace) {
+                    clean = false;
+                    break;
+                }
+                prevSpace = true;
+            } else {
+                prevSpace = false;
+            }
+        }
+        if (clean) return (start == 0 && end == len) ? s : s.substring(start, end);
+        StringBuilder out = new StringBuilder(end - start);
+        boolean inRun = false;
+        for (int i = start; i < end; i++) {
+            char c = s.charAt(i);
+            if (c == ' ' || c == '\t') {
+                if (!inRun) {
+                    out.append(' ');
+                    inRun = true;
+                }
+            } else {
+                out.append(c);
+                inRun = false;
+            }
+        }
+        // Re-trim in case a collapsed tab bordered a control char <= ' '.
+        int oStart = 0, oEnd = out.length();
+        while (oStart < oEnd && out.charAt(oStart) <= ' ') oStart++;
+        while (oEnd > oStart && out.charAt(oEnd - 1) <= ' ') oEnd--;
+        return out.substring(oStart, oEnd);
     }
 
     private static void putKana(String kana, String romaji) {

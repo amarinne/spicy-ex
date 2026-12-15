@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
+
 import com.eza.spicyex.lyrics.session.*;
 
 import android.app.Instrumentation;
@@ -141,8 +143,9 @@ public final class AiLinkageMigrationInstrumentation {
                     new String[]{AIPaidArtifactCache.entryKey(corrupt)});
             AIPaidArtifactCache.Read unreadable = helper.read(AIPaidArtifactCache.entryKey(corrupt), "MEANING", corrupt);
             check(!unreadable.admissionSafe, "unreadable existing row is not absence");
-            check(!helper.reserve(AIPaidArtifactCache.entryKey(corrupt), "MEANING", 4096, null,
-                    unreadable, LIMIT).accepted(), "unreadable size cannot authorize storage admission");
+            check(helper.reserve(AIPaidArtifactCache.entryKey(corrupt), "MEANING", 4096, null,
+                    unreadable, LIMIT) == Reservation.UNAVAILABLE,
+                    "unreadable size cannot authorize storage admission");
             brokenSize.put("raw_bytes", 1);
             db.update("paid_entries", brokenSize, "entry_key = ?",
                     new String[]{AIPaidArtifactCache.entryKey(corrupt)});
@@ -174,8 +177,9 @@ public final class AiLinkageMigrationInstrumentation {
         try (AIPaidArtifactDatabase helper = new AIPaidArtifactDatabase(context)) {
             SQLiteDatabase db = helper.getWritableDatabase();
             AIPaidArtifactCache.Read read = helper.read(key, "MEANING", meaning);
-            AIPaidArtifactCache.Reservation reservation = helper.reserve(key, "MEANING", 4096, null, read, LIMIT);
-            check(reservation.accepted(), "fixture reservation");
+            Reservation reservation = helper.reserve(key, "MEANING", 4096, null, read, LIMIT);
+            check(reservation instanceof Reservation.Claim, "fixture reservation");
+            Reservation.Claim claim = (Reservation.Claim) reservation;
             String digest = AiReplayIdentity.index(key, new String(raw, StandardCharsets.UTF_8)).get("digest").getAsString();
             LyricsDocument document = document("spicy_org", "apple_music");
             document.catalogCandidateId = "candidate";
@@ -190,8 +194,8 @@ public final class AiLinkageMigrationInstrumentation {
             eq(0, count(db, "paid_bindings"), "binding deleted");
             eq(kind == 2 ? 0 : 1, count(db, "paid_replay"), "replay delete scope");
             eq(kind == 2 ? 0 : 1, count(db, "paid_entries"), "paid delete scope");
-            check(!helper.put(key, "MEANING", raw, reservation, read, LIMIT).durable, "stale write fenced");
-            check(!helper.reserve(key, "MEANING", 4096, reservation, read, LIMIT).accepted(), "stale reserve fenced");
+            check(!helper.put(key, "MEANING", raw, claim, read, LIMIT).durable, "stale write fenced");
+            check(helper.reserve(key, "MEANING", 4096, claim, read, LIMIT) == Reservation.UNAVAILABLE, "stale reserve fenced");
             helper.bind(key, binding, "MEANING", "delete", digest);
             eq(0, count(db, "paid_bindings"), "binding cannot recreate cleared entry");
             check(helper.replay("MEANING", "delete", digest, false) == null, "deleted replay unavailable");

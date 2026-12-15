@@ -18,11 +18,23 @@ public final class Digests {
     private Digests() {
     }
 
+    private static final ThreadLocal<MessageDigest> SHA256_LOCAL = new ThreadLocal<>();
+
+    private static MessageDigest sha256Digest() throws Exception {
+        MessageDigest digest = SHA256_LOCAL.get();
+        if (digest == null) {
+            digest = MessageDigest.getInstance("SHA-256");
+            SHA256_LOCAL.set(digest);
+        } else {
+            digest.reset();
+        }
+        return digest;
+    }
+
     /** Full-length hex SHA-256, or a stable hashCode fallback if the algorithm is unavailable. */
     public static String sha256(String value) {
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(nz(value).getBytes(StandardCharsets.UTF_8));
+            byte[] hash = sha256Digest().digest(nz(value).getBytes(StandardCharsets.UTF_8));
             return hex(hash);
         } catch (Throwable ignored) {
             return "h" + Integer.toHexString(nz(value).hashCode());
@@ -31,8 +43,13 @@ public final class Digests {
 
     /** Lowercase hexadecimal with two digits per byte, including leading zeroes. */
     public static String hex(byte[] bytes) {
-        char[] encoded = new char[bytes.length * 2];
-        for (int i = 0; i < bytes.length; i++) {
+        return hexPrefix(bytes, bytes.length);
+    }
+
+    private static String hexPrefix(byte[] bytes, int byteCount) {
+        int n = Math.min(byteCount, bytes.length);
+        char[] encoded = new char[n * 2];
+        for (int i = 0; i < n; i++) {
             int value = bytes[i] & 0xff;
             encoded[i * 2] = HEX.charAt(value >>> 4);
             encoded[i * 2 + 1] = HEX.charAt(value & 0x0f);
@@ -42,8 +59,13 @@ public final class Digests {
 
     /** Short digest used inside stable row identifiers. */
     public static String shortHash(String value) {
-        String full = sha256(value);
-        return full.length() <= 8 ? full : full.substring(0, 8);
+        try {
+            byte[] hash = sha256Digest().digest(nz(value).getBytes(StandardCharsets.UTF_8));
+            return hexPrefix(hash, 4);
+        } catch (Throwable ignored) {
+            String full = "h" + Integer.toHexString(nz(value).hashCode());
+            return full.length() <= 8 ? full : full.substring(0, 8);
+        }
     }
 
     static String nz(String value) {

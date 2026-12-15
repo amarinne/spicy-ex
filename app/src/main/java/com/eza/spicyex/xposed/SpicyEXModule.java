@@ -8,6 +8,7 @@ import android.os.Bundle;
 
 import androidx.annotation.NonNull;
 
+import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.BuildStamp;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.References;
@@ -23,7 +24,6 @@ import com.eza.spicyex.xposed.platform.XpRes;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
-import java.io.File;
 import java.lang.ref.WeakReference;
 
 /**
@@ -119,7 +119,6 @@ public final class SpicyEXModule extends XposedModule {
                     com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor.attachContext(context);
                     Diagnostics.event("bootstrap", "application_attach",
                             Diagnostics.context("process", Application.getProcessName()));
-                    cleanUpCache(context);
                     initSpotifyHook(xpPackage, context);
                 }, Context.class);
     }
@@ -127,7 +126,8 @@ public final class SpicyEXModule extends XposedModule {
     /** A cache hit requires no native library. Discovery owns and closes its temporary bridge. */
     private synchronized void initSpotifyHook(XpPackage xpPackage, Context context) {
         if (hookInitialized) return;
-        try (SpotifySymbolResolver symbols = new SpotifySymbolResolver(context, xpPackage.classLoader())) {
+        try (SpotifySymbolResolver symbols = new SpotifySymbolResolver(
+                context, xpPackage.classLoader(), BuildConfig.MODULE_SOURCE_SHA256)) {
             new NativeSpicyLyricsHook(context).init(xpPackage, symbols);
             hookInitialized = true;
             Diagnostics.markHookBootstrapComplete();
@@ -136,18 +136,6 @@ public final class SpicyEXModule extends XposedModule {
             XpLog.log(TAG + " hook initialization failed: " + throwable);
             Diagnostics.event("bootstrap", "hook_init_failed",
                     Diagnostics.context("reason", "symbol_initialization_failed"));
-        }
-    }
-
-    private void cleanUpCache(Context context) {
-        try {
-            File[] files = context.getCacheDir().listFiles();
-            if (files == null) return;
-            for (File file : files) {
-                if (file.getName().endsWith(".apk")) file.delete();
-            }
-        } catch (Throwable throwable) {
-            XpLog.log(TAG + " cache cleanup failed: " + throwable);
         }
     }
 

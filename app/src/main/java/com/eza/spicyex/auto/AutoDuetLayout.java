@@ -22,8 +22,6 @@ import java.util.Set;
  * <p>All members are pure and Android-free so the JVM suite pins the behavior.
  */
 public final class AutoDuetLayout {
-    /** Sung lines kept on screen at once: the primary plus one overlapping line. */
-    public static final int MAX_CONCURRENT_LYRIC_LINES = 2;
     /**
      * Minimum shared window for incidental lead-line overlaps. Explicit backing vocals retain
      * their authored shared window, including short responses below one second.

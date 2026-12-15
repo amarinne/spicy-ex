@@ -42,12 +42,19 @@ public final class CanonicalRow {
         return rowId(index, rowText) + "/s" + spanIndex + "#" + Digests.shortHash(Digests.nz(spanText));
     }
 
-    String digestPayload() {
-        StringBuilder out = new StringBuilder(64);
+    void appendDigestPayload(StringBuilder out) {
         out.append(rowId).append(Digests.SEP).append(text).append(Digests.SEP)
                 .append(startMs).append(Digests.SEP).append(endMs).append(Digests.SEP)
                 .append(interlude ? '1' : '0');
-        for (CanonicalSpan span : spans) out.append(Digests.SEP).append(span.digestPayload());
+        for (int i = 0, n = spans.size(); i < n; i++) {
+            out.append(Digests.SEP);
+            spans.get(i).appendDigestPayload(out);
+        }
+    }
+
+    String digestPayload() {
+        StringBuilder out = new StringBuilder(64);
+        appendDigestPayload(out);
         return out.toString();
     }
 }

@@ -1,9 +1,13 @@
 package com.eza.spicyex.lyrics.ai;
 
+import static com.eza.spicyex.lyrics.ai.AiWireJson.intOf;
+import static com.eza.spicyex.lyrics.ai.AiWireJson.objectOf;
+import static com.eza.spicyex.lyrics.ai.AiWireJson.stringOf;
+
+import com.eza.spicyex.lyrics.Json;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -249,92 +253,18 @@ public final class AiOpenAiProvider implements AiProvider {
                         AiContract.MAX_RESPONSE_BODY_BYTES);
     }
 
-    /**
-     * Folds a chat-completions event stream into the result an ordinary body would have given.
-     *
-     * <p>Content is bounded by {@link AiContract#MAX_RESPONSE_BYTES}, as a buffered body is; a
-     * trace past its share of {@link AiContract#MAX_RESPONSE_BODY_BYTES} is cut for display rather
-     * than failing a good answer. A stream that ends without a finish reason was cut off, which
-     * is a delivery failure, not an answer.
-     */
-    private static final class StreamAccumulator implements AiHttp.StreamSink {
-        private static final int REASONING_LIMIT =
-                AiContract.MAX_RESPONSE_BODY_BYTES - AiContract.MAX_RESPONSE_BYTES;
-        private final StreamListener listener;
-        private final StringBuilder text = new StringBuilder();
-        private final StringBuilder reasoning = new StringBuilder();
-        private String finish = "";
-        private JsonObject usage;
-        private boolean oversized;
-        private long textBytes;
-        private int notifiedReasoning;
-
-        private final long startedAtMs = System.currentTimeMillis();
-        private long firstEventMs = -1L;
-        private long firstContentMs = -1L;
-        private long lastContentMs = -1L;
-        private int events;
-        private int lineNotices;
-
+    private static final class StreamAccumulator extends AiStreamResponse {
         StreamAccumulator(StreamListener listener) {
-            this.listener = listener;
+            super(listener);
         }
 
-        /** Content-free timing for the module log: is the endpoint really streaming? */
-        String summary() {
-            return "events=" + events + " firstEventMs=" + firstEventMs
-                    + " firstContentMs=" + firstContentMs + " lastContentMs=" + lastContentMs
-                    + " lineNotices=" + lineNotices + " textChars=" + text.length()
-                    + " reasoningChars=" + reasoning.length();
-        }
-
-        @Override public void onData(String data) {
-            long now = System.currentTimeMillis() - startedAtMs;
-            events++;
-            if (firstEventMs < 0) firstEventMs = now;
-            JsonObject event = objectOf(data);
-            if (event == null) return;
-            if (event.has("usage") && event.get("usage").isJsonObject()) usage = event;
+        @Override void readEvent(JsonObject event, long elapsedMs) {
+            readUsage(event, "usage", AiOpenAiProvider::usageOf);
             JsonObject choice = firstChoice(event);
             if (choice == null) return;
-            String reason = stringOf(choice, "finish_reason");
-            if (!reason.isEmpty()) finish = reason;
-            JsonObject delta = choice.has("delta") && choice.get("delta").isJsonObject()
-                    ? choice.getAsJsonObject("delta") : null;
-            if (delta == null) return;
-            String piece = contentOf(delta);
-            if (!piece.isEmpty() && !oversized) {
-                if (firstContentMs < 0) firstContentMs = now;
-                lastContentMs = now;
-                text.append(piece);
-                textBytes += AiText.utf8Bytes(piece);
-                if (textBytes > AiContract.MAX_RESPONSE_BYTES) {
-                    oversized = true;
-                } else if (listener != null && (piece.indexOf('\n') >= 0 || piece.indexOf('}') >= 0)) {
-                    // Only a finished line (Meaning text) or JSON item (Sound) is worth parsing.
-                    lineNotices++;
-                    listener.onText(text.toString());
-                }
-            }
-            String thought = reasoningOf(delta);
-            if (!thought.isEmpty() && reasoning.length() < REASONING_LIMIT) {
-                reasoning.append(thought);
-                if (listener != null && reasoning.length() - notifiedReasoning >= 512) {
-                    notifiedReasoning = reasoning.length();
-                    listener.onReasoning(reasoning.toString());
-                }
-            }
-        }
-
-        AiProviderResult result(long bytes) {
-            if (oversized) return AiProviderResult.failed(AiProviderFailure.oversized(bytes));
-            if (finish.isEmpty()) {
-                return AiProviderResult.failed(AiProviderFailure.deliveryUnknown(
-                        AiProviderFailure.Cause.NETWORK, 0).withHttp(0, "stream_ended"));
-            }
-            return AiProviderResult.ok(text.toString(), reasoning.toString(),
-                    usage == null ? usageOf(new JsonObject()) : usageOf(usage),
-                    finishOf(finish), bytes);
+            readFinish(stringOf(choice, "finish_reason"), AiOpenAiProvider::finishOf);
+            JsonObject delta = Json.optObject(choice, "delta");
+            if (delta != null) append(contentOf(delta), reasoningOf(delta), elapsedMs);
         }
     }
 
@@ -354,12 +284,11 @@ public final class AiOpenAiProvider implements AiProvider {
     /**
      * Whether to ask a custom OpenAI-compatible gateway for the reasoning trace.
      *
-     * <p>Gateways such as CLIProxy return a thinking model's trace only when the request asks for
-     * it; {@code include_reasoning: true} asks without changing how much the model thinks. Without
-     * it a Gemini alias reasoned for ~3k tokens on 2026-11-19 and returned no trace. Official
-     * OpenAI rejects the field, and DeepSeek and OpenRouter have their own reasoning controls, so
-     * only the plain compatible profile on a non-OpenAI host asks — and never when the owner
-     * explicitly selected Reasoning: Off. Display only: not identity.
+     * <p>Some OpenAI-compatible gateways return a thinking model's trace only when the request
+     * asks for it; {@code include_reasoning: true} requests the trace without changing how much
+     * the model thinks. Official OpenAI rejects the field, and DeepSeek and OpenRouter have their
+     * own reasoning controls, so only the plain compatible profile on a non-OpenAI host asks —
+     * and never when Reasoning is set to Off. Display only: not identity.
      */
     private boolean asksForReasoningTrace(AiProviderConfig config) {
         if (config == null || !AiText.nz(config.providerVersion).startsWith("openai-v1")) {
@@ -795,26 +724,4 @@ public final class AiOpenAiProvider implements AiProvider {
         return AiProviderFailure.requestRejected(status);
     }
 
-    private static JsonObject objectOf(String body) {
-        try {
-            JsonElement parsed = JsonParser.parseString(AiText.nz(body));
-            return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
-        } catch (RuntimeException notJson) {
-            return null;
-        }
-    }
-
-    private static String stringOf(JsonObject source, String key) {
-        JsonElement value = source == null ? null : source.get(key);
-        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
-    }
-
-    private static int intOf(JsonObject source, String key) {
-        JsonElement value = source == null ? null : source.get(key);
-        try {
-            return value != null && value.isJsonPrimitive() ? value.getAsInt() : 0;
-        } catch (RuntimeException notANumber) {
-            return 0;
-        }
-    }
 }

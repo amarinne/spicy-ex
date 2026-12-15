@@ -12,6 +12,40 @@ import static org.junit.Assert.assertTrue;
 
 public class SpicyDiagnosticReportFactoryTest {
     @Test
+    public void descriptionValidationBlocksShortGibberishAndSecrets() {
+        assertEquals(DiagnosticReportContract.DescriptionIssue.TOO_SHORT,
+                DiagnosticReportContract.validateDescription(""));
+        assertEquals(DiagnosticReportContract.DescriptionIssue.TOO_SHORT,
+                DiagnosticReportContract.validateDescription("vhhb"));
+        assertEquals(DiagnosticReportContract.DescriptionIssue.TOO_SHORT,
+                DiagnosticReportContract.validateDescription("aaaaaaaaaa"));
+        String syntheticSecret = String.join("", "deepseek api ", "sk-", "abcdefghijklmnopqrstuvwxyz123456");
+        assertEquals(DiagnosticReportContract.DescriptionIssue.CONTAINS_SECRET,
+                DiagnosticReportContract.validateDescription(syntheticSecret));
+        assertEquals(DiagnosticReportContract.DescriptionIssue.VALID,
+                DiagnosticReportContract.validateDescription("无法使用"));
+        assertEquals(DiagnosticReportContract.DescriptionIssue.VALID,
+                DiagnosticReportContract.validateDescription("Timing is late after seeking."));
+    }
+
+    @Test
+    public void descriptionValidationAllowsBenignBugDescriptionsMentioningKeysOrTokens() {
+        String[] benignDescriptions = {
+                "API key: not working after update",
+                "api_key=redacted in logs, still getting 401",
+                "api_key=expired error shown when switching tracks",
+                "access_token=missing after Spotify restart",
+                "Bearer authentication keeps timing out on Wi-Fi",
+                "token: invalid error message appears on every song"
+        };
+        for (String description : benignDescriptions) {
+            assertEquals("Benign description falsely blocked: " + description,
+                    DiagnosticReportContract.DescriptionIssue.VALID,
+                    DiagnosticReportContract.validateDescription(description));
+        }
+    }
+
+    @Test
     public void draftRejectsLegacyStateAndTokenFields() {
         JsonObject root = minimalDraft();
         root.getAsJsonObject("productMetadata").addProperty("currentLyricState", "forbidden");
@@ -66,6 +100,24 @@ public class SpicyDiagnosticReportFactoryTest {
         assertTrue(pretty.contains("\n"));
         assertTrue(pretty.contains("  \"reportId\""));
         assertEquals(root, com.google.gson.JsonParser.parseString(pretty).getAsJsonObject());
+    }
+
+    @Test
+    public void xposedFrameworkMetadataBoundsStringsAndClampsVersionCode() {
+        JsonObject framework = SpicyDiagnosticReportFactory.xposedFrameworkJson(
+                "LSPosed", "1.10.2", 7182L);
+        assertEquals("LSPosed", framework.get("name").getAsString());
+        assertEquals("1.10.2", framework.get("version").getAsString());
+        assertEquals(7182L, framework.get("versionCode").getAsLong());
+
+        JsonObject fallback = SpicyDiagnosticReportFactory.xposedFrameworkJson(null, null, -5L);
+        assertEquals("", fallback.get("name").getAsString());
+        assertEquals("", fallback.get("version").getAsString());
+        assertEquals(0L, fallback.get("versionCode").getAsLong());
+
+        assertEquals("", com.eza.spicyex.xposed.platform.XpLog.frameworkName());
+        assertEquals("", com.eza.spicyex.xposed.platform.XpLog.frameworkVersion());
+        assertEquals(0L, com.eza.spicyex.xposed.platform.XpLog.frameworkVersionCode());
     }
 
     private static JsonObject minimalDraft() {

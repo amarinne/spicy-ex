@@ -81,21 +81,32 @@ public final class EditorControlRenderer {
         if (ControlSpec.tabCount(element) > 0) {
             throw new IllegalArgumentException(element + " renders one tab at a time");
         }
-        render(ControlRegistry.optionControls(element, context), context);
+        render(ControlRegistry.optionControls(element, context), null, context);
     }
 
     /** Renders the rows of one tab of a tabbed element. */
     public void render(ControlSpec.Element element, int tab, UiContext context) {
-        render(ControlRegistry.tabControls(element, tab, context), context);
+        render(element, tab, null, context);
     }
 
-    private void render(List<ControlSpec> controls, UiContext context) {
+    /** Renders the rows of one tab, omitting any group header that repeats {@code activeTabTitle}. */
+    public void render(ControlSpec.Element element, int tab, String activeTabTitle, UiContext context) {
+        render(ControlRegistry.tabControls(element, tab, context), activeTabTitle, context);
+    }
+
+    static String visibleGroupTitle(String resolvedTitle, String activeTabTitle) {
+        if (resolvedTitle == null || resolvedTitle.isEmpty()) return null;
+        if (activeTabTitle != null && resolvedTitle.equals(activeTabTitle)) return null;
+        return resolvedTitle;
+    }
+
+    private void render(List<ControlSpec> controls, String activeTabTitle, UiContext context) {
         String openGroup = null;
         for (int i = 0; i < controls.size(); i++) {
             ControlSpec spec = controls.get(i);
             String groupKey = groupKey(spec);
             if (!groupKey.equals(openGroup)) {
-                rows.beginGroup(title(spec));
+                rows.beginGroup(visibleGroupTitle(title(spec), activeTabTitle));
                 openGroup = groupKey;
             }
             boolean lastInGroup = i + 1 == controls.size()

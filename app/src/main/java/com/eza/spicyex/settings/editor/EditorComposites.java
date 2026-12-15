@@ -102,8 +102,9 @@ final class EditorComposites {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         changeLp.leftMargin = rows.dp(8);
         row.addView(change, changeLp);
-        rows.addOption(row, rows.matchWrap(HINT_GAP_DP));
-        addHint(spec, rows);
+        String hint = hintText(spec, rows);
+        rows.addOption(row, rows.matchWrap(hint.isEmpty() ? 0 : HINT_GAP_DP));
+        addHint(hint, rows);
     }
 
     private static void backgroundRandomEffects(ControlSpec spec, UiContext context, EditorRows rows,
@@ -135,12 +136,16 @@ final class EditorComposites {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         chooseLp.leftMargin = rows.dp(8);
         row.addView(choose, chooseLp);
-        rows.addOption(row, rows.matchWrap(HINT_GAP_DP));
-        addHint(spec, rows);
+        String hint = hintText(spec, rows);
+        rows.addOption(row, rows.matchWrap(hint.isEmpty() ? 0 : HINT_GAP_DP));
+        addHint(hint, rows);
     }
 
-    private static void addHint(ControlSpec spec, EditorRows rows) {
-        String hint = rows.resource(spec.hintKey);
+    private static String hintText(ControlSpec spec, EditorRows rows) {
+        return spec.hintKey == null ? "" : rows.resource(spec.hintKey);
+    }
+
+    private static void addHint(String hint, EditorRows rows) {
         if (!hint.isEmpty()) {
             rows.addOption(rows.text(hint, HINT_TEXT_SP, HINT_COLOR, false), rows.matchWrap(0));
         }
@@ -151,34 +156,26 @@ final class EditorComposites {
                 effect.storedLabel());
     }
 
+    static boolean shouldApplyFixedEffect(BackgroundEffect selected, BackgroundEffect current) {
+        return selected != null && selected != current;
+    }
+
     private static void showFixedPicker(ControlSpec spec, EditorRows rows,
             EditorControlRenderer.Host host, BackgroundEffect current) {
         PanelDialog dialog = new PanelDialog(rows.activity(),
                 rows.s("background_effect_title", "Background effect"));
-        List<View> optionViews = new ArrayList<>();
-        Runnable render = () -> {
-            removeViews(optionViews);
-            int shown = 0;
-            for (BackgroundEffect effect : BackgroundEffect.pickerValues()) {
-                String label = effectLabel(rows, effect);
-                TextView option = dialog.option(label, effect == current, () ->
-                        rows.apply(Settings.BACKGROUND_EFFECT, effect.storedLabel(),
-                                () -> host.backgroundStyleChanged(spec.element)));
-                option.setTag(EditorRows.choiceTag(Settings.BACKGROUND_EFFECT.key,
-                        effect.storedLabel()));
-                option.setContentDescription(label);
-                optionViews.add(option);
-                shown++;
-            }
-            if (shown == 0) {
-                TextView empty = rows.text(rows.s("background_search_empty",
-                        "No matching effects"), HINT_TEXT_SP, HINT_COLOR, false);
-                dialog.add(empty);
-                optionViews.add(empty);
-            }
-            dialog.refit();
-        };
-        render.run();
+        for (BackgroundEffect effect : BackgroundEffect.pickerValues()) {
+            String label = effectLabel(rows, effect);
+            TextView option = dialog.option(label, effect == current, () -> {
+                if (!shouldApplyFixedEffect(effect, current)) return;
+                rows.apply(Settings.BACKGROUND_EFFECT, effect.storedLabel(),
+                        () -> host.backgroundStyleChanged(spec.element));
+            });
+            option.setTag(EditorRows.choiceTag(Settings.BACKGROUND_EFFECT.key,
+                    effect.storedLabel()));
+            option.setContentDescription(label);
+        }
+        dialog.refit();
         dialog.secondary(rows.s("cancel", "Cancel"), null);
         dialog.show();
     }
@@ -358,11 +355,14 @@ final class EditorComposites {
         rows.addOption(row, rows.matchWrap(customRowFollows ? HINT_GAP_DP : 0));
     }
 
-    /** Font hint, the current-selection dropdown, then the selected font's coverage summary. */
+    /** Current-selection dropdown, then the selected font's coverage summary. */
     private static void customFontChooser(ControlSpec spec, EditorRows rows,
             EditorControlRenderer.Host host) {
-        rows.addOption(rows.text(rows.resource(spec.hintKey),
-                HINT_TEXT_SP, SOFT_HINT_COLOR, false), rows.matchWrap(HINT_GAP_DP));
+        String hint = hintText(spec, rows);
+        if (!hint.isEmpty()) {
+            rows.addOption(rows.text(hint, HINT_TEXT_SP, SOFT_HINT_COLOR, false),
+                    rows.matchWrap(HINT_GAP_DP));
+        }
 
         String path = rows.safeGetString(Settings.LYRICS_FONT_CUSTOM_PATH);
         TextView button = rows.chip(fontDisplayName(rows, path));
@@ -398,8 +398,8 @@ final class EditorComposites {
     }
 
     /**
-     * Mirrors PanelDialogs#reportFontCoverage's resolution order (a real file on disk, else an
-     * installed/system font family name) so the same value gets the same verdict in either surface.
+     * Resolves a font file on disk first, else an installed/system font family name, then reports
+     * any supported script coverage gaps via {@link LyricsFontValidator#missingScripts}.
      */
     private static String fontCoverageSummary(EditorRows rows, String path) {
         if (path == null || path.isEmpty()) return "";

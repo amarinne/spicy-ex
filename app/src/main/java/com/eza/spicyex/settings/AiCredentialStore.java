@@ -111,23 +111,23 @@ public final class AiCredentialStore {
         prefs.edit().remove(KEY_PREFIX + nz(providerId)).apply();
     }
 
-    /** Removes every stored secret and the key material behind them. */
-    public void deleteAll() {
-        if (prefs != null) prefs.edit().clear().apply();
-        if (cipher != null) cipher.clear();
-    }
-
     /**
-     * A masked form for display: enough to recognise which key is stored, never enough to use it.
-     *
-     * <p>Only the last four characters, and only for a key long enough that four characters do not
-     * meaningfully narrow it down.
+     * A masked form for display: enough prefix and suffix to recognise which key is stored,
+     * never enough to use it.
      */
     public static String mask(String secret) {
         String value = nz(secret);
         if (value.isEmpty()) return "";
-        if (value.length() <= 8) return "••••";
-        return "••••" + value.substring(value.length() - 4);
+        if (value.length() >= 12) {
+            return value.substring(0, 4) + "••••" + value.substring(value.length() - 4);
+        }
+        if (value.length() >= 6) {
+            return value.substring(0, 2) + "••••" + value.substring(value.length() - 2);
+        }
+        if (value.length() >= 3) {
+            return value.substring(0, 1) + "••••" + value.substring(value.length() - 1);
+        }
+        return "••••";
     }
 
     private static String nz(String value) {

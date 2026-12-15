@@ -226,7 +226,7 @@ public class AutoSymbolCacheTest {
     }
 
     @Test public void resolverRevisionInvalidatesStaleCacheEntries() throws Exception {
-        assertEquals(2, AutoSymbolCache.RESOLVER_REVISION);
+        assertEquals(3, AutoSymbolCache.RESOLVER_REVISION);
         String currentId = AutoSymbolCache.apkIdentity("/nonexistent/gearhead.apk", 1, 2);
         assertTrue(currentId.startsWith("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|"));
         String staleId = currentId.replace("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|", "resolver=1|");
@@ -309,5 +309,22 @@ public class AutoSymbolCacheTest {
         // Inactive or non-Spotify: never run recovery.
         assertFalse(AutoPrototypePolicy.shouldRecoverWeather(false, true, 0, false, 1000, 5000));
         assertFalse(AutoPrototypePolicy.shouldRecoverWeather(true, false, 0, false, 1000, 5000));
+    }
+
+    @Test public void warmLoadSkipsNativeScanMonitorAndChecksModuleBuild() throws Exception {
+        File file = temp.newFile();
+        String id = AutoSymbolCache.apkIdentity(file.getPath(), 5, 7);
+        String hash = com.eza.spicyex.BuildConfig.MODULE_SOURCE_SHA256;
+        assertTrue(hash.matches("[0-9a-f]{64}"));
+        assertTrue(id.contains("|module=" + hash));
+        assertTrue(AutoSymbolCache.save(file, id, sampleResults(true)));
+        ClassLoader loader = getClass().getClassLoader();
+        assertNull(AndroidAutoResolver.loadCached(file, id.replace(hash, "different"), loader));
+        synchronized (AndroidAutoResolver.class) {
+            java.util.concurrent.FutureTask<AndroidAutoResolver.Results> warm =
+                    new java.util.concurrent.FutureTask<>(() -> AndroidAutoResolver.loadCached(file, id, loader));
+            new Thread(warm).start();
+            assertTrue(warm.get(2, java.util.concurrent.TimeUnit.SECONDS).fromCache);
+        }
     }
 }

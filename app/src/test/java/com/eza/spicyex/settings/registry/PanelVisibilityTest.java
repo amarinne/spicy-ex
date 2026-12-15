@@ -176,6 +176,16 @@ public class PanelVisibilityTest {
     }
 
     @Test
+    public void cardTapTargetHidesWhileCardTapIsOff() {
+        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET, context(true)));
+        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET,
+                context(true, Settings.LIVE_CARD_TAP_MODE, "Single tap")));
+        UiContext off = context(true, Settings.LIVE_CARD_TAP_MODE, "Off");
+        assertTrue(visible(Settings.LIVE_CARD_TAP_MODE, off));
+        assertFalse(visible(Settings.LIVE_CARD_TAP_TARGET, off));
+    }
+
+    @Test
     public void theClientKeyRowShowsBeforeTheSourceIsEnabled() {
         assertTrue(visible(Settings.SPICY_ORG_CLIENT_KEY, context(true)));
     }

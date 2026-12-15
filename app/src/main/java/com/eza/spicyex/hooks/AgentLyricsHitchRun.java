@@ -63,11 +63,12 @@ final class AgentLyricsHitchRun {
      * Why the fullscreen surface is no longer visible, or "" when it is. Shared by {@link #start}
      * and the run monitor, so a run cannot start with a state the monitor would reject.
      *
-     * <p>Deliberately excludes {@link Activity#hasWindowFocus()}: the owner's Fold 3 reports
-     * {@code mCurrentFocus=null} and {@code mFocusedApp=null} during normal interaction, so focus
-     * would reject every run on a surface that is genuinely visible. Resume state (the platform
-     * fallback {@code !isFinishing()}, because public SDK {@code Activity} has no
-     * {@code isResumed()}), attachment, window visibility, and the same activity instance carry it.
+     * <p>Deliberately excludes {@link Activity#hasWindowFocus()}: some foldable devices (such as
+     * Galaxy Z Fold 3) report {@code mCurrentFocus=null} and {@code mFocusedApp=null} during normal
+     * interaction, so focus would reject every run on a surface that is genuinely visible. Resume
+     * state (the platform fallback {@code !isFinishing()}, because public SDK {@code Activity} has
+     * no {@code isResumed()}), attachment, window visibility, and the same activity instance carry
+     * it.
      */
     static String surfaceProblem(Activity activity, NativeSpicyShellView shell,
                                  String startActivityName, int startWindowVisibility) {

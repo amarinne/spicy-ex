@@ -114,6 +114,9 @@ public final class LyricsAnimationApplier {
             boolean appleGlow
     ) {
         if (line == null || line.words == null || line.words.isEmpty() || sink == null) return;
+        int lastNonBlankWord = appleStyle ? lastNonBlankWordIndex(line) : -1;
+        long avgWordDurationMs = (appleStyle && line.words.size() >= 3)
+                ? averageWordDurationMs(line) : -1L;
         for (int groupStart = 0; groupStart < line.words.size();) {
             int groupEnd = TimedWordGrouping.groupEnd(line, groupStart);
             SyllableSegment motionOwner = line.words.get(groupStart);
@@ -156,7 +159,7 @@ public final class LyricsAnimationApplier {
                     boolean strongWordPop = appleStyle && !grouped && !letterUnitMotion
                             && LyricVisuals.shouldUseLetterAnimator(motionOwner, appleStyle);
                     float emphasis = (appleStyle && !grouped)
-                            ? emphasisStrength(line, groupStart) : 0f;
+                            ? emphasisStrengthWithAverage(motionOwner, avgWordDurationMs) : 0f;
                     // Phrase modes animate the whole group wrapper. Word/Apple modes keep the
                     // wrapper neutral and animate each syllable below with damped springs; uniform
                     // zoom stays seam-locked via TimedWordMotionLayout.alignScaledSeams().
@@ -214,12 +217,15 @@ public final class LyricsAnimationApplier {
                 }
             }
             for (int wordIndex = groupStart; wordIndex <= groupEnd; wordIndex++) {
-                animateSegmentVisuals(line.words.get(wordIndex), positionMs, deltaSeconds,
+                SyllableSegment seg = line.words.get(wordIndex);
+                if (!LyricsSyllableViewState.isWordAttached(seg)) continue;
+                animateSegmentVisuals(seg, positionMs, deltaSeconds,
                         basePx, sink, spotlight, glowEnabled,
                         wordBounceEnabled, directMotion, liftMotion,
                         individualWordMotion && groupEnd == groupStart,
                         appleLift, appleGlow,
-                        appleStyle ? letterEmphasis(line, wordIndex) : null, line.bgLine);
+                        appleStyle ? LyricsSyllableViewState.cachedLetterEmphasis(
+                                seg, wordIndex == lastNonBlankWord) : null, line.bgLine);
             }
             groupStart = groupEnd + 1;
         }
@@ -348,19 +354,49 @@ public final class LyricsAnimationApplier {
     /** Reused per letter; the renderer runs on one thread. */
     private static final LyricEmphasis.Frame EMPHASIS_FRAME = new LyricEmphasis.Frame();
 
+    private static int lastNonBlankWordIndex(AppliedLine line) {
+        int last = line.words.size() - 1;
+        while (last > 0 && isWordBlank(line.words.get(last))) last--;
+        return last;
+    }
+
+    private static boolean isWordBlank(SyllableSegment seg) {
+        if (seg == null || seg.text == null) return true;
+        String text = seg.text;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) > ' ') return false;
+        }
+        return true;
+    }
+
+    private static long averageWordDurationMs(AppliedLine line) {
+        long totalDuration = 0;
+        int count = 0;
+        for (int i = 0, n = line.words.size(); i < n; i++) {
+            SyllableSegment w = line.words.get(i);
+            if (w != null && w.endMs > w.startMs) {
+                totalDuration += w.endMs - w.startMs;
+                count++;
+            }
+        }
+        return count < 2 ? -1L : totalDuration / count;
+    }
+
+    private static float emphasisStrengthWithAverage(SyllableSegment word, long avgDurationMs) {
+        if (avgDurationMs <= 0L || word == null || word.startMs < 0 || word.endMs <= word.startMs) {
+            return 0f;
+        }
+        return LyricAnimations.emphasisStrength(word.endMs - word.startMs, avgDurationMs);
+    }
+
     /** Apple's per-letter held-note distortion for this word, or null when it does not qualify. */
     static LyricEmphasis.Params letterEmphasis(AppliedLine line, int wordIndex) {
         if (line == null || line.words == null || wordIndex < 0
                 || wordIndex >= line.words.size()) return null;
         SyllableSegment word = line.words.get(wordIndex);
         if (word == null) return null;
-        int last = line.words.size() - 1;
-        while (last > 0 && (line.words.get(last) == null
-                || line.words.get(last).text == null
-                || line.words.get(last).text.trim().isEmpty())) {
-            last--;
-        }
-        return LyricEmphasis.forWord(word.text, word.startMs, word.endMs, wordIndex == last);
+        return LyricEmphasis.forWord(word.text, word.startMs, word.endMs,
+                wordIndex == lastNonBlankWordIndex(line));
     }
 
     /**
@@ -375,19 +411,7 @@ public final class LyricsAnimationApplier {
     static float emphasisStrength(AppliedLine line, int wordIndex) {
         if (line == null || line.words == null || line.words.size() < 3) return 0f;
         if (wordIndex < 0 || wordIndex >= line.words.size()) return 0f;
-        SyllableSegment word = line.words.get(wordIndex);
-        if (word == null || word.startMs < 0 || word.endMs <= word.startMs) return 0f;
-        long totalDuration = 0;
-        int count = 0;
-        for (SyllableSegment w : line.words) {
-            if (w != null && w.endMs > w.startMs) {
-                totalDuration += w.endMs - w.startMs;
-                count++;
-            }
-        }
-        if (count < 2) return 0f;
-        return LyricAnimations.emphasisStrength(
-                word.endMs - word.startMs, totalDuration / count);
+        return emphasisStrengthWithAverage(line.words.get(wordIndex), averageWordDurationMs(line));
     }
 
     static float wordMotionScale(boolean liftMotion, boolean active, boolean sung, float progress) {

@@ -1,11 +1,16 @@
 package com.eza.spicyex.settings.panel;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.eza.spicyex.lyrics.ai.AiModelDescriptor;
@@ -29,6 +34,8 @@ import java.util.function.Consumer;
 final class AiModelPicker {
     private final PanelDialog dialog;
     private final EditText search;
+    private final LinearLayout statusRow;
+    private final ProgressBar statusSpinner;
     private final TextView status;
     private final View typedRow;
     private final String current;
@@ -46,11 +53,25 @@ final class AiModelPicker {
         this.typedFormat = typedFormat;
         dialog = new PanelDialog(context, title).closeIcon(closeLabel).fillHeight();
         search = dialog.pinnedSearch(searchHint);
+        statusRow = new LinearLayout(context);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setVisibility(View.GONE);
+        float density = context.getResources().getDisplayMetrics().density;
+        int spinnerPx = Math.round(16f * density);
+        statusSpinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
+        statusSpinner.setIndeterminate(true);
+        statusSpinner.setIndeterminateTintList(ColorStateList.valueOf(PanelDialog.COL_ACCENT));
+        statusSpinner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams spinnerLp = new LinearLayout.LayoutParams(spinnerPx, spinnerPx);
+        spinnerLp.rightMargin = Math.round(8f * density);
+        statusRow.addView(statusSpinner, spinnerLp);
         status = new TextView(context);
         status.setTextSize(13f);
         status.setTextColor(PanelDialog.COL_SUMMARY);
-        status.setVisibility(View.GONE);
-        dialog.add(status);
+        statusRow.addView(status, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dialog.add(statusRow);
         for (String id : AiModelChoices.ordered(null, this.current)) addRow(id, "");
         typedRow = dialog.choiceRow("", "", false, () -> pick(typed));
         typedRow.setVisibility(View.GONE);
@@ -81,8 +102,15 @@ final class AiModelPicker {
 
     /** Status line above the list; empty hides it. */
     void status(String text) {
+        status(text, false);
+    }
+
+    /** Status line with optional inline spinner while model discovery is in flight. */
+    void status(String text, boolean loading) {
         status.setText(text == null ? "" : text);
-        status.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
+        statusSpinner.setVisibility(loading ? View.VISIBLE : View.GONE);
+        boolean show = loading || (text != null && !text.isEmpty());
+        statusRow.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     void models(List<AiModelDescriptor> models) {
@@ -138,6 +166,8 @@ final class AiModelPicker {
 
     private void pick(String id) {
         if (id == null || id.isEmpty() || onPick == null) return;
+        // The current model is already applied; picking it again must not rebuild the section.
+        if (id.equals(current)) return;
         onPick.accept(id);
     }
 }

@@ -87,6 +87,30 @@ public class NativeLyricsNetworkHookTest {
         assertNull(capturedTrack.get());
     }
 
+    @Test public void bytesHookCapturesPairedJsonAndIgnoresBinaryPayloads() throws Throwable {
+        ResponseBody binary = ResponseBody.create(MediaType.get("application/octet-stream"),
+                new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32});
+        bodies.add(binary);
+        assertEquals(40, ((byte[]) call("bytes", binary, null)).length);
+        assertNull(capturedTrack.get());
+
+        ResponseBody paired = pairedBody(TRACK_B);
+        assertTrue(((byte[]) call("bytes", paired, null)).length > 32);
+        assertEquals(TRACK_B, capturedTrack.get());
+        assertFalse(pending().containsKey(paired));
+    }
+
+    @Test public void unpairedEmbeddedTrackLyricsJsonStillCaptures() throws Throwable {
+        ResponseBody body = ResponseBody.create(MediaType.get("application/json"),
+                "{\"track\":\"spotify:track:" + TRACK_A
+                        + "\",\"lines\":[{\"words\":\"Hello world\",\"startTimeInMs\":1000}]}");
+        bodies.add(body);
+        assertTrue(((String) call("string", body, null)).contains("Hello world"));
+        assertEquals(TRACK_A, capturedTrack.get());
+    }
+
     private ResponseBody pairedBody(String id) throws Exception {
         ResponseBody body = ResponseBody.create(MediaType.get("application/json"),
                 "{\"lines\":[{\"words\":\"Hello\",\"startTimeInMs\":1000}]}");

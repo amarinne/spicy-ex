@@ -34,7 +34,10 @@ public final class DiagnosticReceiptInstrumentation {
             String id = "R1-00000000000000000000000001";
             SpicyDiagnosticReportFactory.Draft draft = new SpicyDiagnosticReportFactory.Draft(
                     id, "other", "Disposable receipt preview", "{}", "", "", SpicySetupCheckPolicy.Result.unknown());
-            DiagnosticUploader.Receipt receipt = new DiagnosticUploader.Receipt(id, "2026-10-12T00:00:00Z", null, "indefinite");
+            DiagnosticUploader.Receipt receipt = DiagnosticUploader.parseReceipt(
+                    "{\"reportId\":\"" + id + "\",\"receivedAtUtc\":\"2026-10-12T00:00:00Z\","
+                            + "\"rawExpiresAtUtc\":null,\"retentionPolicy\":\"indefinite\"}", id);
+            if (receipt == null) throw new AssertionError("disposable receipt is invalid");
             Method show = DiagnosticReportingDialog.class.getDeclaredMethod("showReceipt", android.content.Context.class,
                     SettingsUiStrings.class, SpicyDiagnosticReportFactory.Draft.class, DiagnosticUploader.Receipt.class);
             show.setAccessible(true);

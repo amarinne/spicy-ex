@@ -105,15 +105,21 @@ final class LayoutEditOverlayViews {
     static final class FocusLineView extends View {
         private static final int CORNER_ARM_DP = 8;
         private static final int BRACKET_HALF_HEIGHT_DP = 10;
-        private static final int INSET_DP = 20;
+        static final int INSET_DP = 20;
+        static final int BRACKET_OUTSET_DP = 8;
+        static final int MIN_EDGE_DP = 4;
+        private final Supplier<ViewGroup> mountedRowsHostSupplier;
         private final android.graphics.Paint bracketPaint =
                 new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Paint dashPaint =
                 new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private boolean isSelected;
+        private float lastBracketLeft = Float.NaN;
+        private float lastBracketRight = Float.NaN;
 
-        FocusLineView(Activity activity) {
+        FocusLineView(Activity activity, Supplier<ViewGroup> mountedRowsHostSupplier) {
             super(activity);
+            this.mountedRowsHostSupplier = mountedRowsHostSupplier;
             bracketPaint.setStyle(android.graphics.Paint.Style.STROKE);
             bracketPaint.setStrokeWidth(dp(3));
             bracketPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
@@ -136,14 +142,77 @@ final class LayoutEditOverlayViews {
             invalidate();
         }
 
+        void syncBracketSpan() {
+            if (getWidth() <= 0) return;
+            float[] span = resolveCurrentBracketSpan();
+            if (span[0] != lastBracketLeft || span[1] != lastBracketRight) {
+                lastBracketLeft = span[0];
+                lastBracketRight = span[1];
+                invalidate();
+            }
+        }
+
+        private float[] resolveCurrentBracketSpan() {
+            return resolveBracketSpan(getWidth(), dp(MIN_EDGE_DP), dp(INSET_DP),
+                    dp(BRACKET_OUTSET_DP), measureMountedContentSpan());
+        }
+
+        private float[] measureMountedContentSpan() {
+            ViewGroup host = mountedRowsHostSupplier == null ? null : mountedRowsHostSupplier.get();
+            if (host == null || host.getChildCount() == 0) return null;
+            int[] myLoc = new int[2];
+            getLocationOnScreen(myLoc);
+            int[] rowLoc = new int[2];
+            float[] span = null;
+            for (int i = 0; i < host.getChildCount(); i++) {
+                View row = host.getChildAt(i);
+                if (row == null || row.getVisibility() != View.VISIBLE
+                        || row.getWidth() <= 0 || row.getHeight() <= 0) continue;
+                row.getLocationOnScreen(rowLoc);
+                float left = rowLoc[0] - myLoc[0] + row.getPaddingLeft();
+                float top = rowLoc[1] - myLoc[1] + row.getPaddingTop();
+                float right = rowLoc[0] - myLoc[0] + row.getWidth() - row.getPaddingRight();
+                float bottom = rowLoc[1] - myLoc[1] + row.getHeight() - row.getPaddingBottom();
+                if (right <= left || bottom <= top) continue;
+                span = mergeRowContentSpan(span, left, right);
+            }
+            return span;
+        }
+
+        static float[] mergeRowContentSpan(float[] current, float rowLeft, float rowRight) {
+            if (rowRight <= rowLeft) return current;
+            if (current == null || current.length < 2) return new float[]{rowLeft, rowRight};
+            return new float[]{Math.min(current[0], rowLeft), Math.max(current[1], rowRight)};
+        }
+
+        static float[] resolveBracketSpan(int viewWidthPx, float minEdgePx, float defaultInsetPx,
+                float outsetPx, float[] contentSpan) {
+            float fallbackLeft = defaultInsetPx;
+            float fallbackRight = viewWidthPx - defaultInsetPx;
+            if (contentSpan == null || contentSpan.length < 2 || contentSpan[1] <= contentSpan[0]) {
+                return new float[]{fallbackLeft, fallbackRight};
+            }
+            float minLeft = Math.min(minEdgePx, viewWidthPx / 2f);
+            float maxRight = Math.max(minLeft, viewWidthPx - minEdgePx);
+            float left = Math.max(minLeft, Math.min(maxRight, contentSpan[0] - outsetPx));
+            float right = Math.max(minLeft, Math.min(maxRight, contentSpan[1] + outsetPx));
+            if (right <= left) {
+                return new float[]{fallbackLeft, fallbackRight};
+            }
+            return new float[]{left, right};
+        }
+
         @Override
         protected void onDraw(android.graphics.Canvas canvas) {
             super.onDraw(canvas);
             float centerY = getHeight() / 2f;
             float arm = dp(CORNER_ARM_DP);
             float halfBracket = dp(BRACKET_HALF_HEIGHT_DP);
-            float left = dp(INSET_DP);
-            float right = getWidth() - dp(INSET_DP);
+            float[] span = resolveCurrentBracketSpan();
+            lastBracketLeft = span[0];
+            lastBracketRight = span[1];
+            float left = span[0];
+            float right = span[1];
 
             android.graphics.Path corners = new android.graphics.Path();
             // Top-left / bottom-left.

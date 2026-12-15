@@ -259,18 +259,6 @@ public final class LyricsShareCardController {
         show();
     }
 
-    /** No lyrics for this track at all: fall back to a plain "now playing" track card. */
-    void showTrackCard(ViewGroup root, SpotifyTrack track, Bitmap art) {
-        this.sourceRow = null;
-        this.root = root;
-        this.document = null;
-        this.track = track;
-        this.artwork = art;
-        this.picked.clear();
-        this.showTranslation = false;
-        show();
-    }
-
     private String s(String key, String fallback) {
         return strings.get("share_" + key, fallback);
     }

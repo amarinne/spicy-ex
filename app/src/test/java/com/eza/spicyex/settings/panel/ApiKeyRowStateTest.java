@@ -32,13 +32,22 @@ public final class ApiKeyRowStateTest {
         settings.setModelName("gpt-4o-mini");
     }
 
-    @Test public void aStoredKeyIsShownAsAMaskOnly() {
+    @Test public void aStoredKeyIsShownAsPrefixAndSuffixMaskOnly() {
         assertTrue(credentials.save(settings.credentialScope(), SECRET));
         ApiKeyRowState row = new ApiKeyRowState(settings);
 
         String displayed = row.displayed();
-        assertEquals("••••abcd", displayed);
+        assertEquals("sk-l••••abcd", displayed);
         assertFalse("the row must never carry plaintext", displayed.contains(SECRET));
+    }
+
+    @Test public void maskShowsPrefixAndSuffixAcrossKeyLengths() {
+        assertEquals("", AiCredentialStore.mask(""));
+        assertEquals("", AiCredentialStore.mask(null));
+        assertEquals("••••", AiCredentialStore.mask("ab"));
+        assertEquals("a••••e", AiCredentialStore.mask("abcde"));
+        assertEquals("ab••••gh", AiCredentialStore.mask("abcdefgh"));
+        assertEquals("AIza••••wxyz", AiCredentialStore.mask("AIzaSyD-1234567890wxyz"));
     }
 
     @Test public void revealingDoesNotChangeWhatTheRowHolds() {

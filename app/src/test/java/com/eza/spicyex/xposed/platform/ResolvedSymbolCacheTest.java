@@ -232,4 +232,38 @@ public class ResolvedSymbolCacheTest {
         assertEquals(1, newVersionCalls.get());
         assertEquals("hits=0 misses=1", upgraded.stats());
     }
+
+    @Test public void warmHitDoesNotWaitForUnrelatedScan() throws Exception {
+        ResolvedSymbolCache symbols = cache(temporary.newFile(), "build");
+        symbols.flag("ready", () -> true);
+        java.util.concurrent.CountDownLatch scanning = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.FutureTask<Boolean> cold = new java.util.concurrent.FutureTask<>(() ->
+                symbols.flag("cold", () -> {
+                    scanning.countDown();
+                    finish.await();
+                    return false;
+                }));
+        new Thread(cold).start();
+        try {
+            assertTrue(scanning.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.FutureTask<Boolean> warm = new java.util.concurrent.FutureTask<>(() ->
+                    symbols.flag("ready", () -> { throw new AssertionError("rescanned"); }));
+            new Thread(warm).start();
+            assertTrue(warm.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            finish.countDown();
+        }
+        assertFalse(cold.get());
+    }
+
+    @Test public void rejectedFreshMethodIsNotAConfirmedAbsence() throws Exception {
+        File file = temporary.newFile();
+        Method wrong = Fixture.class.getDeclaredMethod("present");
+        Method right = Fixture.class.getDeclaredMethod("value");
+        assertNull(cache(file, "same").optionalMethod("endpoint", right::equals, () -> wrong));
+        assertEquals(right, cache(file, "same").optionalMethod("endpoint", right::equals, () -> right));
+        assertThrows(NoSuchMethodException.class, () ->
+                cache(file, "new").method("endpoint", right::equals, () -> wrong));
+    }
 }

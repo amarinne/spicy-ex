@@ -1,6 +1,7 @@
 package com.eza.spicyex.hooks;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -8,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.eza.spicyex.ui.SettingsUiStrings;
@@ -305,23 +307,25 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
 
     private void patch(RowView view, CatalogPickerState.Shown shown) {
         CatalogPickerModel.Row row = shown.row;
-        if (row.kind == CatalogPickerModel.RowKind.ACTION_IMPORT) {
-            row = row.withTitle(text(strings, "source_picker_import", "Import lyrics"));
-            if (shown.pending) row = row.withSubtitle(text(strings, "source_picker_importing", "Importing…"));
+        String title = resolveRowTitle(row, shown.armed, strings);
+        if (row.kind == CatalogPickerModel.RowKind.ACTION_IMPORT && shown.pending) {
+            row = row.withSubtitle(text(strings, "source_picker_importing", "Importing…"));
         }
-        view.title.setText((row.selected ? "✓ " : "") + row.title);
+        view.title.setText(formatRowTitle(title, row.selected));
         view.title.setTextColor(row.selected ? PanelDialog.COL_ACCENT : PanelDialog.COL_TITLE);
-        String subtitle = row.kind == CatalogPickerModel.RowKind.SOURCE && !shown.pending && !row.stored
-                && row.sourceId == com.eza.spicyex.lyrics.CatalogSource.SourceId.SPICY_ORG
-                && !com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.has(activity)
+        boolean keyMissing = isSpicyOrgKeyMissing(row,
+                com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.has(activity));
+        String subtitle = keyMissing && !shown.pending
                 ? text(strings, "source_picker_spicy_key_required", "Add your personal client key in Settings")
                 : row.subtitle;
         view.subtitle.setText(subtitle);
-        patchTrailing(view, row);
-        view.root.setContentDescription(row.title + ", " + subtitle
-                + (row.selected ? ", selected" : ""));
-        view.root.setEnabled(!shown.pending);
-        view.root.setAlpha(shown.pending ? 0.5f : 1f);
+        view.subtitle.setVisibility(subtitleVisibility(row.kind, subtitle));
+        patchTrailing(view, row, shown.pending);
+        view.root.setContentDescription(formatContentDescription(title, subtitle, row.selected));
+        boolean interactive = !shown.pending && !keyMissing;
+        view.root.setEnabled(interactive);
+        view.root.setClickable(interactive);
+        view.root.setAlpha(rowAlpha(shown.pending, keyMissing));
         // Holding a row is only meaningful for a stored candidate; every other row clears the menu.
         boolean holdable = shown.source.kind == CatalogPickerModel.RowKind.SOURCE
                 && shown.source.stored;
@@ -329,12 +333,93 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
         view.root.setLongClickable(holdable);
     }
 
+    static String resolveRowTitle(CatalogPickerModel.Row row, boolean armed,
+                                  SettingsUiStrings strings) {
+        if (row == null) return "";
+        if (row.kind == CatalogPickerModel.RowKind.ACTION_IMPORT) {
+            return text(strings, "source_picker_import", "Import lyrics");
+        }
+        if (row.kind == CatalogPickerModel.RowKind.ACTION_DELETE_TRACK && !armed) {
+            return text(strings, "source_picker_delete", "Clear saved lyrics");
+        }
+        return row.title;
+    }
+
+    static String formatRowTitle(String title, boolean selected) {
+        String safeTitle = title == null ? "" : title;
+        return (selected ? "✓ " : "") + safeTitle;
+    }
+
+    static int subtitleVisibility(CatalogPickerModel.RowKind kind, String subtitle) {
+        boolean empty = subtitle == null || subtitle.isEmpty();
+        if (kind == CatalogPickerModel.RowKind.ACTION_IMPORT) {
+            return empty ? View.INVISIBLE : View.VISIBLE;
+        }
+        return empty ? View.GONE : View.VISIBLE;
+    }
+
+    static String formatContentDescription(String title, String subtitle, boolean selected) {
+        String safeTitle = title == null ? "" : title;
+        String safeSubtitle = subtitle == null ? "" : subtitle;
+        String base = safeSubtitle.isEmpty() ? safeTitle : safeTitle + ", " + safeSubtitle;
+        return base + (selected ? ", selected" : "");
+    }
+
+    static boolean isAutoActive(List<CatalogPickerModel.Row> rows) {
+        if (rows == null) return false;
+        for (CatalogPickerModel.Row row : rows) {
+            if (row != null && row.kind == CatalogPickerModel.RowKind.AUTO) {
+                return row.selected;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when tapping {@code row} would only re-select the already active mode or manual pin.
+     * A stored source that is currently selected solely as the Auto winner stays tappable so the
+     * user can manually pin it.
+     */
+    static boolean isAlreadyActiveSelection(CatalogPickerModel.Row row, boolean autoActive) {
+        if (row == null || !row.selected) return false;
+        if (row.kind == CatalogPickerModel.RowKind.AUTO) return true;
+        return row.kind == CatalogPickerModel.RowKind.SOURCE && row.stored && !autoActive;
+    }
+
+    static boolean isSpicyOrgKeyMissing(CatalogPickerModel.Row row, boolean hasSpicyOrgKey) {
+        return row != null
+                && row.kind == CatalogPickerModel.RowKind.SOURCE
+                && !row.stored
+                && row.sourceId == com.eza.spicyex.lyrics.CatalogSource.SourceId.SPICY_ORG
+                && !hasSpicyOrgKey;
+    }
+
+    static float rowAlpha(boolean pending, boolean keyMissing) {
+        if (pending) return 0.5f;
+        return keyMissing ? 0.55f : 1f;
+    }
+
     /**
      * Right-aligned status glyph, created only for a row that needs one. Stored sources show a
      * green circle-tick, fetched-but-empty ones an X, and the delete action a trash icon; rows
      * with no outcome have none, so every row's text starts at the same inset.
      */
-    private void patchTrailing(RowView view, CatalogPickerModel.Row row) {
+    private void patchTrailing(RowView view, CatalogPickerModel.Row row, boolean pending) {
+        if (pending) {
+            if (!(view.trailing instanceof ProgressBar)) {
+                if (view.trailing != null) view.root.removeView(view.trailing);
+                ProgressBar spinner = new ProgressBar(activity, null, android.R.attr.progressBarStyleSmall);
+                spinner.setIndeterminate(true);
+                spinner.setIndeterminateTintList(ColorStateList.valueOf(PanelDialog.COL_ACCENT));
+                spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+                spinnerParams.leftMargin = dp(8);
+                spinner.setLayoutParams(spinnerParams);
+                view.root.addView(spinner);
+                view.trailing = spinner;
+            }
+            return;
+        }
         ActionIconDrawable.Kind kind;
         int color;
         if (row.kind == CatalogPickerModel.RowKind.ACTION_DELETE_TRACK) {
@@ -352,8 +437,12 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
             }
             return;
         }
-        if (view.trailing == null) {
-            ImageView icon = new ImageView(activity);
+        ImageView icon;
+        if (view.trailing instanceof ImageView) {
+            icon = (ImageView) view.trailing;
+        } else {
+            if (view.trailing != null) view.root.removeView(view.trailing);
+            icon = new ImageView(activity);
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
             iconParams.leftMargin = dp(8);
@@ -361,7 +450,7 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
             view.root.addView(icon);
             view.trailing = icon;
         }
-        view.trailing.setImageDrawable(new ActionIconDrawable(kind, color, density()));
+        icon.setImageDrawable(new ActionIconDrawable(kind, color, density()));
     }
 
     private String checkingLabel() {
@@ -393,17 +482,24 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
             }
             dispatch(state.disarmed());
             CatalogPickerModel.Row source = row.source;
+            boolean autoActive = isAutoActive(state.rows);
             switch (source.kind) {
                 case AUTO:
+                    if (isAlreadyActiveSelection(source, autoActive)) break;
                     run(key, host::resetCatalogToAuto,
                             text(strings, "source_picker_selected", "Source selected"));
                     break;
                 case SOURCE:
                     if (source.stored && !source.candidateId.isEmpty()) {
+                        if (isAlreadyActiveSelection(source, autoActive)) break;
                         run(key, callback -> host.selectCatalogCandidate(source.candidateId,
                                 callback), text(strings, "source_picker_selected",
                                 "Source selected"));
                     } else if (source.checkable && source.sourceId != null) {
+                        if (isSpicyOrgKeyMissing(source,
+                                com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.has(activity))) {
+                            break;
+                        }
                         run(key, callback -> host.refreshCatalogSource(source.sourceId, callback),
                                 text(strings, "source_picker_checked", "Source checked"));
                     }
@@ -593,7 +689,7 @@ public final class LyricsSourcePickerDialog implements LyricsSessionManager.List
         final TextView title;
         final TextView subtitle;
         final LinearLayout.LayoutParams params;
-        ImageView trailing;
+        View trailing;
 
         RowView(String key) {
             int pad = dp(12);

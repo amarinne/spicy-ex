@@ -41,6 +41,10 @@ public class AppliedLine {
     public boolean bgLine;
     public boolean oppositeAligned;
 
+    /** Renderer-owned state slots stored directly to avoid WeakHashMap lookups every frame. */
+    public transient Object renderState;
+    public transient Object animationState;
+
     /** Memo for {@link #isShortText(int)}: the exact {@code text} instance it was measured from,
      *  so a line whose text is replaced during secondary processing re-measures itself. */
     private String shortTextKey;

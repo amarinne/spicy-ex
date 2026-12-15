@@ -4,11 +4,15 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -131,13 +135,11 @@ public final class MandarinG2pM {
     }
 
     private static final class PhraseSelection {
-        final String text;
         final String[] readings;
         final int start;
         final int end;
 
-        PhraseSelection(String text, String[] readings, int start, int end) {
-            this.text = text;
+        PhraseSelection(String[] readings, int start, int end) {
             this.readings = readings;
             this.start = start;
             this.end = end;
@@ -167,7 +169,7 @@ public final class MandarinG2pM {
 
     private final Map<String, CharacterEntry> characters;
     private final Map<String, String[]> digest;
-    private final Map<String, String[][]> phrases;
+    private final PhraseTable phrases;
     private final Map<String, String> shadow;
     private final String[] tokens;
     private final Map<String, Integer> tokenToIndex;
@@ -178,9 +180,13 @@ public final class MandarinG2pM {
     private final String[] classes;
     private final G2pMModel model;
     private final int maxPhraseLength;
+    /** Max phrase length starting with each BMP char; prunes unsuccessful phrase scans. */
+    private final byte[] maxPhraseByFirstChar;
 
     private MandarinG2pM(Map<String, CharacterEntry> characters, Map<String, String[]> digest,
-                         Map<String, String[][]> phrases, Map<String, String> shadow,
+                         PhraseTable phrases, int maxPhraseLength,
+                         byte[] maxPhraseByFirstChar,
+                         Map<String, String> shadow,
                          String[] tokens, Map<String, Integer> tokenToIndex,
                          int padIndex, int unkIndex, int bosIndex, int eosIndex,
                          String[] classes, G2pMModel model) {
@@ -196,7 +202,31 @@ public final class MandarinG2pM {
         this.eosIndex = eosIndex;
         this.classes = classes;
         this.model = model;
-        this.maxPhraseLength = maxPhraseLength(phrases);
+        this.maxPhraseLength = maxPhraseLength;
+        this.maxPhraseByFirstChar = maxPhraseByFirstChar;
+    }
+
+    /** Direct phrase-table lookup for one already-normalized token surface. */
+    String[][] phraseReadings(String normalizedToken) {
+        int id = phrases.find(normalizedToken);
+        return id < 0 ? null : phrases.getRows(id);
+    }
+
+    /**
+     * Tri-state neutral check for one normalized token at {@code at}:
+     * {@code -1} if absent from phrase table, {@code 1} if all rows have tone 5 at {@code at},
+     * {@code 0} otherwise.
+     */
+    int phraseNeutralAt(String normalizedToken, int at) {
+        return phrases.neutralAt(normalizedToken, at);
+    }
+
+    private int maxPhraseStartingWith(String first) {
+        if (first.length() == 1) {
+            int limit = maxPhraseByFirstChar[first.charAt(0)] & 0xFF;
+            return limit == 255 ? maxPhraseLength : limit;
+        }
+        return maxPhraseLength;
     }
 
     /** Parsed counts and construction facts for pack receipts and tests. */
@@ -205,9 +235,7 @@ public final class MandarinG2pM {
     }
 
     public int phraseCount() {
-        int rows = 0;
-        for (String[][] values : phrases.values()) rows += values.length;
-        return rows;
+        return phrases.totalRows;
     }
 
     public int digestCount() {
@@ -283,8 +311,9 @@ public final class MandarinG2pM {
         if (wholeHan) {
             PhraseSelection whole = phraseForRun(join(normalized(prepared), 0, prepared.length));
             if (whole != null) {
+                PhraseSelection shared = new PhraseSelection(whole.readings, 0, prepared.length);
                 for (int index = 0; index < prepared.length; index++) {
-                    exact.put(index, new PhraseSelection(whole.text, whole.readings, 0, prepared.length));
+                    exact.put(index, shared);
                 }
             }
         }
@@ -414,13 +443,17 @@ public final class MandarinG2pM {
     }
 
     private PhraseSelection phraseForRun(String run) {
-        String[][] rows = phrases.get(run);
-        if (rows == null || rows.length == 0) return null;
-        Map<String, String[]> distinct = new LinkedHashMap<>();
-        for (String[] reading : rows) distinct.put(String.join(" ", reading), reading);
-        if (distinct.size() != 1) return null;
-        String[] readings = distinct.values().iterator().next();
-        return new PhraseSelection(run, readings, 0, 0);
+        int id = phrases.find(run);
+        if (id < 0) return null;
+        if (!phrases.hasExtraRows(id)) {
+            return new PhraseSelection(phrases.primaryRow(id), 0, 0);
+        }
+        String[][] rows = phrases.getRows(id);
+        String[] first = rows[0];
+        for (int i = 1; i < rows.length; i++) {
+            if (!Arrays.equals(first, rows[i])) return null;
+        }
+        return new PhraseSelection(first, 0, 0);
     }
 
     /**
@@ -429,52 +462,72 @@ public final class MandarinG2pM {
      */
     private void fillFromPhrases(Prepared[] prepared, int start, int end,
                                  Map<Integer, PhraseSelection> target) {
-        final class Best {
-            final int length;
-            final Set<String> readings = new LinkedHashSet<>();
-            final String text;
-            final int start;
-            final int finish;
+        int runLen = end - start;
+        if (runLen < 2) return;
+        int[] bestLen = new int[runLen];
+        String[] bestReading = new String[runLen];
+        boolean[] ambiguous = new boolean[runLen];
+        int[] bestStart = new int[runLen];
+        int[] bestFinish = new int[runLen];
+        StringBuilder keyBuf = new StringBuilder(Math.min(maxPhraseLength, runLen) * 2);
+        int[] charEnds = new int[Math.min(maxPhraseLength, runLen) + 1];
 
-            Best(int length, String text, int start, int finish) {
-                this.length = length;
-                this.text = text;
-                this.start = start;
-                this.finish = finish;
-            }
-        }
-        Map<Integer, Best> best = new HashMap<>();
-        String[] chars = normalized(prepared);
         for (int offset = start; offset < end; offset++) {
-            int limit = Math.min(maxPhraseLength, end - offset);
+            int maxForFirst = maxPhraseStartingWith(prepared[offset].normalized);
+            int limit = Math.min(maxForFirst, end - offset);
+            if (limit < 2) continue;
+            // Build longest prefix once and shrink length for shorter candidates.
+            keyBuf.setLength(0);
+            for (int k = 0; k < limit; k++) {
+                keyBuf.append(prepared[offset + k].normalized);
+                charEnds[k + 1] = keyBuf.length();
+            }
             for (int length = limit; length >= 2; length--) {
-                String text = join(chars, offset, offset + length);
-                String[][] rows = phrases.get(text);
-                if (rows == null) continue;
-                Set<String> distinct = new LinkedHashSet<>();
-                for (String[] reading : rows) distinct.add(String.join(" ", reading));
-                for (String phrase : distinct) {
-                    String[] syllables = phrase.split(" ");
-                    for (int offsetInPhrase = 0; offsetInPhrase < length; offsetInPhrase++) {
-                        int index = offset + offsetInPhrase;
-                        String reading = syllables[offsetInPhrase];
-                        Best current = best.get(index);
-                        if (current == null || length > current.length) {
-                            Best next = new Best(length, text, offset, offset + length);
-                            next.readings.add(reading);
-                            best.put(index, next);
-                        } else if (length == current.length) {
-                            current.readings.add(reading);
+                keyBuf.setLength(charEnds[length]);
+                int entryId = phrases.find(keyBuf);
+                if (entryId < 0) continue;
+                int sylStart = phrases.sylOffset[entryId];
+                for (int offsetInPhrase = 0; offsetInPhrase < length; offsetInPhrase++) {
+                    int rel = (offset - start) + offsetInPhrase;
+                    String reading = phrases.syllableAt(sylStart + offsetInPhrase);
+                    int cur = bestLen[rel];
+                    if (length > cur) {
+                        bestLen[rel] = length;
+                        bestReading[rel] = reading;
+                        ambiguous[rel] = false;
+                        bestStart[rel] = offset;
+                        bestFinish[rel] = offset + length;
+                    } else if (length == cur && !ambiguous[rel] && !reading.equals(bestReading[rel])) {
+                        ambiguous[rel] = true;
+                    }
+                }
+                List<short[]> extras = phrases.extraRows(entryId);
+                if (extras != null) {
+                    for (int r = 0; r < extras.size(); r++) {
+                        short[] row = extras.get(r);
+                        for (int offsetInPhrase = 0; offsetInPhrase < length; offsetInPhrase++) {
+                            int rel = (offset - start) + offsetInPhrase;
+                            String reading = phrases.syllableById(row[offsetInPhrase]);
+                            int cur = bestLen[rel];
+                            if (length > cur) {
+                                bestLen[rel] = length;
+                                bestReading[rel] = reading;
+                                ambiguous[rel] = false;
+                                bestStart[rel] = offset;
+                                bestFinish[rel] = offset + length;
+                            } else if (length == cur && !ambiguous[rel] && !reading.equals(bestReading[rel])) {
+                                ambiguous[rel] = true;
+                            }
                         }
                     }
                 }
             }
         }
-        for (Map.Entry<Integer, Best> entry : best.entrySet()) {
-            Best item = entry.getValue();
-            if (item.readings.size() != 1) continue;
-            target.put(entry.getKey(), new PhraseSelection(item.text,
-                    new String[] {item.readings.iterator().next()}, item.start, item.finish));
+        for (int rel = 0; rel < runLen; rel++) {
+            if (bestLen[rel] > 0 && !ambiguous[rel]) {
+                target.put(start + rel, new PhraseSelection(
+                        new String[] {bestReading[rel]}, bestStart[rel], bestFinish[rel]));
+            }
         }
     }
 
@@ -511,12 +564,20 @@ public final class MandarinG2pM {
             int end = start;
             while (end < source.length && isHan(source[end])) end++;
             for (int offset = start; offset < end; offset++) {
-                int limit = Math.min(maxPhraseLength, end - offset);
+                String firstNorm = normalize(source[offset]);
+                int limit = Math.min(maxPhraseStartingWith(firstNorm), end - offset);
+                if (limit < 2) continue;
+                StringBuilder key = new StringBuilder(limit * 2);
+                int[] charEnds = new int[limit + 1];
+                for (int k = 0; k < limit; k++) {
+                    key.append(k == 0 ? firstNorm : normalize(source[offset + k]));
+                    charEnds[k + 1] = key.length();
+                }
                 for (int length = limit; length >= 2; length--) {
-                    StringBuilder key = new StringBuilder();
-                    for (int at = offset; at < offset + length; at++) key.append(normalize(source[at]));
-                    String[][] rows = phrases.get(key.toString());
-                    if (rows == null) continue;
+                    key.setLength(charEnds[length]);
+                    int id = phrases.find(key);
+                    if (id < 0) continue;
+                    String[][] rows = phrases.getRows(id);
                     Set<String> distinct = new LinkedHashSet<>();
                     for (String[] reading : rows) distinct.add(String.join(" ", reading));
                     matches.add(new PhraseMatch(key.toString(), offset, offset + length,
@@ -533,7 +594,7 @@ public final class MandarinG2pM {
         for (int index = 1; index < rawLogits.length; index++) {
             if (rawLogits[index] > rawLogits[best]) best = index;
         }
-        return canonical(classes[best]);
+        return classes[best];
     }
 
     private static List<int[]> hanRuns(Prepared[] prepared) {
@@ -579,16 +640,18 @@ public final class MandarinG2pM {
             throw new IllegalArgumentException("Mandarin g2pM model length differs from its manifest.");
         }
 
-        String[] vocabulary = parseVocabulary(vocabJson);
+        ParsedVocab vocab = parseVocabulary(vocabJson);
+        String[] vocabulary = vocab.tokens;
         int expectedVocab = counts.get("vocab").getAsInt();
         if (vocabulary.length != expectedVocab) {
             throw new IllegalArgumentException("Model vocabulary count differs from the manifest.");
         }
-        String[] classes = parseClasses(text(classesText));
+        SlicePool syllablePool = new SlicePool(2048);
+        String[] classes = parseClasses(text(classesText), syllablePool);
         if (classes.length != counts.get("classes").getAsInt()) {
             throw new IllegalArgumentException("Class count differs from the manifest.");
         }
-        Map<String, CharacterEntry> characters = parseCharacters(text(charactersTsv));
+        Map<String, CharacterEntry> characters = parseCharacters(text(charactersTsv), syllablePool);
         if (characters.size() != counts.get("characters").getAsInt()) {
             throw new IllegalArgumentException("Character count differs from the manifest.");
         }
@@ -596,15 +659,16 @@ public final class MandarinG2pM {
         if (shadow.size() != counts.get("t2s").getAsInt()) {
             throw new IllegalArgumentException("T2S count differs from the manifest.");
         }
-        Map<String, String[]> digest = parseDigest(text(digestJson));
+        Map<String, String[]> digest = parseDigest(text(digestJson), syllablePool);
         if (digest.size() != counts.get("digest").getAsInt()) {
             throw new IllegalArgumentException("Digest count differs from the manifest.");
         }
-        ParsedPhrases parsedPhrases = parsePhrases(text(phrasesTsv));
-        if (parsedPhrases.rows != counts.get("phrases").getAsInt()) {
+        int expectedPhrases = counts.get("phrases").getAsInt();
+        ParsedPhrases parsedPhrases = parsePhrases(phrasesTsv, expectedPhrases, syllablePool);
+        if (parsedPhrases.table.totalRows != expectedPhrases) {
             throw new IllegalArgumentException("Phrase count differs from the manifest.");
         }
-        Map<String, String[][]> phrases = parsedPhrases.table;
+        PhraseTable phrases = parsedPhrases.table;
 
         Map<String, Integer> tokenToIndex = new HashMap<>(vocabulary.length * 2);
         for (int index = 0; index < vocabulary.length; index++) {
@@ -612,10 +676,10 @@ public final class MandarinG2pM {
                 throw new IllegalArgumentException("Duplicate model vocabulary token.");
             }
         }
-        int pad = integer(vocabJson, "padIndex");
-        int unk = integer(vocabJson, "unkIndex");
-        int bos = integer(vocabJson, "bosIndex");
-        int eos = integer(vocabJson, "eosIndex");
+        int pad = vocab.padIndex;
+        int unk = vocab.unkIndex;
+        int bos = vocab.bosIndex;
+        int eos = vocab.eosIndex;
         if (!"<PAD>".equals(vocabulary[pad]) || !"<UNK>".equals(vocabulary[unk])
                 || !"시".equals(vocabulary[bos]) || !"끝".equals(vocabulary[eos])) {
             throw new IllegalArgumentException("Special tokens differ from the pinned g2pM vocabulary.");
@@ -623,8 +687,9 @@ public final class MandarinG2pM {
 
         G2pMModel model = new G2pMModel(parseTensors(modelJson, modelBytes),
                 vocabulary.length, classes.length);
-        return new MandarinG2pM(characters, digest, phrases, shadow, vocabulary, tokenToIndex,
-                pad, unk, bos, eos, classes, model);
+        return new MandarinG2pM(characters, digest, phrases, parsedPhrases.maxPhraseLength,
+                parsedPhrases.maxPhraseByFirstChar,
+                shadow, vocabulary, tokenToIndex, pad, unk, bos, eos, classes, model);
     }
 
     private static Map<String, float[]> parseTensors(JsonObject modelJson, byte[] bytes) {
@@ -633,7 +698,7 @@ public final class MandarinG2pM {
             throw new IllegalArgumentException("Mandarin g2pM manifest has no tensors.");
         }
         ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        Map<String, float[]> out = new HashMap<>();
+        Map<String, float[]> out = new HashMap<>(tensors.size() * 2);
         for (JsonElement element : tensors) {
             JsonObject spec = element.getAsJsonObject();
             String name = string(spec, "name");
@@ -647,13 +712,29 @@ public final class MandarinG2pM {
             if (out.containsKey(name)) throw new IllegalArgumentException("Duplicate g2pM tensor " + name + ".");
             float[] values = new float[length];
             buffer.position(offset);
-            for (int index = 0; index < length; index++) values[index] = buffer.getFloat();
+            buffer.asFloatBuffer().get(values);
             out.put(name, values);
         }
         return out;
     }
 
-    private static String[] parseVocabulary(byte[] source) {
+    private static final class ParsedVocab {
+        final String[] tokens;
+        final int padIndex;
+        final int unkIndex;
+        final int bosIndex;
+        final int eosIndex;
+
+        ParsedVocab(String[] tokens, int padIndex, int unkIndex, int bosIndex, int eosIndex) {
+            this.tokens = tokens;
+            this.padIndex = padIndex;
+            this.unkIndex = unkIndex;
+            this.bosIndex = bosIndex;
+            this.eosIndex = eosIndex;
+        }
+    }
+
+    private static ParsedVocab parseVocabulary(byte[] source) {
         JsonObject root = JsonParser.parseString(text(source)).getAsJsonObject();
         JsonArray tokens = root.getAsJsonArray("tokens");
         if (tokens == null || tokens.size() == 0) {
@@ -667,127 +748,708 @@ public final class MandarinG2pM {
             }
             out[index] = token.getAsString();
         }
-        return out;
+        return new ParsedVocab(out, root.get("padIndex").getAsInt(), root.get("unkIndex").getAsInt(),
+                root.get("bosIndex").getAsInt(), root.get("eosIndex").getAsInt());
     }
 
-    private static String[] parseClasses(String source) {
-        List<String> classes = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        for (String line : lines(source)) {
-            if (line.isEmpty()) continue;
-            String canonical = canonical(line);
-            if (canonical == null) throw new IllegalArgumentException("Malformed g2pM class label.");
-            if (!seen.add(canonical)) throw new IllegalArgumentException("Duplicate g2pM class label.");
-            classes.add(canonical);
+    private static String[] parseClasses(String source, SlicePool pool) {
+        List<String> classes = new ArrayList<>(1024);
+        Set<String> seen = new LinkedHashSet<>(1536);
+        int len = source.length();
+        int lineStart = 0;
+        while (lineStart < len) {
+            int nl = source.indexOf('\n', lineStart);
+            int lineEnd = nl < 0 ? len : nl;
+            int end = lineEnd > lineStart && source.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd;
+            if (end > lineStart) {
+                String canonical = canonicalSlice(source, lineStart, end, pool);
+                if (canonical == null) throw new IllegalArgumentException("Malformed g2pM class label.");
+                if (!seen.add(canonical)) throw new IllegalArgumentException("Duplicate g2pM class label.");
+                classes.add(canonical);
+            }
+            lineStart = nl < 0 ? len : nl + 1;
         }
         if (classes.isEmpty()) throw new IllegalArgumentException("Class table is empty.");
         return classes.toArray(new String[0]);
     }
 
-    private static Map<String, CharacterEntry> parseCharacters(String source) {
-        Map<String, CharacterEntry> out = new HashMap<>();
-        for (String row : lines(source)) {
-            if (row.isEmpty()) continue;
-            String[] fields = row.split("\t", -1);
-            if (fields.length != 4) throw new IllegalArgumentException("Malformed character row.");
-            int codePoint;
-            try {
-                codePoint = Integer.parseInt(fields[0], 16);
-            } catch (NumberFormatException invalid) {
-                throw new IllegalArgumentException("Malformed character code point.", invalid);
+    private static Map<String, CharacterEntry> parseCharacters(String source, SlicePool pool) {
+        Map<String, CharacterEntry> out = new HashMap<>(65_536);
+        int len = source.length();
+        int lineStart = 0;
+        String[] candidateScratch = new String[16];
+        while (lineStart < len) {
+            int nl = source.indexOf('\n', lineStart);
+            int lineEnd = nl < 0 ? len : nl;
+            int end = lineEnd > lineStart && source.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd;
+            if (end > lineStart) {
+                int t1 = indexOfChar(source, '\t', lineStart, end);
+                int t2 = t1 < 0 ? -1 : indexOfChar(source, '\t', t1 + 1, end);
+                int t3 = t2 < 0 ? -1 : indexOfChar(source, '\t', t2 + 1, end);
+                if (t1 < 0 || t2 < 0 || t3 < 0 || indexOfChar(source, '\t', t3 + 1, end) >= 0) {
+                    throw new IllegalArgumentException("Malformed character row.");
+                }
+                int codePoint = parseHexCodePoint(source, lineStart, t1);
+                String character = codePoint <= 0xFFFF
+                        ? String.valueOf((char) codePoint)
+                        : new String(Character.toChars(codePoint));
+                String defaultReading = canonicalSlice(source, t1 + 1, t2, pool);
+                int candCount = 0;
+                int segStart = t2 + 1;
+                while (segStart <= t3) {
+                    int comma = indexOfChar(source, ',', segStart, t3);
+                    int segEnd = comma < 0 ? t3 : comma;
+                    String cand = canonicalSlice(source, segStart, segEnd, pool);
+                    if (cand != null && !containsPrefix(candidateScratch, candCount, cand)) {
+                        if (candCount == candidateScratch.length) {
+                            candidateScratch = Arrays.copyOf(candidateScratch, candCount * 2);
+                        }
+                        candidateScratch[candCount++] = cand;
+                    }
+                    if (comma < 0) break;
+                    segStart = comma + 1;
+                }
+                String[] candidates = Arrays.copyOf(candidateScratch, candCount);
+                String defaultSource;
+                int srcLen = t3 + 1 <= end ? end - (t3 + 1) : 0;
+                if (srcLen == 4 && source.regionMatches(t3 + 1, "8105", 0, 4)) {
+                    defaultSource = "8105";
+                } else if (srcLen == 6 && source.regionMatches(t3 + 1, "pinyin", 0, 6)) {
+                    defaultSource = "pinyin";
+                } else {
+                    throw new IllegalArgumentException("Character row has inconsistent readings.");
+                }
+                if (defaultReading == null || candidates.length == 0
+                        || !contains(candidates, defaultReading)) {
+                    throw new IllegalArgumentException("Character row has inconsistent readings.");
+                }
+                if (out.put(character, new CharacterEntry(defaultReading, candidates, defaultSource)) != null) {
+                    throw new IllegalArgumentException("Duplicate character row.");
+                }
             }
-            String character = new String(Character.toChars(codePoint));
-            String defaultReading = canonical(fields[1]);
-            String[] candidates = unique(fields[2].split(","));
-            String defaultSource = fields[3];
-            if (defaultReading == null || candidates.length == 0
-                    || !contains(candidates, defaultReading)
-                    || !("8105".equals(defaultSource) || "pinyin".equals(defaultSource))) {
-                throw new IllegalArgumentException("Character row has inconsistent readings.");
-            }
-            if (out.put(character, new CharacterEntry(defaultReading, candidates, defaultSource)) != null) {
-                throw new IllegalArgumentException("Duplicate character row.");
-            }
+            lineStart = nl < 0 ? len : nl + 1;
         }
         return out;
     }
 
     private static Map<String, String> parseShadow(String source) {
-        Map<String, String> out = new HashMap<>();
-        for (String row : lines(source)) {
-            if (row.isEmpty()) continue;
-            String[] fields = row.split("\t", -1);
-            if (fields.length != 2 || points(fields[0]).length != 1
-                    || points(fields[1]).length != 1 || fields[0].equals(fields[1])) {
-                throw new IllegalArgumentException("Malformed traditional/simplified row.");
+        Map<String, String> out = new HashMap<>(4096);
+        int len = source.length();
+        int lineStart = 0;
+        while (lineStart < len) {
+            int nl = source.indexOf('\n', lineStart);
+            int lineEnd = nl < 0 ? len : nl;
+            int end = lineEnd > lineStart && source.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd;
+            if (end > lineStart) {
+                int tab = indexOfChar(source, '\t', lineStart, end);
+                if (tab < 0 || indexOfChar(source, '\t', tab + 1, end) >= 0) {
+                    throw new IllegalArgumentException("Malformed traditional/simplified row.");
+                }
+                if (source.codePointCount(lineStart, tab) != 1
+                        || source.codePointCount(tab + 1, end) != 1) {
+                    throw new IllegalArgumentException("Malformed traditional/simplified row.");
+                }
+                String from = source.substring(lineStart, tab);
+                String to = source.substring(tab + 1, end);
+                if (from.equals(to)) {
+                    throw new IllegalArgumentException("Malformed traditional/simplified row.");
+                }
+                out.put(from, to);
             }
-            out.put(fields[0], fields[1]);
+            lineStart = nl < 0 ? len : nl + 1;
         }
         return out;
     }
 
-    private static Map<String, String[]> parseDigest(String source) {
-        JsonObject root = JsonParser.parseString(source).getAsJsonObject();
-        Map<String, String[]> out = new HashMap<>(root.size() * 2);
-        for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
-            String character = entry.getKey();
-            if (points(character).length != 1 || !entry.getValue().isJsonArray()) {
-                throw new IllegalArgumentException("Malformed digest entry.");
+    private static Map<String, String[]> parseDigest(String source, SlicePool pool) {
+        Map<String, String[]> out = new HashMap<>(8192);
+        List<String> readings = new ArrayList<>(8);
+        try (JsonReader reader = new JsonReader(new StringReader(source))) {
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String character = reader.nextName();
+                if (character.codePointCount(0, character.length()) != 1) {
+                    throw new IllegalArgumentException("Malformed digest entry.");
+                }
+                readings.clear();
+                reader.beginArray();
+                while (reader.hasNext()) {
+                    String raw = reader.nextString();
+                    String canonical = canonicalSlice(raw, 0, raw.length(), pool);
+                    if (canonical == null) throw new IllegalArgumentException("Malformed digest reading.");
+                    readings.add(canonical);
+                }
+                reader.endArray();
+                if (readings.isEmpty()) throw new IllegalArgumentException("Empty digest entry.");
+                out.put(character, readings.toArray(new String[0]));
             }
-            JsonArray readings = entry.getValue().getAsJsonArray();
-            if (readings.size() == 0) throw new IllegalArgumentException("Empty digest entry.");
-            String[] values = new String[readings.size()];
-            for (int index = 0; index < values.length; index++) {
-                values[index] = canonical(readings.get(index).getAsString());
-                if (values[index] == null) throw new IllegalArgumentException("Malformed digest reading.");
-            }
-            out.put(character, values);
+            reader.endObject();
+        } catch (IOException | IllegalStateException invalid) {
+            throw new IllegalArgumentException("Malformed digest entry.", invalid);
         }
         return out;
+    }
+
+    /**
+     * Compact flat open-addressed table for phrases.tsv: stores keys in a single {@code char[]}
+     * blob and readings as {@code short[]} indices into the interned syllable dictionary, avoiding
+     * ~1.3M heap objects during pack load and enabling zero-allocation {@link CharSequence} probes.
+     */
+    private static final class PhraseTable {
+        char[] keyBlob;
+        int keyBlobLen;
+        int[] keyOffset;
+        short[] syllableIds;
+        int sylLen;
+        int[] sylOffset;
+        int[] index;
+        int mask;
+        int uniqueCount;
+        int totalRows;
+        Map<Integer, List<short[]>> extraRows;
+        String[] syllableDict;
+
+        PhraseTable(int expectedRows) {
+            int initEntries = Math.max(16, expectedRows);
+            int cap = 16;
+            while (cap * 7L < (initEntries + 1L) * 10L) cap <<= 1;
+            int initKeyChars = Math.max(64, (int) Math.min((long) initEntries * 3L, 1_100_000L));
+            int initSyls = Math.max(64, (int) Math.min((long) initEntries * 3L, 1_100_000L));
+            this.keyBlob = new char[initKeyChars];
+            this.keyOffset = new int[initEntries + 1];
+            this.syllableIds = new short[initSyls];
+            this.sylOffset = new int[initEntries + 1];
+            this.index = new int[cap];
+            Arrays.fill(this.index, -1);
+            this.mask = cap - 1;
+        }
+
+        void ensureKeySpace(int needed) {
+            int required = keyBlobLen + needed;
+            if (required > keyBlob.length) {
+                int next = Math.max(required, keyBlob.length + (keyBlob.length >> 1));
+                keyBlob = Arrays.copyOf(keyBlob, next);
+            }
+        }
+
+        void putDecodedKey(int keyStart, int keyLen, int hash, short[] rowScratch, int sylCount) {
+            int slot = mix(hash) & mask;
+            while (true) {
+                int existing = index[slot];
+                if (existing < 0) {
+                    if ((uniqueCount + 1L) * 10L >= index.length * 7L) {
+                        rehash();
+                        slot = mix(hash) & mask;
+                        while (index[slot] >= 0) slot = (slot + 1) & mask;
+                    }
+                    if (uniqueCount + 1 >= keyOffset.length) {
+                        int next = Math.max(uniqueCount + 2, keyOffset.length + (keyOffset.length >> 1));
+                        keyOffset = Arrays.copyOf(keyOffset, next);
+                        sylOffset = Arrays.copyOf(sylOffset, next);
+                    }
+                    int reqSyl = sylLen + sylCount;
+                    if (reqSyl > syllableIds.length) {
+                        int next = Math.max(reqSyl, syllableIds.length + (syllableIds.length >> 1));
+                        syllableIds = Arrays.copyOf(syllableIds, next);
+                    }
+                    System.arraycopy(rowScratch, 0, syllableIds, sylLen, sylCount);
+                    sylLen += sylCount;
+                    keyOffset[uniqueCount + 1] = keyBlobLen;
+                    sylOffset[uniqueCount + 1] = sylLen;
+                    index[slot] = uniqueCount;
+                    uniqueCount++;
+                    totalRows++;
+                    return;
+                }
+                int eStart = keyOffset[existing];
+                if (keyOffset[existing + 1] - eStart == keyLen
+                        && equalsBlob(eStart, keyStart, keyLen)) {
+                    // Duplicate phrase key (only 2 in the 317k pack): rewind blob and append extra row.
+                    keyBlobLen = keyStart;
+                    if (extraRows == null) extraRows = new HashMap<>(4);
+                    List<short[]> list = extraRows.get(existing);
+                    if (list == null) {
+                        list = new ArrayList<>(2);
+                        extraRows.put(existing, list);
+                    }
+                    list.add(Arrays.copyOf(rowScratch, sylCount));
+                    totalRows++;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private boolean equalsBlob(int a, int b, int len) {
+            char[] blob = keyBlob;
+            for (int i = 0; i < len; i++) {
+                if (blob[a + i] != blob[b + i]) return false;
+            }
+            return true;
+        }
+
+        private void rehash() {
+            int newCap = index.length << 1;
+            int[] next = new int[newCap];
+            Arrays.fill(next, -1);
+            int newMask = newCap - 1;
+            char[] blob = keyBlob;
+            int[] offs = keyOffset;
+            for (int id = 0; id < uniqueCount; id++) {
+                int start = offs[id];
+                int end = offs[id + 1];
+                int h = 0;
+                for (int i = start; i < end; i++) h = 31 * h + blob[i];
+                int slot = mix(h) & newMask;
+                while (next[slot] >= 0) slot = (slot + 1) & newMask;
+                next[slot] = id;
+            }
+            index = next;
+            mask = newMask;
+        }
+
+        int find(CharSequence key) {
+            int len = key.length();
+            int h = 0;
+            for (int i = 0; i < len; i++) h = 31 * h + key.charAt(i);
+            int slot = mix(h) & mask;
+            int[] idx = index;
+            int[] offs = keyOffset;
+            char[] blob = keyBlob;
+            while (true) {
+                int id = idx[slot];
+                if (id < 0) return -1;
+                int start = offs[id];
+                if (offs[id + 1] - start == len) {
+                    boolean eq = true;
+                    for (int i = 0; i < len; i++) {
+                        if (blob[start + i] != key.charAt(i)) {
+                            eq = false;
+                            break;
+                        }
+                    }
+                    if (eq) return id;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        String syllableAt(int pos) {
+            return syllableDict[syllableIds[pos] & 0xFFFF];
+        }
+
+        String syllableById(short id) {
+            return syllableDict[id & 0xFFFF];
+        }
+
+        boolean hasExtraRows(int id) {
+            return extraRows != null && extraRows.containsKey(id);
+        }
+
+        List<short[]> extraRows(int id) {
+            return extraRows == null ? null : extraRows.get(id);
+        }
+
+        String[] primaryRow(int id) {
+            int start = sylOffset[id];
+            int count = sylOffset[id + 1] - start;
+            String[] row = new String[count];
+            for (int i = 0; i < count; i++) row[i] = syllableDict[syllableIds[start + i] & 0xFFFF];
+            return row;
+        }
+
+        String[][] getRows(int id) {
+            String[] first = primaryRow(id);
+            List<short[]> extras = extraRows(id);
+            if (extras == null || extras.isEmpty()) return new String[][]{first};
+            String[][] out = new String[1 + extras.size()][];
+            out[0] = first;
+            for (int r = 0; r < extras.size(); r++) {
+                short[] raw = extras.get(r);
+                String[] row = new String[raw.length];
+                for (int i = 0; i < raw.length; i++) row[i] = syllableDict[raw[i] & 0xFFFF];
+                out[r + 1] = row;
+            }
+            return out;
+        }
+
+        int neutralAt(String key, int at) {
+            int id = find(key);
+            if (id < 0) return -1;
+            int start = sylOffset[id];
+            int len = sylOffset[id + 1] - start;
+            if (at < 0 || at >= len || !isNeutralTone(syllableDict[syllableIds[start + at] & 0xFFFF])) {
+                return 0;
+            }
+            List<short[]> extras = extraRows(id);
+            if (extras != null) {
+                for (int r = 0; r < extras.size(); r++) {
+                    short[] row = extras.get(r);
+                    if (at >= row.length || !isNeutralTone(syllableDict[row[at] & 0xFFFF])) {
+                        return 0;
+                    }
+                }
+            }
+            return 1;
+        }
+
+        private static boolean isNeutralTone(String syl) {
+            char last = syl.charAt(syl.length() - 1);
+            return last == '5' || last < '1' || last > '5';
+        }
+
+        private static int mix(int h) {
+            h ^= h >>> 16;
+            h *= 0x85ebca6b;
+            h ^= h >>> 13;
+            h *= 0xc2b2ae35;
+            h ^= h >>> 16;
+            return h;
+        }
     }
 
     private static final class ParsedPhrases {
-        final Map<String, String[][]> table;
-        final int rows;
+        final PhraseTable table;
+        final int maxPhraseLength;
+        final byte[] maxPhraseByFirstChar;
 
-        ParsedPhrases(Map<String, String[][]> table, int rows) {
+        ParsedPhrases(PhraseTable table, int maxPhraseLength, byte[] maxPhraseByFirstChar) {
             this.table = table;
-            this.rows = rows;
+            this.maxPhraseLength = maxPhraseLength;
+            this.maxPhraseByFirstChar = maxPhraseByFirstChar;
         }
     }
 
-    private static ParsedPhrases parsePhrases(String source) {
-        Map<String, List<String[]>> grouped = new HashMap<>(420_000);
-        int rowCount = 0;
-        for (String row : lines(source)) {
-            if (row.isEmpty()) continue;
-            int tab = row.indexOf('\t');
-            if (tab <= 0) throw new IllegalArgumentException("Malformed phrase row.");
-            String text = row.substring(0, tab);
-            String[] raw = row.substring(tab + 1).split(" ");
-            if (raw.length != points(text).length) {
-                throw new IllegalArgumentException("Phrase reading does not align: " + text);
+    private static ParsedPhrases parsePhrases(byte[] source, int expectedRows, SlicePool pool) {
+        PhraseTable table = new PhraseTable(expectedRows);
+        byte[] maxByFirst = new byte[65536];
+        int maxLen = 2;
+        int len = source.length;
+        int lineStart = 0;
+        short[] rowScratch = new short[32];
+        char[] sylScratch = new char[32];
+
+        while (lineStart < len) {
+            int nl = indexOfByte(source, (byte) '\n', lineStart, len);
+            int lineEnd = nl < 0 ? len : nl;
+            int end = lineEnd > lineStart && source[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
+            if (end > lineStart) {
+                int tab = indexOfByte(source, (byte) '\t', lineStart, end);
+                if (tab <= lineStart) throw new IllegalArgumentException("Malformed phrase row.");
+
+                int keyStart = table.keyBlobLen;
+                table.ensureKeySpace(tab - lineStart);
+                int textCodePoints = decodeUtf8ToBlob(source, lineStart, tab, table);
+                int keyLen = table.keyBlobLen - keyStart;
+                if (textCodePoints > maxLen) maxLen = textCodePoints;
+                char firstChar = table.keyBlob[keyStart];
+                if (!Character.isHighSurrogate(firstChar)) {
+                    int clamped = Math.min(255, textCodePoints);
+                    if ((maxByFirst[firstChar] & 0xFF) < clamped) {
+                        maxByFirst[firstChar] = (byte) clamped;
+                    }
+                }
+                int keyHash = 0;
+                char[] blob = table.keyBlob;
+                for (int i = keyStart; i < keyStart + keyLen; i++) keyHash = 31 * keyHash + blob[i];
+
+                if (textCodePoints > rowScratch.length) rowScratch = new short[textCodePoints * 2];
+                int segStart = tab + 1;
+                int scanEnd = end;
+                while (scanEnd > segStart && source[scanEnd - 1] == ' ') scanEnd--;
+                if (scanEnd == segStart) {
+                    throw new IllegalArgumentException("Phrase reading does not align: "
+                            + new String(table.keyBlob, keyStart, keyLen));
+                }
+                int count = 0;
+                int pos = segStart;
+                while (pos <= scanEnd) {
+                    int space = indexOfByte(source, (byte) ' ', pos, scanEnd);
+                    int segEnd = space < 0 ? scanEnd : space;
+                    if (count >= textCodePoints) {
+                        throw new IllegalArgumentException("Phrase reading does not align: "
+                                + new String(table.keyBlob, keyStart, keyLen));
+                    }
+                    int sylId = canonicalSliceBytes(source, pos, segEnd, sylScratch, pool);
+                    if (sylId < 0) {
+                        throw new IllegalArgumentException("Phrase has a malformed reading: "
+                                + new String(table.keyBlob, keyStart, keyLen));
+                    }
+                    rowScratch[count++] = (short) sylId;
+                    if (space < 0) break;
+                    pos = space + 1;
+                }
+                if (count != textCodePoints) {
+                    throw new IllegalArgumentException("Phrase reading does not align: "
+                            + new String(table.keyBlob, keyStart, keyLen));
+                }
+
+                table.putDecodedKey(keyStart, keyLen, keyHash, rowScratch, count);
             }
-            String[] readings = new String[raw.length];
-            for (int index = 0; index < raw.length; index++) {
-                readings[index] = canonical(raw[index]);
-                if (readings[index] == null) {
-                    throw new IllegalArgumentException("Phrase has a malformed reading: " + text);
+            lineStart = nl < 0 ? len : nl + 1;
+        }
+        table.syllableDict = pool.toArray();
+        return new ParsedPhrases(table, maxLen, maxByFirst);
+    }
+
+    private static int indexOfByte(byte[] src, byte target, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (src[i] == target) return i;
+        }
+        return -1;
+    }
+
+    /** Decodes UTF-8 {@code src[start..end)} into {@code table.keyBlob}, returning code-point count. */
+    private static int decodeUtf8ToBlob(byte[] src, int start, int end, PhraseTable table) {
+        int pos = table.keyBlobLen;
+        char[] out = table.keyBlob;
+        int codePoints = 0;
+        int i = start;
+        while (i < end) {
+            int b0 = src[i] & 0xFF;
+            if (b0 < 0x80) {
+                out[pos++] = (char) b0;
+                i++;
+                codePoints++;
+            } else if ((b0 & 0xE0) == 0xC0 && i + 1 < end) {
+                int b1 = src[i + 1] & 0xFF;
+                if ((b1 & 0xC0) != 0x80 || b0 < 0xC2) {
+                    return decodeUtf8Fallback(src, start, end, table);
+                }
+                out[pos++] = (char) (((b0 & 0x1F) << 6) | (b1 & 0x3F));
+                i += 2;
+                codePoints++;
+            } else if ((b0 & 0xF0) == 0xE0 && i + 2 < end) {
+                int b1 = src[i + 1] & 0xFF;
+                int b2 = src[i + 2] & 0xFF;
+                if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
+                    return decodeUtf8Fallback(src, start, end, table);
+                }
+                int ch = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+                if (ch < 0x800 || (ch >= 0xD800 && ch <= 0xDFFF)) {
+                    return decodeUtf8Fallback(src, start, end, table);
+                }
+                out[pos++] = (char) ch;
+                i += 3;
+                codePoints++;
+            } else if ((b0 & 0xF8) == 0xF0 && i + 3 < end) {
+                int b1 = src[i + 1] & 0xFF;
+                int b2 = src[i + 2] & 0xFF;
+                int b3 = src[i + 3] & 0xFF;
+                if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
+                    return decodeUtf8Fallback(src, start, end, table);
+                }
+                int cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+                if (cp < 0x10000 || cp > 0x10FFFF) {
+                    return decodeUtf8Fallback(src, start, end, table);
+                }
+                out[pos++] = Character.highSurrogate(cp);
+                out[pos++] = Character.lowSurrogate(cp);
+                i += 4;
+                codePoints++;
+            } else {
+                return decodeUtf8Fallback(src, start, end, table);
+            }
+        }
+        table.keyBlobLen = pos;
+        return codePoints;
+    }
+
+    private static int decodeUtf8Fallback(byte[] src, int start, int end, PhraseTable table) {
+        String decoded = new String(src, start, end - start, StandardCharsets.UTF_8);
+        table.ensureKeySpace(decoded.length());
+        decoded.getChars(0, decoded.length(), table.keyBlob, table.keyBlobLen);
+        table.keyBlobLen += decoded.length();
+        return decoded.codePointCount(0, decoded.length());
+    }
+
+    private static int canonicalSliceBytes(byte[] src, int start, int end,
+                                           char[] scratch, SlicePool pool) {
+        while (start < end && (src[start] & 0xFF) <= ' ') start++;
+        while (end > start && (src[end - 1] & 0xFF) <= ' ') end--;
+        int byteLen = end - start;
+        if (byteLen < 2) return -1;
+        int tone = src[end - 1] & 0xFF;
+        boolean fast = tone >= '1' && tone <= '5' && byteLen < scratch.length;
+        int cLen = 0;
+        if (fast) {
+            for (int i = start; i < end - 1; i++) {
+                int b = src[i] & 0xFF;
+                if (b >= 'a' && b <= 'z' && b != 'v') {
+                    scratch[cLen++] = (char) b;
+                } else if (b == 0xC3 && i + 1 < end - 1) {
+                    int b2 = src[i + 1] & 0xFF;
+                    if (b2 == 0xBC) {
+                        scratch[cLen++] = 'ü';
+                        i++;
+                    } else if (b2 == 0xAA) {
+                        scratch[cLen++] = 'ê';
+                        i++;
+                    } else {
+                        fast = false;
+                        break;
+                    }
+                } else {
+                    fast = false;
+                    break;
                 }
             }
-            List<String[]> rows = grouped.get(text);
-            if (rows == null) {
-                rows = new ArrayList<>(1);
-                grouped.put(text, rows);
+        }
+        if (fast && cLen > 0) {
+            scratch[cLen++] = (char) tone;
+            return pool.internId(scratch, 0, cLen);
+        }
+        String fallback = canonical(new String(src, start, end - start, StandardCharsets.UTF_8));
+        return fallback == null ? -1 : pool.internId(fallback, 0, fallback.length());
+    }
+
+    private static int indexOfChar(String src, char target, int start, int end) {
+        int found = src.indexOf(target, start);
+        return (found >= 0 && found < end) ? found : -1;
+    }
+
+    private static int parseHexCodePoint(String src, int start, int end) {
+        if (start >= end || end - start > 8) {
+            throw new IllegalArgumentException("Malformed character code point.");
+        }
+        int val = 0;
+        for (int i = start; i < end; i++) {
+            int digit = Character.digit(src.charAt(i), 16);
+            if (digit < 0) throw new IllegalArgumentException("Malformed character code point.");
+            val = (val << 4) | digit;
+        }
+        return val;
+    }
+
+    private static boolean containsPrefix(String[] arr, int len, String target) {
+        for (int i = 0; i < len; i++) {
+            if (arr[i].equals(target)) return true;
+        }
+        return false;
+    }
+
+    /** Fast canonical validator + string interner over a slice; matches {@link #canonical(String)}. */
+    private static String canonicalSlice(String src, int start, int end, SlicePool pool) {
+        while (start < end && src.charAt(start) <= ' ') start++;
+        while (end > start && src.charAt(end - 1) <= ' ') end--;
+        int len = end - start;
+        if (len < 2) return null;
+        char tone = src.charAt(end - 1);
+        boolean fast = tone >= '1' && tone <= '5';
+        if (fast) {
+            for (int i = start; i < end - 1; i++) {
+                char c = src.charAt(i);
+                if (!((c >= 'a' && c <= 'z' && c != 'v') || c == 'ü' || c == 'ê')) {
+                    fast = false;
+                    break;
+                }
             }
-            rows.add(readings);
-            rowCount++;
         }
-        Map<String, String[][]> out = new HashMap<>(grouped.size() * 2);
-        for (Map.Entry<String, List<String[]>> entry : grouped.entrySet()) {
-            out.put(entry.getKey(), entry.getValue().toArray(new String[0][]));
+        if (fast) {
+            return pool.intern(src, start, end);
         }
-        return new ParsedPhrases(out, rowCount);
+        String fallback = canonical(src.substring(start, end));
+        return fallback == null ? null : pool.intern(fallback, 0, fallback.length());
+    }
+
+    /** Open-addressed slice interner that assigns dense IDs for repeated canonical syllables. */
+    private static final class SlicePool {
+        private String[] table;
+        private int[] ids;
+        private String[] byId;
+        private int mask;
+        private int size;
+
+        SlicePool(int initialCapacity) {
+            int cap = 16;
+            while (cap < initialCapacity) cap <<= 1;
+            table = new String[cap];
+            ids = new int[cap];
+            byId = new String[initialCapacity];
+            mask = cap - 1;
+        }
+
+        String intern(String src, int start, int end) {
+            return byId[internId(src, start, end)];
+        }
+
+        int internId(String src, int start, int end) {
+            int len = end - start;
+            int h = 0;
+            for (int i = start; i < end; i++) h = 31 * h + src.charAt(i);
+            int idx = (h ^ (h >>> 16)) & mask;
+            while (true) {
+                String existing = table[idx];
+                if (existing == null) {
+                    String created = (start == 0 && end == src.length()) ? src : src.substring(start, end);
+                    return insert(idx, created);
+                }
+                if (existing.length() == len && src.regionMatches(start, existing, 0, len)) {
+                    return ids[idx];
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        int internId(char[] src, int start, int end) {
+            int len = end - start;
+            int h = 0;
+            for (int i = start; i < end; i++) h = 31 * h + src[i];
+            int idx = (h ^ (h >>> 16)) & mask;
+            while (true) {
+                String existing = table[idx];
+                if (existing == null) {
+                    return insert(idx, new String(src, start, len));
+                }
+                if (existing.length() == len) {
+                    boolean eq = true;
+                    for (int i = 0; i < len; i++) {
+                        if (existing.charAt(i) != src[start + i]) {
+                            eq = false;
+                            break;
+                        }
+                    }
+                    if (eq) return ids[idx];
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        private int insert(int idx, String created) {
+            int id = size;
+            if (id == byId.length) byId = Arrays.copyOf(byId, byId.length * 2);
+            byId[id] = created;
+            table[idx] = created;
+            ids[idx] = id;
+            size++;
+            if (size * 4 >= table.length * 3) rehash();
+            return id;
+        }
+
+        String[] toArray() {
+            return Arrays.copyOf(byId, size);
+        }
+
+        private void rehash() {
+            String[] old = table;
+            int[] oldIds = ids;
+            int newCap = old.length << 1;
+            String[] next = new String[newCap];
+            int[] nextIds = new int[newCap];
+            int newMask = newCap - 1;
+            for (int i = 0; i < old.length; i++) {
+                String s = old[i];
+                if (s == null) continue;
+                int h = s.hashCode();
+                int idx = (h ^ (h >>> 16)) & newMask;
+                while (next[idx] != null) idx = (idx + 1) & newMask;
+                next[idx] = s;
+                nextIds[idx] = oldIds[i];
+            }
+            table = next;
+            ids = nextIds;
+            mask = newMask;
+        }
     }
 
     /** Canonical numbered reading: lowercase letters plus one tone digit, neutral 5. */
@@ -822,11 +1484,14 @@ public final class MandarinG2pM {
 
     static String[] points(String text) {
         if (text == null || text.isEmpty()) return new String[0];
-        int count = text.codePointCount(0, text.length());
+        int len = text.length();
+        int count = text.codePointCount(0, len);
         String[] out = new String[count];
         for (int index = 0, at = 0; index < count; index++) {
             int codePoint = text.codePointAt(at);
-            out[index] = new String(Character.toChars(codePoint));
+            out[index] = codePoint <= 0xFFFF
+                    ? String.valueOf((char) codePoint)
+                    : new String(Character.toChars(codePoint));
             at += Character.charCount(codePoint);
         }
         return out;

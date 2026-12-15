@@ -95,4 +95,13 @@ public class MeshGradientShaderTest {
         assertFalse(kawarp.contains("u_colors[10]"));
         assertEquals(kawarp, AmbientArtworkBackgroundView.shaderSource(null));
     }
+
+    @Test
+    public void kawarpShaderCoverFitsTileAndUsesIsotropicNoise() {
+        String kawarp = AmbientArtworkBackgroundView.shaderSource(AmbientShaderEffect.KAWARP);
+        assertTrue(kawarp.contains("float2 cover = float2(min(1.0, resolution.x / resolution.y)"));
+        assertTrue(kawarp.contains("float2 auv = (uv - 0.5) * cover + 0.5;"));
+        assertTrue(kawarp.contains("float2 nuv = uv * (resolution / max(resolution.x, resolution.y));"));
+        assertTrue(kawarp.contains("auv + warp * 1.0 * cover"));
+    }
 }

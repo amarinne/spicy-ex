@@ -133,6 +133,8 @@ public final class SpicyDiagnosticReportFactory {
         } catch (Throwable ignored) {
             product.add("xposedApiVersion", JsonNull.INSTANCE);
         }
+        product.add("xposedFramework", xposedFrameworkJson(
+                XpLog.frameworkName(), XpLog.frameworkVersion(), XpLog.frameworkVersionCode()));
         product.addProperty("processIdentity", bounded(Application.getProcessName(), 64));
         JsonObject features = new JsonObject();
         features.addProperty("lyricsHooks", true);
@@ -176,6 +178,14 @@ public final class SpicyDiagnosticReportFactory {
                 diagnosticLanguage));
         product.add("setupChecks", setupChecks.toJson());
         return product;
+    }
+
+    static JsonObject xposedFrameworkJson(String name, String version, long versionCode) {
+        JsonObject framework = new JsonObject();
+        framework.addProperty("name", bounded(name, 64));
+        framework.addProperty("version", bounded(version, 64));
+        framework.addProperty("versionCode", Math.max(0L, versionCode));
+        return framework;
     }
 
     private static JsonObject currentMediaEvidence(CurrentLyricState runtime,

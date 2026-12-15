@@ -1,5 +1,6 @@
 package com.eza.spicyex.lyrics.language;
 
+import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.reading.JapaneseReading;
 
 import java.util.ArrayList;
@@ -114,18 +115,159 @@ final class FuriganaTable {
     }
 
     static final class Builder {
-        private char[] keys = new char[1 << 16];
+        private char[] keys;
         private int keyLength;
-        private int[] keyOffset = new int[1 << 12];
-        private char[] readings = new char[1 << 16];
+        private int[] keyOffset;
+        private char[] readings;
         private int readingLength;
-        private int[] readingOffset = new int[1 << 12];
-        private short[] spanStart = new short[1 << 12];
-        private short[] spanEnd = new short[1 << 12];
+        private int[] readingOffset;
+        private short[] spanStart;
+        private short[] spanEnd;
         private int segmentCount;
-        private int[] entryOffset = new int[1 << 12];
+        private int[] entryOffset;
         private int entryCount;
-        private int[] index = new int[1 << 12];
+        private int[] index;
+
+        // Reusable scratch buffers for zero-allocation streaming line loads.
+        private char[] lineKeyBuf = new char[64];
+        private short[] lineSpanStart = new short[16];
+        private short[] lineSpanEnd = new short[16];
+        private char[] lineReadBuf = new char[128];
+        private int[] lineReadOff = new int[17];
+
+        Builder() {
+            this(1 << 12, 1 << 12, 1 << 16, 1 << 16);
+        }
+
+        Builder(int expectedEntries, int expectedSegments, int expectedKeyChars, int expectedReadingChars) {
+            int entryCap = Math.max(16, expectedEntries + 2);
+            int segCap = Math.max(16, expectedSegments + 2);
+            int indexCap = 16;
+            while (indexCap <= expectedEntries * 2) indexCap <<= 1;
+            this.keys = new char[Math.max(64, expectedKeyChars)];
+            this.keyOffset = new int[entryCap];
+            this.readings = new char[Math.max(64, expectedReadingChars)];
+            this.readingOffset = new int[segCap];
+            this.spanStart = new short[segCap];
+            this.spanEnd = new short[segCap];
+            this.entryOffset = new int[entryCap];
+            this.index = new int[indexCap];
+        }
+
+        /**
+         * Streaming parser for one {@code surface|reading|spec} line from {@code JmdictFurigana.txt}.
+         * Matches {@code parseJmdictSpanSpec} + {@link #add} while avoiding intermediate strings,
+         * lists, regex splits, and FuriganaSegment allocations.
+         */
+        void addLine(char[] buf, int start, int end) {
+            if (start < end && buf[start] == '\uFEFF') start++;
+            int first = indexOfChar(buf, start, end, '|');
+            int second = first < 0 ? -1 : indexOfChar(buf, first + 1, end, '|');
+            if (first <= start || second <= first + 1 || second >= end - 1) return;
+
+            int keyLen = second - start;
+            if (keyLen > lineKeyBuf.length) {
+                lineKeyBuf = new char[Math.max(keyLen, lineKeyBuf.length << 1)];
+            }
+            int hash = 0;
+            for (int i = 0; i < keyLen; i++) {
+                char c = Kana.hiragana(buf[start + i]);
+                lineKeyBuf[i] = c;
+                hash = 31 * hash + c;
+            }
+            // Fast skip when an earlier row already recorded this key.
+            if (probe(lineKeyBuf, keyLen, hash) >= 0) return;
+
+            int specStart = second + 1;
+            if (LyricUtils.isBlank(buf, specStart, end)) return;
+
+            int segs = 0;
+            int readLen = 0;
+            lineReadOff[0] = 0;
+            int pos = specStart;
+            while (pos <= end) {
+                int semi = indexOfChar(buf, pos, end, ';');
+                int partEnd = semi < 0 ? end : semi;
+                if (!LyricUtils.isBlank(buf, pos, partEnd)) {
+                    int colon = indexOfChar(buf, pos, partEnd, ':');
+                    if (colon > pos && colon < partEnd - 1) {
+                        int dash = indexOfChar(buf, pos, colon, '-');
+                        int s;
+                        int e;
+                        boolean ok;
+                        if (dash > pos) {
+                            s = parseNonNegInt(buf, pos, dash);
+                            int rawEnd = parseNonNegInt(buf, dash + 1, colon);
+                            ok = s >= 0 && rawEnd >= 0;
+                            e = rawEnd + 1;
+                        } else {
+                            s = parseNonNegInt(buf, pos, colon);
+                            ok = s >= 0;
+                            e = s + 1;
+                        }
+                        if (ok && e > s) {
+                            if (s > Short.MAX_VALUE || e > Short.MAX_VALUE) return;
+                            int rStart = colon + 1;
+                            int rLen = partEnd - rStart;
+                            if (rLen > 0) {
+                                if (segs >= lineSpanStart.length) {
+                                    int nextCap = lineSpanStart.length << 1;
+                                    lineSpanStart = Arrays.copyOf(lineSpanStart, nextCap);
+                                    lineSpanEnd = Arrays.copyOf(lineSpanEnd, nextCap);
+                                    lineReadOff = Arrays.copyOf(lineReadOff, nextCap + 1);
+                                }
+                                if (readLen + rLen > lineReadBuf.length) {
+                                    int nextCap = lineReadBuf.length;
+                                    while (nextCap < readLen + rLen) nextCap <<= 1;
+                                    lineReadBuf = Arrays.copyOf(lineReadBuf, nextCap);
+                                }
+                                for (int i = 0; i < rLen; i++) {
+                                    lineReadBuf[readLen + i] = Kana.hiragana(buf[rStart + i]);
+                                }
+                                lineSpanStart[segs] = (short) s;
+                                lineSpanEnd[segs] = (short) e;
+                                readLen += rLen;
+                                segs++;
+                                lineReadOff[segs] = readLen;
+                            }
+                        }
+                    }
+                }
+                if (semi < 0) break;
+                pos = semi + 1;
+            }
+            if (segs == 0) return;
+
+            if ((entryCount + 1) * 2 >= index.length) rehash(index.length << 1);
+
+            keys = ensure(keys, keyLength + keyLen);
+            System.arraycopy(lineKeyBuf, 0, keys, keyLength, keyLen);
+            keyLength += keyLen;
+
+            readings = ensure(readings, readingLength + readLen);
+            System.arraycopy(lineReadBuf, 0, readings, readingLength, readLen);
+            readingOffset = ensure(readingOffset, segmentCount + segs + 1);
+            spanStart = ensure(spanStart, segmentCount + segs);
+            spanEnd = ensure(spanEnd, segmentCount + segs);
+            for (int i = 0; i < segs; i++) {
+                readingOffset[segmentCount + i] = readingLength + lineReadOff[i];
+                spanStart[segmentCount + i] = lineSpanStart[i];
+                spanEnd[segmentCount + i] = lineSpanEnd[i];
+            }
+            readingLength += readLen;
+            segmentCount += segs;
+            readingOffset[segmentCount] = readingLength;
+
+            keyOffset = ensure(keyOffset, entryCount + 2);
+            entryOffset = ensure(entryOffset, entryCount + 2);
+            keyOffset[entryCount] = keyLength - keyLen;
+            entryOffset[entryCount] = segmentCount - segs;
+            entryCount++;
+            keyOffset[entryCount] = keyLength;
+            entryOffset[entryCount] = segmentCount;
+
+            insertHash(index, hash, entryCount);
+        }
 
         void add(String key, List<JapaneseReading.FuriganaSegment> segments) {
             if (key == null || key.isEmpty() || segments == null || segments.isEmpty()) return;
@@ -226,6 +368,53 @@ final class FuriganaTable {
                 grown[slot] = entry + 1;
             }
             index = grown;
+        }
+
+        private int probe(char[] key, int length, int hash) {
+            int mask = index.length - 1;
+            int slot = smear(hash) & mask;
+            while (true) {
+                int stored = index[slot];
+                if (stored == 0) return -1;
+                int entry = stored - 1;
+                if (sameKey(entry, key, length)) return entry;
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private boolean sameKey(int entry, char[] key, int length) {
+            int from = keyOffset[entry];
+            if (keyOffset[entry + 1] - from != length) return false;
+            for (int i = 0; i < length; i++) {
+                if (keys[from + i] != key[i]) return false;
+            }
+            return true;
+        }
+
+        private static void insertHash(int[] table, int hash, int entryNumber) {
+            int mask = table.length - 1;
+            int slot = smear(hash) & mask;
+            while (table[slot] != 0) slot = (slot + 1) & mask;
+            table[slot] = entryNumber;
+        }
+
+        private static int indexOfChar(char[] buf, int start, int end, char target) {
+            for (int i = start; i < end; i++) {
+                if (buf[i] == target) return i;
+            }
+            return -1;
+        }
+
+        private static int parseNonNegInt(char[] buf, int start, int end) {
+            if (start < end && buf[start] == '+') start++;
+            if (start >= end || end - start > 9) return -1;
+            int val = 0;
+            for (int i = start; i < end; i++) {
+                char c = buf[i];
+                if (c < '0' || c > '9') return -1;
+                val = val * 10 + (c - '0');
+            }
+            return val;
         }
 
         private void insert(int[] table, String key, int entryNumber) {

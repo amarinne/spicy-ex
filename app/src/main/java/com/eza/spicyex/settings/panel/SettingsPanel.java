@@ -127,6 +127,8 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     /** One queued download-status tick at a time, so attach/detach cannot stack polling loops. */
     private boolean languageModelPollQueued;
+    private static final long LANGUAGE_MODEL_POLL_MS = 500L;
+    private final Runnable languageModelPoll = this::refreshLanguageModelDownloadStatus;
 
     /** Locale lookup for the pure policy layer; reads the current uiStrings on every call. */
     private final PanelStrings panelStrings = new PanelStrings() {
@@ -482,6 +484,21 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         rows.selectorRow(content, setting);
     }
 
+    /** True when {@link #renderComposite} has a hand-built renderer for {@code id}. */
+    static boolean supportsComposite(String id) {
+        if (id == null) return false;
+        switch (id) {
+            case "source_row":
+            case "spicy_key":
+            case DOWNLOAD_LANGUAGE_MODELS_ROW:
+            case "chinese_reading_page":
+            case "cyrillic_reading_page":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** The hand-built rows the registry names by their composite id. */
     private void renderComposite(LinearLayout content, ControlSpec entry) {
         String id = entry.compositeId;
@@ -493,7 +510,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
             spicyKeyRow(content);
             return;
         }
-        if ("download_language_models".equals(id)) {
+        if (DOWNLOAD_LANGUAGE_MODELS_ROW.equals(id)) {
             downloadLanguageModelsRow(content);
             return;
         }
@@ -511,8 +528,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                 dialogs.readingPageSummary(setting));
         style.applyRowLead(row, setting.key);
         summary.setTextColor(PanelStyle.COL_ACCENT);
-        row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
-                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+        row.addView(style.trailingChevron(), style.trailingParams());
         row.setOnClickListener(v -> dialogs.openReadingPage(setting, summary));
     }
 
@@ -581,8 +597,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                 }
             }
             if (target == Settings.AI && aiBadgeView != null) {
-                aiBadgeView.setImageDrawable(new ActionIconDrawable(Kind.SPARKLES,
-                        aiReady() ? PanelStyle.COL_ACCENT : PanelStyle.COL_SECTION, style.density()));
+                aiBadgeView.setImageDrawable(style.aiSparkle(aiReady()));
             }
         }
 
@@ -771,7 +786,8 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(style.dp(44));
-        row.setPadding(style.dp(4), style.dp(8), style.dp(4), style.dp(8));
+        // The end inset matches card plus row padding, so header and row chevrons share a keyline.
+        row.setPadding(style.dp(4), style.dp(8), style.dp(PanelStyle.ROW_END_INSET_DP), style.dp(8));
         row.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x22FFFFFF), null,
                 new android.graphics.drawable.ColorDrawable(0xFFFFFFFF)));
@@ -780,7 +796,8 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         Kind sectionIcon = PanelStyle.sectionIcon(section);
         if (sectionIcon != null) {
             ImageView sectionIconView = style.kindView(sectionIcon,
-                    section == Settings.AI && aiReady() ? PanelStyle.COL_ACCENT : PanelStyle.COL_SECTION, 18);
+                    section == Settings.AI && aiReady() ? PanelStyle.COL_ACCENT : PanelStyle.COL_SECTION,
+                    PanelStyle.SECTION_ICON_DP);
             if (section == Settings.AI) aiBadgeView = sectionIconView;
             row.addView(sectionIconView, style.leadParams());
         }
@@ -789,11 +806,10 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         title.setAllCaps(true);
         title.setLetterSpacing(0.05f);
         row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        ImageView chevron = style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 16);
+        ImageView chevron = style.trailingChevron();
         chevron.setTag(TAG_SECTION_CHEVRON);
         chevron.setRotation(expanded ? 90f : 0f);
-        row.addView(chevron,
-                new LinearLayout.LayoutParams(style.dp(28), style.dp(28)));
+        row.addView(chevron, style.trailingParams());
         row.setOnClickListener(v -> {
             boolean nowExpanded = !expandedSections.contains(section.id);
             if (nowExpanded) expandedSections.add(section.id);
@@ -862,10 +878,14 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         // loop would stop before the terminal state became visible in the panel.
         if (status.phase == LanguageModelPack.Phase.READY) rebuildSections();
         else rebuildSection(Settings.TRANSLITERATION);
-        if (status.phase == LanguageModelPack.Phase.DOWNLOADING) {
-            languageModelPollQueued = true;
-            uiHandler.postDelayed(this::refreshLanguageModelDownloadStatus, 500);
-        }
+        if (status.phase == LanguageModelPack.Phase.DOWNLOADING) scheduleLanguageModelPoll();
+    }
+
+    /** Replaces any queued tick, so a tap during polling cannot start a second loop. */
+    private void scheduleLanguageModelPoll() {
+        uiHandler.removeCallbacks(languageModelPoll);
+        languageModelPollQueued = true;
+        uiHandler.postDelayed(languageModelPoll, LANGUAGE_MODEL_POLL_MS);
     }
 
     /**
@@ -877,21 +897,23 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
      */
     private void resumeLanguageModelDownloadPolling() {
         if (languageModelPollQueued) return;
-        languageModelPollQueued = true;
-        uiHandler.postDelayed(this::refreshLanguageModelDownloadStatus, 500);
+        scheduleLanguageModelPoll();
     }
 
     private void downloadLanguageModelsRow(LinearLayout content) {
         LanguageModelPack.DownloadStatus status = LanguageModelPack.status();
         LinearLayout row = style.newRow(content);
         row.setTag(PanelTags.row(DOWNLOAD_LANGUAGE_MODELS_ROW));
+        // A running download has nothing to start; the row only reports progress.
+        row.setEnabled(status.phase != LanguageModelPack.Phase.DOWNLOADING);
         row.setOnClickListener(v -> {
             if (LanguageModelPack.isReady()) return;
-            if (status.phase == LanguageModelPack.Phase.ERROR) {
+            LanguageModelPack.Phase phase = LanguageModelPack.status().phase;
+            if (phase == LanguageModelPack.Phase.DOWNLOADING) return;
+            if (phase == LanguageModelPack.Phase.ERROR) {
                 LanguageModelPack.clearTransientState();
             }
             LanguageModelPack.requestDownload();
-            rebuildSection(Settings.TRANSLITERATION);
             refreshLanguageModelDownloadStatus();
         });
 
@@ -906,12 +928,12 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         String small = "";
         if (status.phase == LanguageModelPack.Phase.DOWNLOADING) {
             summary = uiStrings.get("settings_language_model_downloading", "Downloading…");
-            small = uiStrings.get("settings_language_model_progress", status.progressPercent + "%");
+            small = uiStrings.format("settings_language_model_progress", "%1$d%%",
+                    status.progressPercent);
         } else if (status.phase == LanguageModelPack.Phase.ERROR) {
+            // The error code stays in the log; the row only offers the retry.
             summary = uiStrings.get("settings_language_model_failed", "Download failed");
-            small = status.errorCode.isEmpty()
-                    ? uiStrings.get("settings_language_model_retry", "Tap to retry")
-                    : status.errorCode;
+            small = uiStrings.get("settings_language_model_retry", "Tap to retry");
         } else {
             summary = uiStrings.get("settings_language_model_idle", "Tap to download");
             small = uiStrings.get("settings_language_model_size", "Optional language pack");
@@ -939,7 +961,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
 
         row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(style.kindView(Kind.LANGUAGES, PanelStyle.COL_ACCENT, 18),
-                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+                style.trailingParams());
     }
 
     // --- Diagnostics card ---
@@ -954,6 +976,8 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                     // The panel owns the stored offset; the host re-anchors its playback clock so
                     // the next frame measures from the real position instead of the old offset.
                     writer.put(Settings.SYNC_OFFSET_MS, 0);
+                    // An expanded Behavior section shows the offset; rebind it to the reset value.
+                    rebuildSection(Settings.SYNC_OFFSET_MS.section);
                     if (onResyncTiming != null) onResyncTiming.run();
                     android.widget.Toast.makeText(context,
                             uiStrings.get("settings_resync_timing_done", "Lyrics sync reset"),
@@ -1045,8 +1069,7 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                     rebuildSection(Settings.AI);
                     return;
                 }
-                aiBadgeView.setImageDrawable(new ActionIconDrawable(Kind.SPARKLES,
-                        aiReady() ? PanelStyle.COL_ACCENT : PanelStyle.COL_SECTION, style.density()));
+                aiBadgeView.setImageDrawable(style.aiSparkle(aiReady()));
             }
 
             @Override public String string(String name, String fallback) {
@@ -1176,11 +1199,15 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         }
     }
 
+    @Override public boolean canManageCurrentTrackLyrics() {
+        if (!(context instanceof android.app.Activity) || lyricsSessionBridge == null) return false;
+        com.eza.spicyex.SpotifyTrack current = currentTrack();
+        return current != null && current.uri != null && !current.uri.isEmpty();
+    }
+
     @Override public void manageCurrentTrackLyrics() {
         try {
-            if (!(context instanceof android.app.Activity) || lyricsSessionBridge == null) return;
-            com.eza.spicyex.SpotifyTrack current = lyricsSessionBridge.currentTrack();
-            if (current == null || current.uri == null || current.uri.isEmpty()) return;
+            if (!canManageCurrentTrackLyrics()) return;
             lyricsSessionBridge.openSourcePicker((android.app.Activity) context, uiStrings);
         } catch (Throwable ignored) {
         }

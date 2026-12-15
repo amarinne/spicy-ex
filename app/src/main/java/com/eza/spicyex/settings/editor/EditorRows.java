@@ -47,6 +47,11 @@ public final class EditorRows {
     private static final int HANDLE_SIZE_DP = 22;
     private static final int GROUP_GAP_DP = 10;
     private static final int GROUP_TITLE_GAP_DP = 10;
+    static final int CHIP_HORIZONTAL_MARGIN_DP = 3;
+    static final float CHIP_ALPHA_SELECTED = 1f;
+    static final float CHIP_ALPHA_IDLE = 0.72f;
+    static final float CHIP_ALPHA_UNAVAILABLE = 0.38f;
+    static final String TOGGLE_ACCESSIBILITY_CLASS = "android.widget.Switch";
 
     /** The session's deferred write: persists, re-applies the shell, then runs the effect. */
     public interface Write {
@@ -137,15 +142,6 @@ public final class EditorRows {
         return header;
     }
 
-    public void addSectionLabel(Settings.Setting<?> setting, int bottomDp) {
-        beginGroup(strings.setting(setting));
-    }
-
-    /** Ends the current card, so the next row starts another one. */
-    public void addDivider() {
-        endGroup();
-    }
-
     public boolean isDraggingSlider() {
         return draggingSlider;
     }
@@ -181,7 +177,7 @@ public final class EditorRows {
         view.setText(value);
         view.setTextSize(sp);
         view.setTextColor(color);
-        if (bold) view.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        if (bold) view.setTypeface(view.getTypeface(), android.graphics.Typeface.BOLD);
         return view;
     }
 
@@ -200,14 +196,48 @@ public final class EditorRows {
     }
 
     public void paintChip(TextView chip, boolean selected) {
+        paintChip(chip, selected, false);
+    }
+
+    public void paintChip(TextView chip, boolean selected, boolean unavailable) {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(10));
         bg.setColor(selected ? 0x331ED760 : 0x14FFFFFF);
         chip.setBackground(bg);
-        chip.setTextColor(selected ? ACCENT_COLOR : TEXT_COLOR);
+        chip.setTextColor(selected && !unavailable ? ACCENT_COLOR : TEXT_COLOR);
         // Unselected chips also dim slightly - color alone (white vs. accent) read as too
         // close in weight; a touch of transparency makes the selected one pop more clearly.
-        chip.setAlpha(selected ? 1f : 0.72f);
+        chip.setAlpha(chipAlpha(selected, unavailable));
+    }
+
+    static float chipAlpha(boolean selected, boolean unavailable) {
+        if (unavailable) return CHIP_ALPHA_UNAVAILABLE;
+        return selected ? CHIP_ALPHA_SELECTED : CHIP_ALPHA_IDLE;
+    }
+
+    /** Matches {@code PanelPolicy.optionUnavailableReason} without crossing package boundaries. */
+    static String choiceUnavailableReason(Settings.Setting<String> setting, String value,
+            boolean transliterationEnabled, boolean translationEnabled, SettingsUiStrings strings) {
+        if (setting != Settings.LIVE_CARD_SECONDARY_MODE) return "";
+        boolean needsTransliteration = "Transliteration".equals(value) || "Both".equals(value);
+        boolean needsTranslation = "Translation".equals(value) || "Both".equals(value);
+        if (needsTransliteration && !transliterationEnabled) {
+            return strings == null ? "Enable transliteration"
+                    : strings.get("settings_enable_transliteration", "Enable transliteration");
+        }
+        if (needsTranslation && !translationEnabled) {
+            return strings == null ? "Enable translation"
+                    : strings.get("settings_enable_translation", "Enable translation");
+        }
+        return "";
+    }
+
+    static int[] balancedSpacerMarginsDp() {
+        return new int[]{CHIP_HORIZONTAL_MARGIN_DP, CHIP_HORIZONTAL_MARGIN_DP};
+    }
+
+    static String toggleContentDescription(String label) {
+        return label == null ? "" : label;
     }
 
     public LinearLayout.LayoutParams matchWrap(int bottomMarginDp) {
@@ -414,27 +444,50 @@ public final class EditorRows {
                 chips[index] = chip;
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.leftMargin = dp(3);
-                lp.rightMargin = dp(3);
+                lp.leftMargin = dp(CHIP_HORIZONTAL_MARGIN_DP);
+                lp.rightMargin = dp(CHIP_HORIZONTAL_MARGIN_DP);
                 chipsLine.addView(chip, lp);
                 if (balanced && lines.get(line).size() == 1
                         && ChipRowPlan.holds(labels[index], 2)) {
                     View spacer = new View(activity);
                     spacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                    chipsLine.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+                    LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(0, 1, 1f);
+                    spacerLp.leftMargin = dp(CHIP_HORIZONTAL_MARGIN_DP);
+                    spacerLp.rightMargin = dp(CHIP_HORIZONTAL_MARGIN_DP);
+                    chipsLine.addView(spacer, spacerLp);
                 }
             }
         }
+        boolean transliterationEnabled = setting == Settings.LIVE_CARD_SECONDARY_MODE
+                && Boolean.TRUE.equals(store.get(Settings.TRANSLITERATION_ENABLED));
+        boolean translationEnabled = setting == Settings.LIVE_CARD_SECONDARY_MODE
+                && Boolean.TRUE.equals(store.get(Settings.TRANSLATION_ENABLED));
+        String[] unavailableReasons = new String[values.length];
+        for (int i = 0; i < values.length; i++) {
+            unavailableReasons[i] = choiceUnavailableReason(setting, values[i],
+                    transliterationEnabled, translationEnabled, strings);
+        }
         for (int i = 0; i < values.length; i++) {
             String value = values[i];
-            chips[i].setOnClickListener(v -> {
-                for (int j = 0; j < values.length; j++) paintChip(chips[j], values[j].equals(value));
-                // Deferred: TRACK_INFO_POSITION can reparent a whole view subtree
-                // (entering/leaving Header mode) - see the session writer's documentation for
-                // why that can't happen synchronously from inside this click callback.
-                write.put(setting, value, onChanged);
-            });
-            paintChip(chips[i], value.equals(current));
+            String unavailableReason = unavailableReasons[i];
+            boolean unavailable = !unavailableReason.isEmpty();
+            paintChip(chips[i], value.equals(current), unavailable);
+            if (unavailable) {
+                chips[i].setContentDescription(labels[i] + ", " + unavailableReason);
+                chips[i].setOnClickListener(v -> android.widget.Toast.makeText(
+                        activity, unavailableReason, android.widget.Toast.LENGTH_SHORT).show());
+            } else {
+                chips[i].setOnClickListener(v -> {
+                    for (int j = 0; j < values.length; j++) {
+                        paintChip(chips[j], values[j].equals(value),
+                                !unavailableReasons[j].isEmpty());
+                    }
+                    // Deferred: TRACK_INFO_POSITION can reparent a whole view subtree
+                    // (entering/leaving Header mode) - see the session writer's documentation for
+                    // why that can't happen synchronously from inside this click callback.
+                    write.put(setting, value, onChanged);
+                });
+            }
         }
         return row;
     }
@@ -456,22 +509,47 @@ public final class EditorRows {
      *  {@code selectElement}) when the toggle changes what else is shown. */
     public LinearLayout toggleRow(String label, boolean current,
             BiConsumer<TextView, Boolean> onToggle) {
+        String safeLabel = toggleContentDescription(label);
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView labelView = text(label, CONTROL_TEXT_SP, 0xE0FFFFFF, false);
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription(safeLabel);
+        row.setSelected(current);
+
+        TextView labelView = text(safeLabel, CONTROL_TEXT_SP, 0xE0FFFFFF, false);
+        labelView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(labelView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView toggle = chip(onOffLabel(current));
+        toggle.setFocusable(false);
+        toggle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         paintChip(toggle, current);
         boolean[] state = {current};
-        toggle.setOnClickListener(v -> {
+        View.OnClickListener flip = v -> {
             boolean next = !state[0];
             state[0] = next;
+            row.setSelected(next);
             toggle.setText(onOffLabel(next));
             paintChip(toggle, next);
+            row.sendAccessibilityEvent(
+                    android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED);
             onToggle.accept(toggle, next);
+        };
+        row.setOnClickListener(flip);
+        toggle.setOnClickListener(v -> row.performClick());
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(TOGGLE_ACCESSIBILITY_CLASS);
+                info.setCheckable(true);
+                info.setChecked(state[0]);
+                info.setContentDescription(safeLabel);
+            }
         });
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
                 dp(68), ViewGroup.LayoutParams.WRAP_CONTENT);

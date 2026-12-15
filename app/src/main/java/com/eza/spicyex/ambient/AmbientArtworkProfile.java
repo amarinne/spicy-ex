@@ -196,11 +196,6 @@ public final class AmbientArtworkProfile {
         }
     }
 
-    /** Normalized average color channels 0..1 for the AGSL avgColor uniform. */
-    public float avgRed01() { return ((averageColor >> 16) & 255) / 255f; }
-    public float avgGreen01() { return ((averageColor >> 8) & 255) / 255f; }
-    public float avgBlue01() { return (averageColor & 255) / 255f; }
-
     private static double rgbToHue01(int r, int g, int b) {
         int max = Math.max(r, Math.max(g, b));
         int min = Math.min(r, Math.min(g, b));

@@ -33,6 +33,41 @@ public final class XpLog {
         }
     }
 
+    /** Runtime Xposed framework name, or empty when no module host is attached (JVM tests). */
+    public static String frameworkName() {
+        XposedInterface current = api;
+        if (current == null) return "";
+        try {
+            String value = current.getFrameworkName();
+            return value == null ? "" : value;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** Runtime Xposed framework version string, or empty when no module host is attached. */
+    public static String frameworkVersion() {
+        XposedInterface current = api;
+        if (current == null) return "";
+        try {
+            String value = current.getFrameworkVersion();
+            return value == null ? "" : value;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** Runtime Xposed framework version code, or 0 when no module host is attached. */
+    public static long frameworkVersionCode() {
+        XposedInterface current = api;
+        if (current == null) return 0L;
+        try {
+            return Math.max(0L, current.getFrameworkVersionCode());
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
     public static void log(String message) {
         log(Log.INFO, TAG, message == null ? "null" : message, null);
     }

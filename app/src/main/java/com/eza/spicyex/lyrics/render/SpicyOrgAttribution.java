@@ -1,5 +1,6 @@
 package com.eza.spicyex.lyrics.render;
 
+import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 
@@ -40,7 +41,7 @@ public final class SpicyOrgAttribution {
 
     private static String providerLabel(LyricsDocument document) {
         if (SpicyOrgPolicy.isRestricted(document)) {
-            switch (safe(document.spicyOrgSource)) {
+            switch (LyricUtils.safe(document.spicyOrgSource).trim()) {
                 case "spicy_lyrics": return "Spicy Lyrics";
                 case "apple_music": return "Apple Music";
                 case "spotify": return "Spotify";
@@ -48,7 +49,7 @@ public final class SpicyOrgAttribution {
                 default: return "Unknown source";
             }
         }
-        String provider = safe(document.provider);
+        String provider = LyricUtils.safe(document.provider).trim();
         if (provider.toLowerCase(java.util.Locale.ROOT).endsWith(" cache")) {
             provider = provider.substring(0, provider.length() - " cache".length()).trim();
         }
@@ -64,7 +65,7 @@ public final class SpicyOrgAttribution {
                     + sourceLabel(document), ""));
         }
         if (SpicyOrgPolicy.isRestricted(document)) {
-            String source = safe(document.spicyOrgSource);
+            String source = LyricUtils.safe(document.spicyOrgSource).trim();
             if ("spicy_lyrics".equals(source)) {
                 addContributor(credits, "uploaded by ", document.spicyOrgUploader, document.spicyOrgUploaderUrl);
                 addContributor(credits, "made by ", document.spicyOrgMaker, document.spicyOrgMakerUrl);
@@ -74,8 +75,9 @@ public final class SpicyOrgAttribution {
     }
 
     private static void addContributor(List<Credit> credits, String prefix, String name, String url) {
-        if (!safe(name).isEmpty()) credits.add(new Credit(prefix + safe(name), safe(url), prefix.length()));
+        String trimmedName = LyricUtils.safe(name).trim();
+        if (!trimmedName.isEmpty()) {
+            credits.add(new Credit(prefix + trimmedName, LyricUtils.safe(url).trim(), prefix.length()));
+        }
     }
-
-    private static String safe(String value) { return value == null ? "" : value.trim(); }
 }

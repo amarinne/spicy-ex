@@ -33,16 +33,11 @@
     <string name="settings_option_spicy">Spicy</string>
     <string name="settings_option_lrclib">LRCLIB</string>
     <string name="settings_source_none_enabled">Ничего не включено</string>
-    <string name="settings_source_pinned_hint">Закрепите один источник или используйте Auto с приоритетом основных источников.</string>
     <string name="settings_source_ranking_title">Режим выбора</string>
     <string name="settings_source_ranking_auto_desc">SpicyLyrics.org → Apple Music → Spotify, затем запасные источники</string>
     <string name="settings_source_ranking_order_desc">использовать порядок в списке</string>
     <string name="settings_source_order_title">Порядок источников</string>
-    <string name="settings_source_order_hint"></string>
     <string name="settings_source_drag">Зажмите и переместите чтобы изменить порядок</string>
-    <string name="settings_option_lyrics_source_order_spicy_spotify_lrclib">Spicy, Spotify, LRCLIB</string>
-    <string name="settings_option_lyrics_source_order_spotify_spicy_lrclib">Spotify, Spicy, LRCLIB</string>
-    <string name="settings_option_lyrics_source_order_lrclib_spicy_spotify">LRCLIB, Spicy, Spotify</string>
     <string name="settings_label_cache_size">Лимит размера кэша</string>
     <string name="settings_option_cache_size_32_mb">32 MB</string>
     <string name="settings_option_cache_size_128_mb">128 MB</string>
@@ -79,12 +74,8 @@
     <string name="settings_label_lyric_interlude_icon">Индикатор перебоя</string>
     
     <string name="settings_label_lyrics_fullscreen_controls">Полноэкранное управление</string>
-    <string name="settings_option_5_seconds">5 секунд</string>
-    <string name="settings_option_10_seconds">10 секунд</string>
-    <string name="settings_option_30_seconds">30 секунд</string>
     <string name="settings_option_always_on">Всегда включено</string>
     <string name="settings_label_lyric_animation_style">Стиль анимации</string>
-    <string name="settings_label_lyric_word_bounce">Отскок слова</string>
     <string name="settings_label_lyric_word_bounce_mode">Отскок слова</string>
     <string name="settings_option_lyric_word_bounce_mode_off">Выключено</string>
     <string name="settings_option_lyric_word_bounce_mode_word_syllable_synced_only">Синхронизация только слов / слога</string>
@@ -185,7 +176,6 @@
     <string name="settings_option_lyrics_chinese_mode_auto_eza">Автоопределение eza式</string>
     <string name="settings_option_russian">Русский</string>
     <string name="settings_option_ukrainian">Украинский</string>
-    <string name="settings_option_disabled">Отключен</string>
     <string name="settings_option_dimmed">Затемненный</string>
     <string name="settings_option_bright">Светлый</string>
     <!-- Translation target names. -->
@@ -226,7 +216,6 @@
     <string name="settings_option_he">Иврит (he)</string>
     <string name="settings_option_fa">Персидский (fa)</string>
     
-    <string name="settings_unavailable_android_13">Необходим Android 13+</string>
     <string name="settings_enable_transliteration">Включить транслитерацию</string>
     <string name="settings_enable_translation">Включить перевод</string>
     <string name="settings_sync_offset_summary">Положительно показывает строки ранее</string>
@@ -243,12 +232,6 @@
     <string name="settings_diagnostic_candidates_seen">Просмотренные кандидаты</string>
     <string name="settings_diagnostic_provider">Провайдер</string>
     <string name="settings_diagnostic_type_chosen">Выбранный тип</string>
-    <string name="settings_diagnostic_spicy_version_sent">Версия Spicy отправлена</string>
-    <string name="settings_diagnostic_spicy_latest_version">Последняя версия Spicy</string>
-    <string name="settings_diagnostic_token_present">Токен присутствует</string>
-    <string name="settings_diagnostic_spicy_query_status">Статус query в Spicy</string>
-    <string name="settings_diagnostic_packed_payload">Упакованный груз</string>
-    <string name="settings_diagnostic_poison_result">Результат яда</string>
     <string name="settings_diagnostic_cache_write">Запись кэша</string>
     <string name="settings_yes">да</string>
     <string name="settings_no">нет</string>
@@ -276,8 +259,6 @@
     <string name="settings_label_lyric_line_slide_animation">Apple Music-style slide</string>
     <string name="settings_label_lyric_apple_lift">Apple lift</string>
     <string name="settings_option_lyric_word_bounce_style_apple_lift">Apple lift</string>
-    <string name="settings_option_slight">Лёгкое</string>
-    <string name="settings_option_heavy">Тяжёлое</string>
     <string name="lyrics_follow_chip_label">Следовать за текстом</string>
     <string name="lyrics_error_no_match_title">Для этого трека нет текста песни.</string>
     <string name="lyrics_error_no_connection_title">Не удалось скачать текст песни.</string>
@@ -300,20 +281,18 @@
     <string name="source_picker_spicy_key_required">Добавьте личный клиентский ключ в настройках</string>
     <string name="settings_label_lyric_background_effect">Эффект фона</string>
     <string name="settings_label_lyric_background_random_effects">Эффекты для случайного выбора</string>
+    <string name="settings_label_lyric_background_adaptive_speed">Адаптивная скорость</string>
     <string name="settings_option_random">Случайный</string>
-    <string name="settings_background_random_hint">Эффект выбирается для каждой песни. Оставьте хотя бы один эффект.</string>
-    <string name="settings_background_effect_hint">Ищите Kawarp и эффекты Paper. Случайный режим меняет выбранные эффекты для каждой песни.</string>
     <string name="settings_layout_editor_background_effect_title">Эффект фона</string>
-    <string name="settings_layout_editor_background_effect_search">Поиск эффектов</string>
     <string name="settings_layout_editor_background_effect_change">Изменить</string>
     <string name="settings_layout_editor_background_effect_change_description">Выберите эффект фона</string>
     <string name="settings_layout_editor_background_effect_current">Текущий эффект: %1$s</string>
     <string name="settings_layout_editor_background_effect_requires_api">Требуется Android 13+</string>
     <string name="settings_layout_editor_background_random_title">Эффекты для случайного выбора</string>
-    <string name="settings_layout_editor_background_random_search">Поиск эффектов</string>
     <string name="settings_layout_editor_background_random_choose">Выбрать</string>
     <string name="settings_layout_editor_background_random_choose_description">Выберите эффекты для случайного выбора</string>
     <string name="settings_layout_editor_background_random_count">Выбрано: %1$d из %2$d</string>
     <string name="settings_layout_editor_background_search_empty">Нет подходящих эффектов</string>
     <string name="settings_layout_editor_cancel">Отмена</string>
+    <string name="lyrics_loading_checking_source">Проверка %1$s…</string>
 </resources>

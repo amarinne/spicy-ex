@@ -238,7 +238,7 @@ public class AiLayerRunnerTest {
     @Test
     public void fullPaidStorageRejectsBeforeProviderCall() {
         FakeAiRecordStore store = new FakeAiRecordStore();
-        store.rejectedReservationStatus = AiRecordStore.Reservation.Status.FULL;
+        store.rejection = AiRecordStore.Reservation.FULL;
         FakeAiProvider provider = new FakeAiProvider();
 
         AiRunOutcome outcome = AiLayerRunner.run(args(rows(3), provider, store));
@@ -254,7 +254,7 @@ public class AiLayerRunnerTest {
     @Test
     public void unavailablePaidStorageRejectsBeforeProviderCall() {
         FakeAiRecordStore store = new FakeAiRecordStore();
-        store.rejectedReservationStatus = AiRecordStore.Reservation.Status.UNAVAILABLE;
+        store.rejection = AiRecordStore.Reservation.UNAVAILABLE;
         FakeAiProvider provider = new FakeAiProvider();
 
         AiRunOutcome outcome = AiLayerRunner.run(args(rows(3), provider, store));
@@ -593,7 +593,7 @@ public class AiLayerRunnerTest {
     @Test
     public void reservationFailureAfterFirstChunkKeepsFirstChunkAndStopsSpending() {
         FakeAiRecordStore store = new FakeAiRecordStore();
-        store.rejectedReservationStatus = AiRecordStore.Reservation.Status.FULL;
+        store.rejection = AiRecordStore.Reservation.FULL;
         store.rejectReservationAt = 2;
         FakeAiProvider provider = new FakeAiProvider();
 

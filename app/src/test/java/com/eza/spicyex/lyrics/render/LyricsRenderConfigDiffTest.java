@@ -1,6 +1,10 @@
 package com.eza.spicyex.lyrics.render;
 
+import com.eza.spicyex.Settings;
 import com.eza.spicyex.lyrics.ai.TranslationConfig;
+import com.eza.spicyex.settings.SettingsStore;
+import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.testsupport.FakeAndroidContext;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -125,5 +129,26 @@ public class LyricsRenderConfigDiffTest {
         // the key still would never rebuild the mounted row.
         assertTrue(!LiveLyricCardView.configKey(base).equals(
                 LiveLyricCardView.configKey(changed)));
+    }
+
+    @Test
+    public void japaneseCycleModeHonorsLastCycleModeInReadAndDiff() {
+        FakeAndroidContext context = new FakeAndroidContext();
+        SettingsStore store = new SettingsStore(context);
+        store.put(Settings.JAPANESE_READING_MODE, "cycle");
+        store.put(Settings.LAST_JAPANESE_CYCLE_MODE, SpotifyPlusConfig.JP_READING_FURIGANA_ONLY);
+
+        SpotifyPlusConfig config = SpotifyPlusConfig.from(context);
+        LyricsRenderConfig first = LyricsRenderConfig.read(context, config);
+        assertEquals(SpotifyPlusConfig.JP_READING_FURIGANA_ONLY, first.defaultJapaneseReadingMode);
+
+        store.put(Settings.LAST_JAPANESE_CYCLE_MODE, SpotifyPlusConfig.JP_READING_FURIGANA_ROMAJI);
+        LyricsRenderConfig second = LyricsRenderConfig.read(context, config);
+        assertEquals(SpotifyPlusConfig.JP_READING_FURIGANA_ROMAJI, second.defaultJapaneseReadingMode);
+
+        LyricsRenderConfig.Diff diff = first.diff(second);
+        assertTrue(diff.japaneseModeConfigChanged);
+        assertTrue(diff.needsRowRemount);
+        assertTrue(diff.hasChanges);
     }
 }

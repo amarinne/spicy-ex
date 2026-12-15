@@ -335,4 +335,25 @@ public class XpHooksTest {
             throw new AssertionError(throwable);
         }
     }
+
+    @Test public void failedGroupRollsBackOnlyItsOwnHandlesAndNeverRunsCallbacks() throws Throwable {
+        XposedInterface.HookHandle independent = XpHooks.hookBefore(greetMethod, p -> {});
+        AtomicReference<XposedInterface.HookHandle> partial = new AtomicReference<>();
+        try {
+            XpHooks.installGroup(() -> {
+                partial.set(XpHooks.hookBefore(greetMethod, p -> fail("partial hook ran")));
+                Script call = new Script(greetMethod, fixture, "test");
+                captured.get(1).intercept(chainFor(call));
+                assertTrue(call.proceeded);
+                throw new LinkageError("second hook failed");
+            });
+            fail("expected rejection");
+        } catch (LinkageError expected) {
+            assertEquals("second hook failed", expected.getMessage());
+        }
+        assertTrue(((RecordingHandle) Proxy.getInvocationHandler(partial.get())).unhooked);
+        assertFalse(((RecordingHandle) Proxy.getInvocationHandler(independent)).unhooked);
+        XpHooks.installGroup(() -> XpHooks.hookBefore(greetMethod, p -> p.setResult("active")));
+        assertEquals("active", captured.get(2).intercept(chainFor(new Script(greetMethod, fixture, "test"))));
+    }
 }

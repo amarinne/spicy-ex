@@ -27,4 +27,12 @@ public class LyricsShellEmptyStateControllerTest {
     public void loadingWaitsForARealViewport() {
         assertEquals(0, LyricsShellEmptyStateController.loadingTopMargin(0, 100));
     }
+
+    @Test
+    public void loadingStageFormatsSourceNameAndSkipsBlank() {
+        assertEquals("Checking Apple Music…",
+                LyricsShellEmptyStateController.formatLoadingStage(null, "Apple Music"));
+        assertEquals("", LyricsShellEmptyStateController.formatLoadingStage(null, "   "));
+        assertEquals("", LyricsShellEmptyStateController.formatLoadingStage(null, null));
+    }
 }

@@ -90,7 +90,7 @@ public final class SkipGapPolicy {
     public static String defaultLabel(GapKind kind) {
         if (kind == null) return "Skip";
         switch (kind) {
-            case LEADING: return "Skip Intro";
+            case LEADING: return "Skip intro";
             case TRAILING: return "Next track";
             case INTERLUDE:
             default: return "Skip";

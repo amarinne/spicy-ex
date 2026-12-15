@@ -81,18 +81,13 @@ public final class Settings {
     public static final Section LYRICS = new Section("Behavior", "lyrics");
     public static final Section LYRICS_SOURCES = new Section("Lyrics Sources", "lyrics_sources");
     public static final Section TRANSLITERATION = new Section("Reading & Transliteration", "transliteration");
-    public static final Section ROMANIZATION = TRANSLITERATION;
     public static final Section TRANSLATION = new Section("Translation", "translation");
     public static final Section LYRICS_SCREEN = new Section("Layout editor", "lyrics_screen");
     public static final Section APPLE = new Section("Apple animation style", "apple_music");
-    public static final Section TEXT = LYRICS_SCREEN;
-    public static final Section ANIMATION = LYRICS_SCREEN;
-    public static final Section BACKGROUND = LYRICS_SCREEN;
     public static final Section AI = new Section("AI", "ai");
     public static final Section ANDROID_AUTO = new Section("Android Auto", "android_auto");
     public static final Section PIP = new Section("Picture-in-picture", "pip");
     public static final Section DEBUG = new Section("About & Diagnostics", "debug");
-    public static final Section DISPLAY = TEXT;
     public static final Section INTERNAL = new Section("Internal", "internal");
 
     // ===================== USER-FACING =====================
@@ -143,8 +138,7 @@ public final class Settings {
 
     // Intro/outro skip: Off hides the affordance entirely; On demand shows a chevrons-right
     // chip next to the jump-to-current control while a lyric gap is active; Auto seeks past
-    // the gap with no button. New-feature default Off; no bool predecessor on private main,
-    // so no migration.
+    // the gap with no button. Default Off; no prior boolean preference to migrate.
     public static final Setting<String> AUTO_SKIP_INTRO_OUTRO = enumSetting(false,
             "lyric_auto_skip_intro_outro", LYRICS, "Auto-skip intro/outro",
             AutoSkipIntroOutro.class
@@ -361,12 +355,10 @@ public final class Settings {
             LyricsFont.class
     );
 
-    // Absolute file path to a user-supplied .ttf/.otf, used when LYRICS_FONT == "custom". Entered
-    // by hand (see PanelDialogs#promptLyricsFontPath) rather than a system file picker - this
-    // module has no Activity of its own to receive a picker result from inside Spotify's process.
-    // A custom font is validated on save (see LyricsFontValidator) so the user is warned up front
-    // about which of the app's supported scripts it doesn't cover; unsupported scripts still fall
-    // back correctly at render time regardless (LyricsTextFactory's per-script fallback chain).
+    // Absolute file path to a user-supplied .ttf/.otf, used when LYRICS_FONT == "custom". Picked
+    // through the system document picker (see LyricsLayoutEditController#pickFontFile) and copied
+    // into Spotify's private files. Unsupported scripts fall back at render time via
+    // LyricsTextFactory's per-script fallback chain.
     public static final Setting<String> LYRICS_FONT_CUSTOM_PATH = stringSetting(false,
             "lyrics_font_custom_path", INTERNAL, "Custom font file", ""
     );
@@ -424,7 +416,7 @@ public final class Settings {
     // every whole-second timeout from 1 through 30. Canonical values are "1 second", "N seconds",
     // and "Always"; LyricsShellSettings also accepts the former "Always on" value.
     public static final Setting<String> FULLSCREEN_CONTROLS = stringSetting(false,
-            "lyrics_fullscreen_controls", TEXT, "Fullscreen controls", "Always"
+            "lyrics_fullscreen_controls", LYRICS_SCREEN, "Fullscreen controls", "Always"
     );
 
     // Where the active lyric line rests vertically in the viewport. Auto keeps the existing
@@ -551,7 +543,7 @@ public final class Settings {
     // "Apple Music" = Apple-owned motion/blur/fade stack below; every Apple sub-setting applies
     // only while this style is selected and no shared key is ever rewritten (no preset flips).
     public static final Setting<String> ANIMATION_STYLE = enumSetting(true,
-            "lyric_animation_style", ANIMATION, "Animation style",
+            "lyric_animation_style", LYRICS_SCREEN, "Animation style",
             AnimationStyle.class
     );
 
@@ -559,7 +551,7 @@ public final class Settings {
     // transitions (fastest, least motion); Fast halves the standard durations; Relaxed
     // keeps full durations. Playback-driven highlighting never consults this setting.
     public static final Setting<String> TRANSITION_FEEL = enumSetting(false,
-            "lyrics_transition_feel", ANIMATION, "Transition feel",
+            "lyrics_transition_feel", LYRICS_SCREEN, "Transition feel",
             TransitionFeel.class
     );
 
@@ -647,6 +639,9 @@ public final class Settings {
     public static final Setting<String> BACKGROUND_RANDOM_EFFECTS = stringSetting(false,
             "lyric_background_random_effects", INTERNAL, "Effects in Random",
             BackgroundEffectPool.DEFAULT.encode());
+    public static final Setting<Boolean> BACKGROUND_ADAPTIVE_SPEED = boolSetting(false,
+            "lyric_background_adaptive_speed", INTERNAL, "Adaptive speed", true
+    );
 
     // One darkening value replaces the retired force switch and its separate level: 0 is off,
     // 1-100 darkens the background by that percent. See LyricsAmbientController#backgroundBrightness.

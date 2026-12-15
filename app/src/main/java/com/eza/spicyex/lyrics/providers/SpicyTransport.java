@@ -11,6 +11,15 @@ final class SpicyTransport {
     static final class Probe {}
     private static SpicyCircuitBreaker breaker;
     static synchronized SpicyCircuitBreaker breaker(Context context) {
+        if (context == null) {
+            return new SpicyCircuitBreaker(new SpicyCircuitBreaker.Store() {
+                private long[] state = new long[]{0, 0, 0, 0};
+                public long[] load() { return state.clone(); }
+                public void save(long until, int rung, long trip, long probe) {
+                    state = new long[]{until, rung, trip, probe};
+                }
+            }, System::currentTimeMillis, Math::random);
+        }
         if (breaker == null) {
             SharedPreferences prefs = context.getSharedPreferences("SpicyLyrics_QueryBreaker_g1", Context.MODE_PRIVATE);
             breaker = new SpicyCircuitBreaker(new SpicyCircuitBreaker.Store() {
@@ -35,35 +44,36 @@ final class SpicyTransport {
         // Connect itself is capped tight so the fallback happens in seconds rather than
         // stalling the whole lyric chain behind one dead route; a slow-but-working route
         // still succeeds via the fallback address.
-        return base.newBuilder().callTimeout(30, TimeUnit.SECONDS)
+        OkHttpClient.Builder builder = base.newBuilder().callTimeout(30, TimeUnit.SECONDS)
                 // Happy Eyeballs: race IPv4/IPv6 instead of trying routes in order.
                 .fastFallback(true)
                 .connectTimeout(4, TimeUnit.SECONDS)
                 // Route fallback stays on: a dead route (e.g. blackholed IPv6) falls back to
                 // the next DNS route instead of failing the call. Retries happen only before
                 // dispatch, so provider failover and the breaker see the same per-call outcome.
-                .retryOnConnectionFailure(true).followRedirects(false).followSslRedirects(false)
-                .addInterceptor(chain -> {
-                    SpicyCircuitBreaker.Lease lease;
-                    try {
-                        lease = breaker.acquire(chain.request().tag(Probe.class) != null);
-                    } catch (SpicyCircuitBreaker.Suppressed e) {
-                        SpicyNetworkDiagnostics.recordTransport("rate-limited", 0, e.retryAfterMs);
-                        throw e;
-                    }
-                    Response response;
-                    try { response = chain.proceed(chain.request()); }
-                    catch (IOException e) {
-                        breaker.failure(lease, null);
-                        SpicyNetworkDiagnostics.recordTransport("upstream-error", 0, null);
-                        throw e;
-                    }
-                    Long delay = SpicyCircuitBreaker.retryAfter(response.header("Retry-After"), System.currentTimeMillis());
-                    if (SpicyCircuitBreaker.tripStatus(response.code())) breaker.failure(lease, delay);
-                    else breaker.success(lease);
-                    if (!response.isSuccessful()) SpicyNetworkDiagnostics.recordTransport(
-                            response.code() == 429 ? "rate-limited" : "upstream-error", response.code(), delay);
-                    return response;
-                }).build();
+                .retryOnConnectionFailure(true).followRedirects(false).followSslRedirects(false);
+        builder.interceptors().add(0, chain -> {
+            SpicyCircuitBreaker.Lease lease;
+            try {
+                lease = breaker.acquire(chain.request().tag(Probe.class) != null);
+            } catch (SpicyCircuitBreaker.Suppressed e) {
+                SpicyNetworkDiagnostics.recordTransport("rate-limited", 0, e.retryAfterMs);
+                throw e;
+            }
+            Response response;
+            try { response = chain.proceed(chain.request()); }
+            catch (IOException e) {
+                breaker.failure(lease, null);
+                SpicyNetworkDiagnostics.recordTransport("upstream-error", 0, null);
+                throw e;
+            }
+            Long delay = SpicyCircuitBreaker.retryAfter(response.header("Retry-After"), System.currentTimeMillis());
+            if (SpicyCircuitBreaker.tripStatus(response.code())) breaker.failure(lease, delay);
+            else breaker.success(lease);
+            if (!response.isSuccessful()) SpicyNetworkDiagnostics.recordTransport(
+                    response.code() == 429 ? "rate-limited" : "upstream-error", response.code(), delay);
+            return response;
+        });
+        return builder.build();
     }
 }

@@ -2,20 +2,17 @@ package com.eza.spicyex.lyrics.render;
 
 import com.eza.spicyex.lyrics.AppliedLine;
 
-import java.util.Map;
-import java.util.WeakHashMap;
-
 /**
  * Shared line-level animation target for fullscreen rows, synthetic word rows, and live card.
  *
  * <p>The instance returned by {@link #forLine} is reused per {@link AppliedLine} and mutated in
- * place on each call (keyed weakly so entries die with the line) instead of allocating a new
- * object every Choreographer frame. Callers must read the fields they need before the next
- * {@code forLine} call for the same line — don't hold two results for the same line to compare
- * "before" and "after", since both references point at the same mutated instance.
+ * place on each call (stored in {@link AppliedLine#animationState} so it dies with the line)
+ * instead of allocating a new object every Choreographer frame. Callers must read the fields they
+ * need before the next {@code forLine} call for the same line — don't hold two results for the
+ * same line to compare "before" and "after", since both references point at the same mutated
+ * instance.
  */
 public final class LyricsLineAnimationState {
-    private static final Map<AppliedLine, LyricsLineAnimationState> STATES = new WeakHashMap<>();
 
     public boolean active;
     public boolean sung;
@@ -127,11 +124,10 @@ public final class LyricsLineAnimationState {
     }
 
     private static LyricsLineAnimationState state(AppliedLine line) {
-        LyricsLineAnimationState state = STATES.get(line);
-        if (state == null) {
-            state = new LyricsLineAnimationState();
-            STATES.put(line, state);
-        }
+        Object raw = line.animationState;
+        if (raw instanceof LyricsLineAnimationState) return (LyricsLineAnimationState) raw;
+        LyricsLineAnimationState state = new LyricsLineAnimationState();
+        line.animationState = state;
         return state;
     }
 

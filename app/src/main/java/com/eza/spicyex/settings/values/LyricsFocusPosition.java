@@ -23,11 +23,6 @@ public enum LyricsFocusPosition implements StoredValue {
         this.legacyLabels = Collections.unmodifiableList(Arrays.asList(legacyLabels));
     }
 
-    /** True when the custom percent setting owns the anchor. */
-    public boolean isCustom() {
-        return this == CUSTOM;
-    }
-
     @Override
     public String storedLabel() {
         return label;

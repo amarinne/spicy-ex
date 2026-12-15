@@ -458,6 +458,16 @@ final class SpicyLyricBridgePublisher {
     };
 
     private static void log(String message, Throwable t) {
-        XpLog.log("[SpotifyPlusBridge] " + message + ": " + t.getClass().getSimpleName());
+        String detail = describeMessage(t);
+        XpLog.log("[SpotifyPlusBridge] " + message + ": " + t.getClass().getSimpleName()
+                + (detail.isEmpty() ? "" : " msg=" + detail));
+    }
+
+    private static String describeMessage(Throwable t) {
+        if (t == null) return "";
+        String message = t.getMessage();
+        if (message == null) return "";
+        String flat = message.replace('\n', ' ').trim();
+        return flat.length() <= 160 ? flat : flat.substring(0, 160);
     }
 }

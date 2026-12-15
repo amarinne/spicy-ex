@@ -470,6 +470,24 @@ public class AiOpenAiProviderTest {
     }
 
     @Test
+    public void aStreamOverTheUtf8ByteLimitStopsPublishingText() {
+        List<String> previews = new ArrayList<>();
+        String multibyte = "歌".repeat(AiContract.MAX_RESPONSE_BYTES / 3);
+        AiProviderResult result = new AiOpenAiProvider("https://limit.example.net/v1", () -> KEY,
+                streaming(new ArrayList<>(), delta("content", "1. hello\\n"),
+                        delta("content", multibyte + "\\n"),
+                        "{\"choices\":[{\"finish_reason\":\"stop\"}]}"))
+                .generateChunk(request(), config(), new AiSignal(), new AiProvider.StreamListener() {
+                    @Override public void onText(String textSoFar) {
+                        previews.add(textSoFar);
+                    }
+                });
+        assertFalse(result.ok);
+        assertEquals(AiProviderFailure.Kind.OVERSIZED, result.failure.kind);
+        assertEquals(java.util.Collections.singletonList("1. hello\n"), previews);
+    }
+
+    @Test
     public void aStreamOptionsRejectionKeepsStreamingWithoutUsage() {
         {
             String body = "{\"error\":{\"message\":\"Unknown parameter: stream_options\"}}";

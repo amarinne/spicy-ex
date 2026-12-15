@@ -963,7 +963,7 @@ public final class LyricsMeaningLaneBehaviorTest {
         }
 
         @Override public Reservation reserve(AiRunConfig config, long maxRecordBytes) {
-            return Reservation.admitted();
+            return new Reservation.Claim("test-token", "test-key");
         }
 
         @Override public void release(AiRunConfig config) {

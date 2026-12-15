@@ -27,7 +27,6 @@ import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
@@ -252,7 +251,7 @@ final class LyricsActivityTakeoverHook {
         try {
             Class<?>[] params = "dispatchKeyEvent".equals(method)
                     ? new Class<?>[]{KeyEvent.class} : new Class<?>[0];
-            clazz.getDeclaredMethod(method, params);
+            if (clazz.getDeclaredMethod(method, params) == null) return;
         } catch (NoSuchMethodException missing) {
             return;
         }
@@ -486,7 +485,7 @@ final class LyricsActivityTakeoverHook {
                 if (existingButton != null) content.removeView(existingButton); // toggled off live
                 return true;
             }
-            View bar = findViewByResourceEntryName(content, "now_playing_bar_layout");
+            View bar = SpotifyViewTree.firstNamed(content, "now_playing_bar_layout");
             boolean barLaidOut = bar != null && bar.isShown() && bar.getWidth() > 0;
             // Landscape case: wide screens replace the bottom bar with a persistent left-rail
             // side panel (now_playing_mini_container). Same button, toggle, and fullscreen
@@ -496,9 +495,9 @@ final class LyricsActivityTakeoverHook {
             View sidebar = null;
             View heart = null;
             if (!barLaidOut && isLandscape(activity)) {
-                sidebar = findViewByResourceEntryName(content, "now_playing_mini_container");
+                sidebar = SpotifyViewTree.firstNamed(content, "now_playing_mini_container");
                 if (sidebar != null && sidebar.isShown() && sidebar.getWidth() > 0) {
-                    heart = findViewByResourceEntryName(sidebar, "animated_heart_button");
+                    heart = SpotifyViewTree.firstNamed(sidebar, "animated_heart_button");
                 }
             }
             boolean sidebarLaidOut = heart != null && heart.isShown() && heart.getWidth() > 0;
@@ -508,8 +507,8 @@ final class LyricsActivityTakeoverHook {
                 // end up stale relative to the bar (e.g. screen off/on with unchanged bar bounds).
                 if (barLaidOut) {
                     repositionMiniPlayerButton(existingButton, bar, content, dp(PLAY_PAUSE_BUTTON_DP),
-                            findViewByResourceEntryName(bar, "connect_destination_button"),
-                            findViewByResourceEntryName(bar, "tracks_carousel_view"));
+                            SpotifyViewTree.firstNamed(bar, "connect_destination_button"),
+                            SpotifyViewTree.firstNamed(bar, "tracks_carousel_view"));
                 } else if (sidebarLaidOut) {
                     repositionMiniPlayerSidebarButton(existingButton, content,
                             dp(PLAY_PAUSE_BUTTON_DP), heart);
@@ -533,7 +532,7 @@ final class LyricsActivityTakeoverHook {
                         button, content, side, heartRef[0]);
                 reposition.run();
                 sidebarRef.addOnLayoutChangeListener((v, l, t, r, b2, ol, ot, or_, ob) -> {
-                    heartRef[0] = findViewByResourceEntryName(sidebarRef, "animated_heart_button");
+                    heartRef[0] = SpotifyViewTree.firstNamed(sidebarRef, "animated_heart_button");
                     startMiniPlayerFollowBurst(activity, button, reposition);
                 });
                 XpLog.log(NativeSpicyLyricsHook.TAG
@@ -543,7 +542,7 @@ final class LyricsActivityTakeoverHook {
             }
             // Presence (not shown/width) confirms the bar's content actually finished inflating,
             // without depending on this view-stub's own unreliable measured size.
-            if (findViewByResourceEntryName(bar, "play_pause_button") == null) {
+            if (SpotifyViewTree.firstNamed(bar, "play_pause_button") == null) {
                 XpLog.log(NativeSpicyLyricsHook.TAG
                         + " mini player: play_pause_button not present yet in "
                         + activity.getClass().getName());
@@ -562,8 +561,8 @@ final class LyricsActivityTakeoverHook {
             // Resolved once (an O(view count) tree walk) and cached, not re-resolved on every
             // reposition. Re-resolved only when a real bar layout change is observed, since the
             // device icon can legitimately appear/disappear later.
-            View[] connectButtonRef = {findViewByResourceEntryName(bar, "connect_destination_button")};
-            View[] carouselRef = {findViewByResourceEntryName(bar, "tracks_carousel_view")};
+            View[] connectButtonRef = {SpotifyViewTree.firstNamed(bar, "connect_destination_button")};
+            View[] carouselRef = {SpotifyViewTree.firstNamed(bar, "tracks_carousel_view")};
             Runnable reposition = () -> repositionMiniPlayerButton(
                     button, bar, content, side, connectButtonRef[0], carouselRef[0]);
             reposition.run();
@@ -575,8 +574,8 @@ final class LyricsActivityTakeoverHook {
             // change instead of indefinitely (a permanent per-frame tree walk on Spotify's main
             // thread is exactly the kind of never-ending stutter this codebase already fixed once).
             bar.addOnLayoutChangeListener((v, l, t, r, b2, ol, ot, or_, ob) -> {
-                connectButtonRef[0] = findViewByResourceEntryName(bar, "connect_destination_button");
-                carouselRef[0] = findViewByResourceEntryName(bar, "tracks_carousel_view");
+                connectButtonRef[0] = SpotifyViewTree.firstNamed(bar, "connect_destination_button");
+                carouselRef[0] = SpotifyViewTree.firstNamed(bar, "tracks_carousel_view");
                 startMiniPlayerFollowBurst(activity, button, reposition);
             });
 
@@ -754,38 +753,16 @@ final class LyricsActivityTakeoverHook {
             if (accessoryRowId == 0) accessoryRowId = View.NO_ID;
         }
         if (accessoryRowId != View.NO_ID) return content.findViewById(accessoryRowId);
-        return findViewByResourceEntryName(content, "accessory_row");
-    }
-
-    private View findViewByResourceEntryName(View root, String entryName) {
-        if (root == null || isBlank(entryName)) return null;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            int id = view.getId();
-            if (id != View.NO_ID) {
-                try {
-                    String name = view.getResources().getResourceEntryName(id);
-                    if (entryName.equals(name)) return view;
-                } catch (Throwable ignored) {
-                }
-            }
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return null;
+        return SpotifyViewTree.firstNamed(content, "accessory_row");
     }
 
     private boolean isLikelyNowPlayingScreen(Activity activity, View root) {
         String activityName = activity == null ? "" : activity.getClass().getName().toLowerCase(Locale.ROOT);
         if (activityName.contains("settings") || activityName.contains("lyrics")) return false;
-        if (activityName.contains("nowplaying") || activityName.contains("now_playing")) return true;
-        if (hasVisibleClassNameContaining(root, "nowplaying")
-                || hasVisibleClassNameContaining(root, "now_playing")
-                || hasVisibleClassNameContaining(root, "com.spotify.nowplaying")) return true;
+        if (isNowPlayingClass(activityName)) return true;
+        View nowPlayingView = SpotifyViewTree.first(root, view ->
+                view.isShown() && isNowPlayingClass(view.getClass().getName().toLowerCase(Locale.ROOT)));
+        if (nowPlayingView != null) return true;
         SpotifyTrack track = host.getCurrentTrackSafely();
         return track != null
                 && !isBlank(trackIdFromUri(track.uri))
@@ -793,41 +770,18 @@ final class LyricsActivityTakeoverHook {
                 && containsVisibleText(root, track.artist);
     }
 
-    private boolean hasVisibleClassNameContaining(View root, String needleLower) {
-        if (root == null || isBlank(needleLower)) return false;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            String name = view.getClass().getName().toLowerCase(Locale.ROOT);
-            if (view.isShown() && name.contains(needleLower)) return true;
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return false;
+    private static boolean isNowPlayingClass(String name) {
+        return name.contains("nowplaying") || name.contains("now_playing");
     }
 
     private boolean containsVisibleText(View root, String needle) {
-        if (root == null || isBlank(needle)) return false;
+        if (isBlank(needle)) return false;
         String normalizedNeedle = needle.trim().toLowerCase(Locale.ROOT);
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            if (view.isShown() && view instanceof TextView) {
-                CharSequence text = ((TextView) view).getText();
-                if (text != null && text.toString().trim().toLowerCase(Locale.ROOT).contains(normalizedNeedle)) {
-                    return true;
-                }
-            }
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return false;
+        return SpotifyViewTree.first(root, view -> {
+            if (!view.isShown() || !(view instanceof TextView)) return false;
+            CharSequence text = ((TextView) view).getText();
+            return text != null && text.toString().trim().toLowerCase(Locale.ROOT).contains(normalizedNeedle);
+        }) != null;
     }
 
     boolean launchNativeLyricsFullscreen(Activity activity) {

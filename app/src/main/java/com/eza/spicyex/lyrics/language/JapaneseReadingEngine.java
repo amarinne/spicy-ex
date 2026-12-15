@@ -168,23 +168,50 @@ public final class JapaneseReadingEngine {
     }
 
     private static FuriganaTable loadJmdictFurigana() {
-        FuriganaTable.Builder out = new FuriganaTable.Builder();
-        readJmdict("JmdictFurigana.txt.gz", line -> {
-            int first = line.indexOf('|');
-            int second = first < 0 ? -1 : line.indexOf('|', first + 1);
-            if (first <= 0 || second <= first + 1 || second >= line.length() - 1) return;
-            List<JapaneseReading.FuriganaSegment> segments =
-                    parseJmdictSpanSpec(line.substring(second + 1));
-            if (segments.isEmpty()) return;
-            // Builder.add keeps the first entry for a key.
-            out.add(Kana.toHiragana(line.substring(0, first)) + "|"
-                    + Kana.toHiragana(line.substring(first + 1, second)), segments);
-        });
+        // JmdictFurigana holds ~234k entries, ~586k segments, ~2.8M key chars, ~1.4M reading chars.
+        FuriganaTable.Builder out = new FuriganaTable.Builder(240_000, 600_000, 3_000_000, 1_500_000);
+        try (InputStream in = LanguageModelPack.openOrClasspath(
+                "jmdict/JmdictFurigana.txt.gz", "/jmdict/JmdictFurigana.txt.gz")) {
+            if (in == null) return out.build();
+            try (InputStreamReader reader = new InputStreamReader(
+                    new GZIPInputStream(in, 65_536), StandardCharsets.UTF_8)) {
+                char[] buf = new char[65_536];
+                int carry = 0;
+                int read;
+                while ((read = reader.read(buf, carry, buf.length - carry)) >= 0) {
+                    int total = carry + read;
+                    int lineStart = 0;
+                    for (int i = 0; i < total; i++) {
+                        if (buf[i] != '\n') continue;
+                        int lineEnd = i;
+                        if (lineEnd > lineStart && buf[lineEnd - 1] == '\r') lineEnd--;
+                        if (lineEnd > lineStart) out.addLine(buf, lineStart, lineEnd);
+                        lineStart = i + 1;
+                    }
+                    carry = total - lineStart;
+                    if (carry > 0) {
+                        if (carry == buf.length) {
+                            char[] grown = new char[buf.length << 1];
+                            System.arraycopy(buf, 0, grown, 0, carry);
+                            buf = grown;
+                        } else if (lineStart > 0) {
+                            System.arraycopy(buf, lineStart, buf, 0, carry);
+                        }
+                    }
+                }
+                if (carry > 0) {
+                    int lineEnd = carry;
+                    if (buf[lineEnd - 1] == '\r') lineEnd--;
+                    if (lineEnd > 0) out.addLine(buf, 0, lineEnd);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         return out.build();
     }
 
     private static Map<String, String> loadJmdictPreferredReadings() {
-        HashMap<String, String> out = new HashMap<>();
+        HashMap<String, String> out = new HashMap<>(4096);
         readJmdict("JmdictPreferredReadings.txt.gz", line -> {
             int separator = line.indexOf('|');
             if (separator <= 0 || separator >= line.length() - 1) return;
@@ -200,7 +227,7 @@ public final class JapaneseReadingEngine {
         try (InputStream in = LanguageModelPack.openOrClasspath("jmdict/" + name, "/jmdict/" + name)) {
             if (in == null) return;
             try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(new GZIPInputStream(in), StandardCharsets.UTF_8))) {
+                    new InputStreamReader(new GZIPInputStream(in, 65_536), StandardCharsets.UTF_8), 65_536)) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (!line.isEmpty() && line.charAt(0) == '\uFEFF') line = line.substring(1);

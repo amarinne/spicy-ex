@@ -233,8 +233,10 @@ public final class LyricsAmbientController {
             animatedForceDark = forceDark;
         }
         if (animatedBackground instanceof AmbientArtworkBackgroundView) {
-            ((AmbientArtworkBackgroundView) animatedBackground).setDarkening(backgroundBrightness, extraDarkFilter);
-            ((AmbientArtworkBackgroundView) animatedBackground).setRenderScale(readRenderScale());
+            AmbientArtworkBackgroundView view = (AmbientArtworkBackgroundView) animatedBackground;
+            view.setDarkening(backgroundBrightness, extraDarkFilter);
+            view.setRenderScale(readRenderScale());
+            view.setAdaptiveSpeed(readAdaptiveSpeed());
         }
         if (animatedBackground == null) { // not attached this session — applies on next open
             requestCurrentArtworkPalette();
@@ -277,6 +279,12 @@ public final class LyricsAmbientController {
         renderScaleFactor = factor;
     }
 
+    private boolean readAdaptiveSpeed() {
+        return config == null
+                ? Settings.BACKGROUND_ADAPTIVE_SPEED.defaultValue
+                : Boolean.TRUE.equals(config.get(Settings.BACKGROUND_ADAPTIVE_SPEED));
+    }
+
     private float readRenderScale() {
         // The render quality is fixed: the animated shader renders into a downsampled offscreen
         // surface and upscales it, because its cost is per output pixel and a full-resolution
@@ -311,6 +319,7 @@ public final class LyricsAmbientController {
             AmbientArtworkBackgroundView background = new AmbientArtworkBackgroundView(activity, forceDark);
             background.setDarkening(backgroundBrightness, extraDarkFilter);
             background.setRenderScale(readRenderScale());
+            background.setAdaptiveSpeed(readAdaptiveSpeed());
             background.setPlaying(playing);
             background.setMotionEnabled(animated);
             background.setEffect(effect);

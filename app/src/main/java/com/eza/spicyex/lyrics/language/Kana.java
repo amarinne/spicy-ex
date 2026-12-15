@@ -12,8 +12,16 @@ public final class Kana {
 
     public static String toHiragana(String text) {
         if (text == null || text.isEmpty()) return "";
-        StringBuilder out = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) out.append(hiragana(text.charAt(i)));
-        return out.toString();
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 'ァ' && c <= 'ヶ') {
+                char[] out = text.toCharArray();
+                out[i] = (char) (c - 0x60);
+                for (int j = i + 1; j < len; j++) out[j] = hiragana(out[j]);
+                return new String(out);
+            }
+        }
+        return text;
     }
 }

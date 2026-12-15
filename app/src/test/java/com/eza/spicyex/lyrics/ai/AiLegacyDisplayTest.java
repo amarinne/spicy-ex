@@ -1,5 +1,7 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.ai.AiRecordStore.Reservation;
+
 import com.eza.spicyex.settings.AiCredentialStore;
 
 import static org.junit.Assert.assertEquals;
@@ -265,9 +267,9 @@ public class AiLegacyDisplayTest {
         assertNotNull(records.readLegacy(legacy));
         assertNull("the current-epoch read still sees its own (absent) entry", records.read(current));
 
-        AiRecordStore.Reservation reservation = records.reserve(current, 4_096L);
+        Reservation reservation = records.reserve(current, 4_096L);
         assertTrue("a legacy read must not fail the current run's reservation",
-                reservation.accepted());
+                reservation instanceof Reservation.Claim);
     }
 
     // --- helpers ------------------------------------------------------------
@@ -426,20 +428,20 @@ public class AiLegacyDisplayTest {
                     AIPaidArtifactCache.entryKey(identity), identity.layerKind.name(), 0L, 0L, 0L);
         }
 
-        @Override public AIPaidArtifactCache.Reservation reserve(PaidArtifactIdentity identity,
-                long bytes, AIPaidArtifactCache.Reservation current,
+        @Override public Reservation reserve(PaidArtifactIdentity identity,
+                long bytes, Reservation.Claim current,
                 AIPaidArtifactCache.Read read) {
-            return AIPaidArtifactCache.Reservation.admitted("token",
+            return new Reservation.Claim("token",
                     AIPaidArtifactCache.entryKey(identity));
         }
 
         @Override public boolean put(PaidArtifactIdentity identity, String payload,
-                AIPaidArtifactCache.Reservation reservation, AIPaidArtifactCache.Read read) {
+                Reservation.Claim claim, AIPaidArtifactCache.Read read) {
             payloads.put(identity.storageKey(), payload);
             return true;
         }
 
-        @Override public void release(AIPaidArtifactCache.Reservation reservation) { }
+        @Override public void release(Reservation.Claim claim) { }
 
         @Override public void remove(PaidArtifactIdentity identity) {
             payloads.remove(identity.storageKey());

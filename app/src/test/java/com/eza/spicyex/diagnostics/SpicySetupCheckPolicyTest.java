@@ -18,9 +18,19 @@ public class SpicySetupCheckPolicyTest {
     }
 
     @Test
+    public void rootlessNpatchIsReadyWithoutSeparateModulePackage() {
+        SpicySetupCheckPolicy.Result result = SpicySetupCheckPolicy.resolve(input(
+                "npatch", "not_visible_or_missing", true, true));
+
+        assertEquals("ready", result.setupState);
+        assertEquals("not_required", result.rootRequirement);
+        assertTrue(result.setupFailures.isEmpty());
+    }
+
+    @Test
     public void ambiguousXposedHostIsReportedWithoutFalseFailure() {
         assertEquals("xposed_unknown",
-                SpicySetupCheckPolicy.installationMode(false, false, 99));
+                SpicySetupCheckPolicy.installationMode(false, false, false, 99, ""));
 
         SpicySetupCheckPolicy.Result result = SpicySetupCheckPolicy.resolve(input(
                 "xposed_unknown", "present", true, true));
@@ -30,39 +40,52 @@ public class SpicySetupCheckPolicyTest {
     }
 
     @Test
-    public void lspatchMarkerWinsIfSharedLsposedClassesAlsoExist() {
+    public void patcherEvidenceWinsIfSharedLsposedClassesOrApiAlsoExist() {
         assertEquals("lspatch", SpicySetupCheckPolicy.installationMode(
-                true, true, 102, "/data/adb/lspd/framework/lspd.dex"));
-        assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(false, true, 82));
+                true, false, true, 102, "LSPosed", "/data/adb/lspd/framework/lspd.dex"));
+        assertEquals("lspatch", SpicySetupCheckPolicy.installationMode(
+                false, false, true, 102, "LSPatch"));
+        assertEquals("npatch", SpicySetupCheckPolicy.installationMode(
+                false, true, true, 102, "LSPosed", "/data/adb/lspd/framework/lspd.dex"));
+        assertEquals("npatch", SpicySetupCheckPolicy.installationMode(
+                false, false, true, 102, "NPatch"));
+        assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
+                false, false, true, 82, ""));
     }
 
     @Test
-    public void modernLsposedApiIdentifiesRootedHostAfterLspatchCheck() {
+    public void modernLsposedApiAndFrameworkNamesIdentifyRootedHostAfterPatchers() {
         assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
-                false, false, 102));
+                false, false, false, 102, ""));
+        assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
+                false, false, false, 82, "Vector"));
+        assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
+                false, false, false, 82, "LSPosed"));
         assertEquals("lspatch", SpicySetupCheckPolicy.installationMode(
-                true, false, 102));
+                true, false, false, 102, ""));
+        assertEquals("npatch", SpicySetupCheckPolicy.installationMode(
+                false, true, false, 102, ""));
         assertEquals("xposed_unknown", SpicySetupCheckPolicy.installationMode(
-                false, false, 99));
+                false, false, false, 99, ""));
     }
 
     @Test
     public void strongRuntimeLoaderEvidenceIdentifiesLsposed() {
         assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
-                false, false, 82,
+                false, false, false, 82, "",
                 "dalvik.system.PathClassLoader[DexPathList[[dex file "
                         + "\"/data/adb/lspd/framework/lspd.dex\"]]]"));
         assertEquals("lsposed", SpicySetupCheckPolicy.installationMode(
-                false, false, 82, "/data/adb/modules/zygisk_lsposed/bin/daemon"));
+                false, false, false, 82, "", "/data/adb/modules/zygisk_lsposed/bin/daemon"));
     }
 
     @Test
     public void genericXposedOrModuleLoaderEvidenceRemainsUnknown() {
         assertEquals("xposed_unknown", SpicySetupCheckPolicy.installationMode(
-                false, false, 82,
+                false, false, false, 82, "",
                 "dalvik.system.PathClassLoader", "/data/app/com.eza.spicyex/base.apk"));
         assertEquals("xposed_unknown", SpicySetupCheckPolicy.installationMode(
-                false, false, 82, "/data/app/org.lsposed.manager/base.apk"));
+                false, false, false, 82, "", "/data/app/org.lsposed.manager/base.apk"));
     }
 
     @Test

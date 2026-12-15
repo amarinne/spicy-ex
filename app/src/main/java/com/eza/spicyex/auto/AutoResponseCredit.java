@@ -5,7 +5,6 @@ import com.eza.spicyex.lyrics.SpicyOrgPolicy;
 
 /** Response credit uses the current document and its original retention clock. */
 public final class AutoResponseCredit {
-    public static final long OUTRO_VISIBLE_MS = com.eza.spicyex.lyrics.render.ResponseCreditOutro.VISIBLE_MS;
     private AutoResponseCredit() { }
 
     public static boolean documentAllowed(LyricsDocument document, long nowMs) {

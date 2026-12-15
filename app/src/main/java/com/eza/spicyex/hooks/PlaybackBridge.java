@@ -34,6 +34,13 @@ final class PlaybackBridge {
     private volatile WeakReference<MediaSession> currentMediaSession = new WeakReference<>(null);
     private Method playerWrapperGetStateMethod;
 
+    static boolean isStateGetter(Method method) {
+        return method.getName().equals("getState") && method.getParameterCount() == 0
+                && method.getReturnType() != void.class && !Modifier.isStatic(method.getModifiers())
+                && !Modifier.isAbstract(method.getModifiers()) && !method.isBridge();
+    }
+
+
     private AudioOutputLatency outputLatency;
 
     void install(XpPackage lpparm, SpotifySymbolResolver symbols) {
@@ -62,7 +69,8 @@ final class PlaybackBridge {
         }
 
         try {
-            playerWrapperGetStateMethod = symbols.cache.method("playback.wrapper.getState", () -> {
+            playerWrapperGetStateMethod = symbols.cache.method("playback.wrapper.getState",
+                    PlaybackBridge::isStateGetter, () -> {
                 var bridge = symbols.dexKit();
                 var stateWrapperClasses = bridge.findClass(FindClass.create().matcher(
                         ClassMatcher.create()
@@ -78,11 +86,17 @@ final class PlaybackBridge {
                                         .add(FieldMatcher.create().modifiers(Modifier.PUBLIC).type(Bundle.class))
                                 )));
 
-                return bridge.findMethod(FindMethod.create()
+                var candidates = bridge.findMethod(FindMethod.create()
                                 .searchInClass(stateWrapperClasses)
-                                .matcher(MethodMatcher.create().name("getState")))
-                        .get(0)
-                        .getMethodInstance(lpparm.classLoader());
+                                .matcher(MethodMatcher.create().name("getState")));
+                Method selected = null;
+                for (var candidate : candidates) {
+                    Method method = candidate.getMethodInstance(lpparm.classLoader());
+                    if (!isStateGetter(method)) continue;
+                    if (selected != null) throw new NoSuchMethodException("Ambiguous player wrapper");
+                    selected = method;
+                }
+                return selected;
             });
             XpHooks.hookAfter(playerWrapperGetStateMethod, "playback:PlayerWrapper#getState", param -> {
                 References.playerStateWrapperStrong = param.thisObject;
@@ -192,7 +206,36 @@ final class PlaybackBridge {
 
     boolean toggleSpotifySaved(String mode, SpotifyTrack expected,
                                java.util.function.Supplier<SpotifyTrack> currentTrack) {
-        return SpotifyCollectionAction.dispatch(mode, expected, currentTrack, this::collectionSession);
+        SpotifyCollectionAction.Outcome outcome =
+                SpotifyCollectionAction.outcome(mode, expected, currentTrack, this::collectionSession);
+        if (!outcome.dispatched) logSavedOutcome(outcome.reason);
+        return outcome.dispatched;
+    }
+
+    /** Last refused reason, so repeated taps log once per distinct refusal. */
+    private volatile String loggedSavedRefusal = "";
+
+    private void logSavedOutcome(String reason) {
+        if (reason == null || reason.equals(loggedSavedRefusal)) return;
+        loggedSavedRefusal = reason;
+        String session = "no";
+        String offered = "none";
+        String mediaId = "no_session";
+        try {
+            SpotifyCollectionAction.Session live = collectionSession();
+            if (live != null) {
+                session = "yes";
+                offered = SpotifyCollectionAction.describeActions(live.advertisedActions());
+                String uri = live.trackUri() == null ? "" : live.trackUri().trim();
+                mediaId = uri.isEmpty() ? "absent" : uri.indexOf(':') < 0 ? "bare" : "present";
+            }
+        } catch (Throwable ignored) {
+        }
+        XpLog.log(NativeSpicyLyricsHook.TAG + " liked-songs action unavailable reason=" + reason
+                + " wanted=" + SpotifyCollectionAction.wantedTokens()
+                + " session=" + session
+                + " offered=[" + offered + "]"
+                + " mediaId=" + mediaId);
     }
 
     private SpotifyCollectionAction.Session collectionSession() {
@@ -205,8 +248,9 @@ final class PlaybackBridge {
 
             @Override public String trackUri() {
                 android.media.MediaMetadata metadata = controller.getMetadata();
-                return metadata == null ? null
-                        : metadata.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID);
+                if (metadata == null) return "";
+                String mediaId = metadata.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID);
+                return mediaId == null ? "" : mediaId;
             }
 
             @Override public java.util.List<SpotifyCollectionAction.AdvertisedAction> advertisedActions() {

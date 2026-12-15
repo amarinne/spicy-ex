@@ -133,14 +133,17 @@ public final class CanonicalBase {
     }
 
     private String computeDigest() {
-        StringBuilder payload = new StringBuilder(256);
+        StringBuilder payload = new StringBuilder(Math.max(256, rows.size() * 96));
         payload.append(trackId).append(Digests.SEP).append(language).append(Digests.SEP)
                 .append(timingType).append(Digests.SEP).append(durationMs);
         // Spicy source text cannot borrow an indefinitely retained copy from another provider.
         if (fetchSource.startsWith("spicy_org")) {
             payload.append(Digests.SEP).append("spicy_org").append(Digests.SEP).append(upstreamSource);
         }
-        for (CanonicalRow row : rows) payload.append(Digests.SEP).append(row.digestPayload());
+        for (CanonicalRow row : rows) {
+            payload.append(Digests.SEP);
+            row.appendDigestPayload(payload);
+        }
         return Digests.sha256(payload.toString());
     }
 }

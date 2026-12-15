@@ -88,6 +88,7 @@ final class LyricsSessionManager {
         final String trackUri;
         final int generation;
         final String status;
+        final String loadingStage;
         final boolean playing;
         final long positionMs;
         final long sampledAtMs;
@@ -95,10 +96,17 @@ final class LyricsSessionManager {
 
         Snapshot(SpotifyTrack track, String trackUri, int generation, String status,
                  boolean playing, long positionMs, long sampledAtMs, double playbackRate) {
+            this(track, trackUri, generation, status, "", playing, positionMs, sampledAtMs, playbackRate);
+        }
+
+        Snapshot(SpotifyTrack track, String trackUri, int generation, String status,
+                 String loadingStage, boolean playing, long positionMs, long sampledAtMs,
+                 double playbackRate) {
             this.track = track;
             this.trackUri = trackUri;
             this.generation = generation;
             this.status = status;
+            this.loadingStage = loadingStage == null ? "" : loadingStage;
             this.playing = playing;
             this.positionMs = positionMs;
             this.sampledAtMs = sampledAtMs;
@@ -140,6 +148,7 @@ final class LyricsSessionManager {
     private String loadingUri = "";
     private LyricsDocument document;
     private String status = "idle";
+    private String loadingStage = "";
     private long nextFetchAtMs;
     private long missingTrackSinceMs;
     private boolean started;
@@ -583,6 +592,7 @@ final class LyricsSessionManager {
         document = null;
         canonicalSource = null;
         status = uri.isEmpty() ? "idle" : "loading";
+        loadingStage = "";
         nextFetchAtMs = 0L;
         missingTrackSinceMs = 0L;
         session = null;
@@ -820,6 +830,11 @@ final class LyricsSessionManager {
                         remaining.decrementAndGet();
                     }
 
+                    @Override public void onStage(String sourceName) {
+                        handler.post(() -> acceptLoadingStage(requestedUri, requestedGeneration,
+                                attemptId, sourceName));
+                    }
+
                     @Override public void onError(String error) {
                         if (remaining.decrementAndGet() == 0 && !delivered.get()) {
                             handler.post(() -> acceptError(requestedTrack, requestedUri,
@@ -841,11 +856,27 @@ final class LyricsSessionManager {
                         result, null, attemptId);
             }
 
+            @Override public void onStage(String sourceName) {
+                handler.post(() -> acceptLoadingStage(requestedUri, requestedGeneration,
+                        attemptId, sourceName));
+            }
+
             @Override public void onError(String error) {
                 handler.post(() -> acceptError(requestedTrack, requestedUri,
                         requestedGeneration, error, attemptId));
             }
         };
+    }
+
+    private void acceptLoadingStage(String requestedUri, int requestedGeneration,
+                                    long attemptId, String sourceName) {
+        if (sourceName == null || sourceName.isEmpty()) return;
+        if (attemptId != 0L && attemptId != automaticAttemptId) return;
+        if (!policy.accepts(requestedGeneration, requestedUri)) return;
+        if (!"loading".equals(status) || document != null) return;
+        if (sourceName.equals(loadingStage)) return;
+        loadingStage = sourceName;
+        notifyState(snapshot());
     }
 
     /** Re-reads the stored state once a held-back source becomes due, then plans again. */
@@ -940,6 +971,7 @@ final class LyricsSessionManager {
             // but keep the source revision, artifacts, and the input owned by active runs.
             refreshEqualSource(result);
             status = "ready";
+            loadingStage = "";
             syncDocumentLayerFlags();
             notifyDocument(snapshot(), document);
             return true;
@@ -952,6 +984,7 @@ final class LyricsSessionManager {
         document = result;
         canonicalSource = LyricsDocument.copyOf(result);
         status = "ready";
+        loadingStage = "";
         LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.FRESH_SOURCE_ACQUIRED);
         if (outcome == CanonicalBaseAdoption.Outcome.REPLACE) {
             LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.SOURCE_REPLACED);
@@ -1305,12 +1338,32 @@ final class LyricsSessionManager {
         }
     }
 
+    /**
+     * Re-adopts the live track when the picker asks about a track during a brief metadata dropout
+     * where {@link #clearCurrent()} cleared the adopted track while a surface still shows it.
+     */
+    private void ensureTrackAdoptedForPicker() {
+        if ((track != null && !policy.trackUri().isEmpty()) || hook == null) return;
+        try {
+            SpotifyTrack live = hook.getCurrentTrackSafely();
+            if (live != null && live.uri != null && !live.uri.isEmpty()) {
+                adoptTrack(live);
+            }
+        } catch (Throwable ignored) {
+            // Spotify player internals are version-fragile; fall through to the refusal.
+        }
+    }
+
     /** Explicit per-source check. The selected row never falls through to another provider. */
     void refreshCatalogSource(CatalogSource.SourceId source,
                               LyricsHost.CatalogActionCallback callback) {
-        SpotifyTrack current = track;
-        String uri = policy.trackUri();
-        int generation = policy.generation();
+        if (source != null && source != CatalogSource.SourceId.LOCAL) {
+            ensureTrackAdoptedForPicker();
+        }
+        // Read generation after any re-adoption so acceptProviderResult does not drop the result as stale.
+        final SpotifyTrack current = track;
+        final String uri = policy.trackUri();
+        final int generation = policy.generation();
         if (current == null || uri.isEmpty() || source == null || source == CatalogSource.SourceId.LOCAL) {
             completeCatalogAction(callback, false, "No current track or source");
             return;
@@ -1336,6 +1389,7 @@ final class LyricsSessionManager {
 
     /** Explicitly checks every enabled source, in preference order. */
     void refreshAllCatalogSourcesInOrder(LyricsHost.CatalogActionCallback callback) {
+        ensureTrackAdoptedForPicker();
         SpotifyTrack current = track;
         String uri = policy.trackUri();
         int generation = policy.generation();
@@ -2089,8 +2143,8 @@ final class LyricsSessionManager {
         boolean playing = foreground == null && track != null && hook.isPlayerActuallyPlaying();
         long position = track == null || foreground != null
                 ? 0L : hook.readBestMeasuredProgressMs(track, playing);
-        return new Snapshot(track, policy.trackUri(), policy.generation(), status, playing, position,
-                snapshotClock.getAsLong(), track == null || foreground != null
+        return new Snapshot(track, policy.trackUri(), policy.generation(), status, loadingStage,
+                playing, position, snapshotClock.getAsLong(), track == null || foreground != null
                         ? 0d : hook.readEffectivePlaybackRate(playing));
     }
 

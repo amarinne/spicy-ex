@@ -2,7 +2,7 @@ package com.eza.spicyex.lyrics.catalog;
 
 import android.database.sqlite.SQLiteDatabase;
 
-import java.util.Locale;
+import com.eza.spicyex.lyrics.LyricUtils;
 
 /**
  * Catalog usage accounting. Byte sums run against SQLite; every number the settings panel shows
@@ -56,13 +56,6 @@ public final class CatalogStorage {
     }
 
     public static String formatBytes(long bytes) {
-        double value = Math.max(0L, bytes);
-        if (value < 1024) return ((long) value) + " B";
-        if (value < 1024 * 1024) return oneDecimal(value / 1024) + " KB";
-        return oneDecimal(value / (1024 * 1024)) + " MB";
-    }
-
-    private static String oneDecimal(double value) {
-        return String.format(Locale.ROOT, "%.1f", value);
+        return LyricUtils.formatBytes(bytes);
     }
 }

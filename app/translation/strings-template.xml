@@ -58,16 +58,11 @@
     <string name="settings_option_spicy">Spicy</string>
     <string name="settings_option_lrclib">LRCLIB</string>
     <string name="settings_source_none_enabled">None enabled</string>
-    <string name="settings_source_pinned_hint">Pin one source, or use Auto with primary sources first.</string>
     <string name="settings_source_ranking_title">Selection mode</string>
     <string name="settings_source_ranking_auto_desc">SpicyLyrics.org → Apple Music → Spotify, then backup sources</string>
     <string name="settings_source_ranking_order_desc">use the order in the list</string>
     <string name="settings_source_order_title">Source order</string>
-    <string name="settings_source_order_hint"></string>
     <string name="settings_source_drag">Drag to reorder</string>
-    <string name="settings_option_lyrics_source_order_spicy_spotify_lrclib">Spicy, Spotify, LRCLIB</string>
-    <string name="settings_option_lyrics_source_order_spotify_spicy_lrclib">Spotify, Spicy, LRCLIB</string>
-    <string name="settings_option_lyrics_source_order_lrclib_spicy_spotify">LRCLIB, Spicy, Spotify</string>
     <string name="settings_label_cache_size">Cache size limit</string>
     <string name="settings_option_cache_size_32_mb">32 MB</string>
     <string name="settings_option_cache_size_128_mb">128 MB</string>
@@ -99,10 +94,6 @@
     <string name="settings_label_lyrics_weight">Lyric weight</string>
     <string name="settings_label_lyrics_font">Lyric font</string>
     <string name="settings_label_lyrics_font_custom_path">Custom font file</string>
-    <string name="settings_lyrics_font_path_absent">Not set</string>
-    <string name="settings_lyrics_font_path_edit">Edit font path</string>
-    <string name="settings_lyrics_font_check_title">Font language check</string>
-    <string name="settings_lyrics_font_check_result">Result</string>
     <string name="settings_lyrics_font_check_all_covered">Covers every supported language</string>
     <string name="settings_lyrics_font_check_missing">Falls back for</string>
     <string name="settings_label_lyrics_text_size">Lyric text size</string>
@@ -110,9 +101,6 @@
     <string name="settings_label_lyrics_adaptive_text_size">Adaptive text size</string>
     <string name="settings_label_lyric_interlude_icon">Interlude indicator</string>
     <string name="settings_label_lyrics_fullscreen_controls">Fullscreen controls</string>
-    <string name="settings_option_5_seconds">5 seconds</string>
-    <string name="settings_option_10_seconds">10 seconds</string>
-    <string name="settings_option_30_seconds">30 seconds</string>
     <string name="settings_option_always_on">Always on</string>
     <string name="settings_label_lyrics_track_info_position">Track info position</string>
     <string name="settings_option_top">Top</string>
@@ -133,7 +121,6 @@
     <string name="settings_label_lyric_apple_compact_text">Apple-style text proportions</string>
     <string name="settings_label_lyric_line_slide_animation">Apple Music-style slide</string>
     <string name="settings_label_lyric_apple_lift">Apple lift</string>
-    <string name="settings_label_lyric_word_bounce">Word bounce</string>
     <string name="settings_label_lyric_word_bounce_mode">Word bounce</string>
     <string name="settings_option_lyric_word_bounce_mode_off">Off</string>
     <string name="settings_option_lyric_word_bounce_mode_word_syllable_synced_only">Word/syllable synced only</string>
@@ -156,6 +143,12 @@
     <string name="settings_label_lyrics_chinese_mode">Chinese reading</string>
     <string name="settings_label_lyrics_chinese_character_form">Convert Chinese characters</string>
     <string name="settings_action_download_language_models">Download language models</string>
+    <string name="settings_language_model_downloading">Downloading…</string>
+    <string name="settings_language_model_progress">%1$d%%</string>
+    <string name="settings_language_model_failed">Download failed</string>
+    <string name="settings_language_model_retry">Tap to retry</string>
+    <string name="settings_language_model_idle">Tap to download</string>
+    <string name="settings_language_model_size">Optional language pack</string>
     <string name="settings_option_lyrics_chinese_character_form_simplified">Simplified (汉语)</string>
     <string name="settings_option_lyrics_chinese_character_form_traditional">Traditional (漢語)</string>
     <string name="settings_label_lyrics_korean_romanization">Korean reading</string>
@@ -173,12 +166,8 @@
     <string name="settings_option_traditional">Traditional</string>
     <string name="settings_option_portrait">Portrait</string>
     <string name="settings_option_landscape">Landscape</string>
-    <string name="settings_option_slight">Slight</string>
-    <string name="settings_option_heavy">Heavy</string>
     <string name="settings_option_single_tap">Single tap</string>
     <string name="settings_option_double_tap">Double tap</string>
-    <string name="settings_option_every_time">Every time</string>
-    <string name="settings_option_first_few_times">First few times</string>
     <string name="settings_option_fullscreen">Fullscreen</string>
     <string name="settings_option_artwork">Artwork</string>
     <string name="settings_option_regular">Regular</string>
@@ -249,7 +238,6 @@
     <string name="settings_chinese_cycle_sequence">%1$s → %2$s → %3$s</string>
     <string name="settings_option_russian">Russian</string>
     <string name="settings_option_ukrainian">Ukrainian</string>
-    <string name="settings_option_disabled">Disabled</string>
     <string name="settings_option_dimmed">Dimmed</string>
     <string name="settings_option_bright">Bright</string>
     <!-- Translation target names. -->
@@ -288,7 +276,6 @@
     <string name="settings_option_he">Hebrew (he)</string>
     <string name="settings_option_fa">Persian (fa)</string>
     <!-- Other settings-panel display strings. -->
-    <string name="settings_unavailable_android_13">Android 13+ required</string>
     <string name="settings_enable_transliteration">Enable transliteration</string>
     <string name="settings_enable_translation">Enable translation</string>
     <string name="settings_sync_offset_summary">Positive shows lyrics earlier</string>
@@ -305,12 +292,6 @@
     <string name="settings_diagnostic_candidates_seen">Candidates seen</string>
     <string name="settings_diagnostic_provider">Provider</string>
     <string name="settings_diagnostic_type_chosen">Type chosen</string>
-    <string name="settings_diagnostic_spicy_version_sent">Spicy version sent</string>
-    <string name="settings_diagnostic_spicy_latest_version">Spicy latest version</string>
-    <string name="settings_diagnostic_token_present">Token present</string>
-    <string name="settings_diagnostic_spicy_query_status">Spicy query status</string>
-    <string name="settings_diagnostic_packed_payload">Packed payload</string>
-    <string name="settings_diagnostic_poison_result">Poison result</string>
     <string name="settings_diagnostic_cache_write">Cache write</string>
     <string name="settings_yes">yes</string>
     <string name="settings_no">no</string>
@@ -329,6 +310,7 @@
     <string name="diagnostic_description_hint">Describe what happened</string>
     <string name="diagnostic_description_count">%1$d/%2$d</string>
     <string name="diagnostic_description_required">A description is required.</string>
+    <string name="diagnostic_description_secret">Remove API keys or tokens from the description.</string>
     <string name="diagnostic_start_capture">Start capture</string>
     <string name="diagnostic_preview_now">Preview</string>
     <string name="diagnostic_capture_title">Diagnostic capture</string>
@@ -341,8 +323,6 @@
     <string name="diagnostic_capture_failed">Could not start capture.</string>
     <string name="diagnostic_capture_cancelled">Capture cancelled.</string>
     <string name="diagnostic_prepare_failed">Could not prepare the report.</string>
-    <string name="diagnostic_retention_notice">Report data, including current song, lyric evidence, and recent AI request payloads, is kept until manually deleted or redacted.</string>
-    <string name="diagnostic_accept_retention">I understand the retention policy and want to upload this report.</string>
     <string name="diagnostic_data_policy">Diagnostic data policy ↗</string>
     <string name="diagnostic_accept_policy">I accept the policy.</string>
     <string name="diagnostic_included_json">Included JSON</string>
@@ -353,8 +333,6 @@
     <string name="diagnostic_report_id">Report ID</string>
     <string name="diagnostic_follow_up_notice">This report system does not support replies from the developer or maintainer. For follow-up, contact them directly through GitHub or the Telegram group.</string>
     <string name="diagnostic_clip_label">Spicy EX report ID</string>
-    <string name="diagnostic_retention_status">Retention</string>
-    <string name="diagnostic_retention_indefinite">Indefinite; maintainer deletion or redaction only</string>
     <string name="diagnostic_copy_id">Copy ID</string>
     <string name="diagnostic_open_issue">Open GitHub issue</string>
     <string name="diagnostic_view_json">View JSON</string>
@@ -391,12 +369,9 @@
     <string name="settings_ai_model_absent">Not chosen</string>
     <string name="settings_ai_model_search">Search or type a model ID</string>
     <string name="settings_ai_model_use_typed">Use “%1$s”</string>
-    <string name="settings_ai_action_set_key">Set API key</string>
     <string name="settings_ai_action_edit_key">Edit API key</string>
     <string name="settings_ai_action_delete_key">Delete API key</string>
     <string name="settings_ai_action_reveal_key">Reveal API key</string>
-    <string name="settings_ai_action_hide_key">Hide API key</string>
-    <string name="settings_ai_action_choose_model">Choose model</string>
     <string name="settings_ai_action_test_model">Test selected model</string>
     <string name="settings_ai_not_ready">Complete AI setup first</string>
     <string name="settings_ai_runtime_unavailable">AI runtime unavailable</string>
@@ -414,14 +389,13 @@
     <string name="settings_option_ai_provider_openai">OpenAI</string>
     <string name="settings_option_ai_provider_openrouter">OpenRouter</string>
     <string name="settings_option_ai_provider_deepseek">DeepSeek</string>
-    <string name="settings_label_ai_deepseek_reasoning">DeepSeek reasoning</string>
+    <string name="settings_label_ai_deepseek_reasoning">Reasoning</string>
     <string name="settings_option_ai_deepseek_reasoning_off">Off</string>
     <string name="settings_option_ai_deepseek_reasoning_low">Low</string>
     <string name="settings_option_ai_deepseek_reasoning_high">High</string>
     <string name="settings_option_ai_deepseek_reasoning_max">Max</string>
     <string name="settings_ai_endpoint">Endpoint</string>
     <string name="settings_ai_endpoint_absent">Not set</string>
-    <string name="settings_ai_action_set_endpoint">Set endpoint</string>
     <string name="settings_ai_action_edit_endpoint">Edit endpoint</string>
     <string name="settings_ai_endpoint_insecure">HTTPS required</string>
     <string name="settings_ai_endpoint_credentials">Remove credentials from URL</string>
@@ -448,7 +422,7 @@
     <string name="settings_option_always_use_ai">Always use AI</string>
     <string name="settings_label_ai_pronunciation_mode">AI pronunciation trigger</string>
     <string name="settings_option_ai_pronunciation_mode_on_demand">Manual</string>
-    <string name="settings_option_ai_pronunciation_mode_always_use_ai">Automatic gap fill</string>
+    <string name="settings_option_ai_pronunciation_mode_always_use_ai">Automatic non-Latin fallback</string>
     <string name="settings_label_ai_pronunciation_source">AI pronunciation pipeline</string>
     <string name="settings_option_ai_pronunciation_source_layered">Lyrics + Google reading → AI refinement</string>
     <string name="settings_option_ai_pronunciation_source_ai_only">Lyrics → AI reading</string>
@@ -466,7 +440,10 @@
     <string name="lyrics_ai_current_status">Current status</string>
     <string name="lyrics_ai_pronunciation_running">AI pronunciation request is running for this song.</string>
     <string name="lyrics_ai_translation_running">AI translation request is running for this song.</string>
-    <string name="lyrics_ai_request_not_started">%1$s request did not start. Lyrics or AI configuration may not be ready.</string>
+    <string name="lyrics_ai_request_not_configured">%1$s request cannot start. Complete AI setup first.</string>
+    <string name="lyrics_ai_request_already_running">%1$s request is already running for this song.</string>
+    <string name="lyrics_ai_request_nothing_to_do">%1$s request found no new work for this song.</string>
+    <string name="lyrics_ai_request_lyrics_unavailable">%1$s request cannot start because lyrics are not ready.</string>
     <string name="lyrics_ai_request_no_output">%1$s finished without usable output. Tap for status or retry.</string>
     <string name="lyrics_ai_song_loading">Lyrics for the current song are loading. AI controls will be available when ready.</string>
     <string name="lyrics_ai_pronunciation_processing">Pronunciation is still processing for this song.</string>
@@ -496,8 +473,8 @@
     <string name="lyrics_ai_failure_protocol">Invalid provider response</string>
     <string name="lyrics_ai_failure_request">Request rejected</string>
     <string name="lyrics_ai_failure_refused">Provider refused the request</string>
-    <string name="lyrics_ai_failure_storage_full">Paid AI storage is full</string>
-    <string name="lyrics_ai_failure_storage_unavailable">Paid AI storage is unavailable</string>
+    <string name="lyrics_ai_failure_storage_full">AI storage is full</string>
+    <string name="lyrics_ai_failure_storage_unavailable">AI storage is unavailable</string>
     <string name="lyrics_ai_failure_truncated">Response truncated</string>
     <string name="lyrics_ai_failure_oversized">Lyrics or response too large</string>
     <string name="lyrics_ai_failure_runtime">AI runtime unavailable</string>
@@ -541,6 +518,7 @@
     <string name="lyrics_source_ready">New source ready. Resume follow to apply.</string>
     <string name="lyrics_refresh_failed">Lyrics refresh failed. Current lyrics stay on screen.</string>
     <string name="lyrics_instrumental">Instrumental</string>
+    <string name="lyrics_loading_checking_source">Checking %1$s…</string>
     <string name="lyrics_error_no_match_title">No lyrics for this track.</string>
     <string name="lyrics_error_no_connection_title">The lyrics could not be downloaded.</string>
     <string name="lyrics_error_no_connection_action">Try again when you are online.</string>
@@ -564,7 +542,6 @@
     <string name="share_spotify_code">Spotify Code</string>
     <string name="share_code_unavailable">Spotify Code unavailable</string>
     <string name="share_save">Save</string>
-    <string name="share_share">Share</string>
     <string name="share_full">No room for more lines on this card</string>
     <string name="share_saved">Saved to Pictures/SpicyEx</string>
     <string name="share_save_failed">Could not save the card</string>
@@ -581,8 +558,6 @@
     <string name="share_text_align">Align</string>
     <string name="share_text_position">Position</string>
     <string name="share_text_auto">Design default</string>
-    <string name="share_instagram_story">Instagram Stories</string>
-    <string name="share_facebook_story">Facebook Stories</string>
     <string name="share_copy_link">Copy link</string>
     <string name="share_more">More</string>
     <string name="share_story_failed">Could not open the app</string>
@@ -592,12 +567,6 @@
     <string name="share_pick_count" formatted="false">%1$d selected</string>
     <string name="share_done">Done</string>
     <string name="settings_label_lyrics_long_press_share">Long-press a line to share</string>
-    <string name="settings_label_lyrics_double_tap_like">Double-tap to like</string>
-    <string name="settings_tap_seek_taken_by_like">Off · double tap likes</string>
-    <string name="settings_tap_seek_double_tap_turns_off_like">Turns off double-tap to like</string>
-    <string name="settings_double_tap_like_note">Double tap already seeks to a line. Turning this on turns that off.</string>
-    <string name="settings_label_lyrics_status_bar_hidden_portrait">Hide status bar (portrait)</string>
-    <string name="settings_label_lyrics_status_bar_hidden_landscape">Hide status bar (landscape)</string>
     <string name="settings_label_lyrics_chrome_cluster_position">Top controls position</string>
     <string name="settings_label_lyrics_chrome_cluster_layout">Top controls direction</string>
     <string name="settings_label_lyrics_show_fullscreen_back_button">Show back button</string>
@@ -621,18 +590,18 @@
     <string name="settings_label_lyrics_track_info_show_artist">Show artist</string>
     <string name="settings_label_lyrics_track_info_show_album">Show album</string>
     <string name="settings_label_lyrics_track_info_text_size_adaptive">Adaptive track info text size</string>
+    <string name="settings_layout_editor">Layout editor…</string>
+    <string name="settings_layout_editor_always">Always</string>
     <string name="settings_layout_editor_reset">Reset</string>
     <string name="settings_layout_editor_reset_confirm_title">Reset layout?</string>
     <string name="settings_layout_editor_reset_confirm_message">Reset the layout editor changes to their defaults?</string>
     <string name="settings_layout_editor_done">Done</string>
     <string name="settings_layout_editor_layout">Layout</string>
     <string name="settings_layout_editor_hide_options">Hide options</string>
-    <string name="settings_layout_editor_show_options">Show options</string>
     <string name="settings_layout_editor_show_all_elements">Show all elements</string>
     <string name="settings_layout_editor_show_selected_element">Show selected element</string>
     <string name="settings_layout_editor_all_elements">All elements</string>
     <string name="settings_layout_editor_show_artwork_info">Show artwork &amp; song info</string>
-    <string name="settings_layout_editor_options_button">Options</string>
     <string name="settings_layout_editor_element_artwork">Artwork</string>
     <string name="settings_layout_editor_element_track_text">Track text</string>
     <string name="settings_layout_editor_element_focus">Focus</string>
@@ -657,7 +626,6 @@
     <string name="settings_layout_editor_visibility">Visibility</string>
     <string name="settings_layout_editor_artwork_hint">Drag the handle at its corner to resize; drag the artwork itself up/down to reposition.</string>
     <string name="settings_layout_editor_focus_hint">Or drag the line across the lyrics directly.</string>
-    <string name="settings_layout_editor_font_hint">A system font family, or tap + to type your own file path or family name.</string>
     <string name="settings_layout_editor_blur_intensity_hint">Off at 0%; increase to blur distant lines more.</string>
     <string name="settings_option_on">On</string>
     <string name="settings_option_sans_serif">Sans</string>
@@ -670,10 +638,7 @@
     <string name="settings_option_solid">Solid</string>
     <string name="settings_option_blur">Blur</string>
     <string name="settings_option_header">Header</string>
-    <string name="settings_layout_editor_follow_chip_look">Chip</string>
     <string name="settings_card_editor">Now playing card editor…</string>
-    <string name="settings_layout_editor_mode_card">Now playing card</string>
-    <string name="settings_layout_editor_mode_lyrics">Lyrics screen</string>
     <string name="settings_layout_editor_demo_lyrics">Demo</string>
     <string name="settings_layout_editor_live_lyrics">Live</string>
     <string name="settings_layout_editor_element_card">Now playing card</string>
@@ -690,14 +655,9 @@
     <string name="settings_option_lyrics_pip_shape_tall">Tall (9:16)</string>
     <string name="settings_option_lyrics_pip_focus_same_as_lyrics_screen">Same as lyrics screen</string>
     <string name="settings_option_lyrics_pip_focus_center">Center</string>
-    <string name="settings_search_lyrics_pip_shape">pip size, ratio, aspect, square, portrait</string>
-    <string name="settings_search_lyrics_pip_controls">pip buttons, play pause, next, previous</string>
-    <string name="settings_search_lyrics_pip_focus">pip focus, active line, center</string>
-    <string name="settings_search_lyrics_pip_leave_spotify">pip home, background, go back, leave spotify</string>
     <string name="settings_option_lyrics_pip_shape_landscape">Landscape (4:3)</string>
     <string name="settings_option_lyrics_pip_shape_wide">Wide (16:9)</string>
     <string name="settings_label_lyrics_pip_enabled">Show picture-in-picture button</string>
-    <string name="settings_search_lyrics_pip_enabled">pip button, minimize lyrics, floating lyrics</string>
 
     <!-- Android Auto -->
     <string name="settings_section_android_auto">Android Auto</string>
@@ -716,11 +676,10 @@
     <string name="settings_source_enabled_title">Enabled sources</string>
     <string name="source_picker_spicy_key_required">Add your personal client key in Settings</string>
     <string name="settings_label_lyrics_pip_album_art">Show album art</string>
-    <string name="settings_search_lyrics_pip_album_art">pip album art, cover, artwork, thumbnail</string>
     <string name="settings_label_lyric_background_effect">Background effect</string>
     <string name="settings_label_lyric_background_random_effects">Effects in Random</string>
+    <string name="settings_label_lyric_background_adaptive_speed">Adaptive speed</string>
     <string name="settings_option_random">Random</string>
-    <string name="settings_background_random_hint">Choose an effect for each song. Keep at least one effect selected.</string>
     <string name="settings_option_kawarp">Kawarp</string>
     <string name="settings_option_mesh_gradient">Mesh Gradient</string>
     <string name="settings_option_simplex_noise">Simplex Noise</string>
@@ -738,15 +697,12 @@
     <string name="settings_option_metaballs">Metaballs</string>
     <string name="settings_option_pulsing_border">Pulsing Border</string>
     <string name="settings_option_grain_gradient">Grain Gradient</string>
-    <string name="settings_background_effect_hint">Search Kawarp and the Paper effects. Random rotates the selected effects on each song change.</string>
     <string name="settings_layout_editor_background_effect_title">Background effect</string>
-    <string name="settings_layout_editor_background_effect_search">Search effects</string>
     <string name="settings_layout_editor_background_effect_change">Change</string>
     <string name="settings_layout_editor_background_effect_change_description">Choose background effect</string>
     <string name="settings_layout_editor_background_effect_current">Current effect: %1$s</string>
     <string name="settings_layout_editor_background_effect_requires_api">Requires Android 13+</string>
     <string name="settings_layout_editor_background_random_title">Effects in Random</string>
-    <string name="settings_layout_editor_background_random_search">Search effects</string>
     <string name="settings_layout_editor_background_random_choose">Choose</string>
     <string name="settings_layout_editor_background_random_choose_description">Choose effects for Random</string>
     <string name="settings_layout_editor_background_random_count">%1$d of %2$d selected</string>

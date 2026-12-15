@@ -44,6 +44,15 @@ public final class MandarinReadings {
     private MandarinReadings() {
     }
 
+    /** Whether a configured or resolved Chinese reading mode can invoke the Mandarin g2pM reader. */
+    public static boolean neededForMode(String mode) {
+        if (mode == null) return false;
+        String normalized = mode.trim().toLowerCase(java.util.Locale.ROOT);
+        if (normalized.isEmpty() || "off".equals(normalized)) return false;
+        if (ChineseOutputStyle.fromSetting(normalized) != ChineseOutputStyle.EZA) return false;
+        return !normalized.startsWith("jyutping") && !normalized.startsWith("cantonese");
+    }
+
     /** Start the one background load if it has not started. Safe to call repeatedly. */
     public static void warm() {
         ensureStarted();

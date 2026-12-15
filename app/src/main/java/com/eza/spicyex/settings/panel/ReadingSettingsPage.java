@@ -6,6 +6,8 @@ import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SettingsStore;
 import com.eza.spicyex.lyrics.language.MandarinReadings;
 import com.eza.spicyex.settings.values.ChineseMode;
+import com.eza.spicyex.settings.values.CyrillicMode;
+import com.eza.spicyex.settings.values.StoredValues;
 import com.eza.spicyex.ui.PanelDialog;
 import com.eza.spicyex.ui.SettingsUiStrings;
 
@@ -39,6 +41,7 @@ final class ReadingSettingsPage {
             ChineseReadingSelection selection = new ChineseReadingSelection(initial, MandarinReadings.available());
             Map<ChineseMode, PanelDialog.OptionRow> modes = new EnumMap<>(ChineseMode.class);
             Map<Boolean, PanelDialog.OptionRow> styles = new LinkedHashMap<>();
+            PanelDialog.SwitchChoice[] tones = new PanelDialog.SwitchChoice[1];
             Runnable render = () -> {
                 ChineseMode mode = selection.mode();
                 for (Map.Entry<ChineseMode, PanelDialog.OptionRow> row : modes.entrySet()) {
@@ -52,6 +55,7 @@ final class ReadingSettingsPage {
                         ? "eza式 · " + strings.get("settings_reading_pack_required", "Language pack required")
                         : "eza式";
                 styles.get(true).update(eza, selection.usesEza(), selection.offersEza());
+                if (tones[0] != null) tones[0].setEnabled(mode != ChineseMode.OFF);
                 stage(reading, initial, selection.isDirty() ? selection.selected().storedLabel() : initial);
                 dialog.refit();
             };
@@ -71,7 +75,7 @@ final class ReadingSettingsPage {
             }));
             dialog.divider();
             addChineseMode(modes, ChineseMode.CYCLE, selection, render);
-            toggle((Settings.BooleanSetting) Settings.CHINESE_TONES);
+            tones[0] = toggle((Settings.BooleanSetting) Settings.CHINESE_TONES);
             dialog.divider();
             render.run();
         }
@@ -82,10 +86,18 @@ final class ReadingSettingsPage {
     }
 
     void cyrillic(Settings.StringSetting reading) {
-        choices(reading);
+        PanelDialog.SwitchChoice[] keepSigns = new PanelDialog.SwitchChoice[1];
+        choices(reading, value -> {
+            if (keepSigns[0] != null) keepSigns[0].setEnabled(!cyrillicOff(value));
+        });
         dialog.divider();
-        toggle((Settings.BooleanSetting) Settings.CYRILLIC_KEEP_SIGNS);
+        keepSigns[0] = toggle((Settings.BooleanSetting) Settings.CYRILLIC_KEEP_SIGNS);
+        keepSigns[0].setEnabled(!cyrillicOff(store.get(reading)));
         footer();
+    }
+
+    private static boolean cyrillicOff(String value) {
+        return StoredValues.fromStored(CyrillicMode.class, value) == CyrillicMode.OFF;
     }
 
     private void addChineseMode(Map<ChineseMode, PanelDialog.OptionRow> rows, ChineseMode mode,
@@ -114,6 +126,10 @@ final class ReadingSettingsPage {
     }
 
     private void choices(Settings.StringSetting setting) {
+        choices(setting, null);
+    }
+
+    private void choices(Settings.StringSetting setting, Consumer<String> onPick) {
         String initial = store.get(setting);
         ArrayList<PanelDialog.Option> options = new ArrayList<>();
         for (String value : setting.allowedValues) {
@@ -121,12 +137,15 @@ final class ReadingSettingsPage {
             option.separatorBefore = "cycle".equals(value);
             options.add(option);
         }
-        dialog.choiceGroup(options, initial, value -> stage(setting, initial, value));
+        dialog.choiceGroup(options, initial, value -> {
+            stage(setting, initial, value);
+            if (onPick != null) onPick.accept(value);
+        });
     }
 
-    private void toggle(Settings.BooleanSetting setting) {
+    private PanelDialog.SwitchChoice toggle(Settings.BooleanSetting setting) {
         boolean initial = store.get(setting);
-        dialog.switchChoice(strings.setting(setting), initial, setting.key, null,
+        return dialog.switchChoice(strings.setting(setting), initial, setting.key, null,
                 value -> stage(setting, initial, value));
     }
 

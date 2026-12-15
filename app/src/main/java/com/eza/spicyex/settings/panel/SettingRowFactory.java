@@ -56,6 +56,8 @@ public final class SettingRowFactory {
     }
 
     private final Host host;
+    /** Each stepper row's pending value, so rebinds and detach act on the live draft. */
+    private final java.util.Map<View, Stepper> steppers = new java.util.WeakHashMap<>();
 
     public SettingRowFactory(Host host) {
         this.host = host;
@@ -116,8 +118,7 @@ public final class SettingRowFactory {
         style.applyRowLead(row, setting.key);
         if (!unavailable) value.setTextColor(PanelStyle.COL_ACCENT);
         if (setting == Settings.PIP_SHAPE) addShapePreview(row, setting, value);
-        row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
-                new LinearLayout.LayoutParams(style.dp(24), style.dp(30)));
+        row.addView(style.trailingChevron(), style.trailingParams());
         row.setEnabled(!unavailable);
         if (!unavailable) row.setOnClickListener(v -> host.openSelector(setting, values, value));
     }
@@ -170,10 +171,27 @@ public final class SettingRowFactory {
         controls.addView(plus, new LinearLayout.LayoutParams(style.dp(36), style.dp(36)));
         row.addView(controls);
 
-        final int[] pending = new int[]{host.store().get(setting)};
-        final Runnable commit = () -> host.writer().put(setting, pending[0]);
-        attachStepperTouch(minus, setting, value, -setting.stepValue, pending, commit);
-        attachStepperTouch(plus, setting, value, setting.stepValue, pending, commit);
+        Stepper stepper = new Stepper(setting, () -> host.store().get(setting),
+                next -> host.writer().put(setting, next), value::setText, new Stepper.Clock() {
+                    @Override public void post(Runnable action, long delayMs) {
+                        value.postDelayed(action, delayMs);
+                    }
+
+                    @Override public void cancel(Runnable action) {
+                        value.removeCallbacks(action);
+                    }
+                });
+        steppers.put(row, stepper);
+        // Closing the panel inside the debounce window must still save the last tick.
+        value.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { }
+
+            @Override public void onViewDetachedFromWindow(View v) {
+                stepper.flush();
+            }
+        });
+        attachStepperTouch(minus, stepper, -setting.stepValue);
+        attachStepperTouch(plus, stepper, setting.stepValue);
     }
 
     public void textFieldRow(LinearLayout content, final Settings.StringSetting setting) {
@@ -238,10 +256,7 @@ public final class SettingRowFactory {
                 row.addView(style.iconButton(action));
             }
         }
-        if (selector) {
-            row.addView(style.kindView(Kind.CHEVRON_RIGHT, PanelStyle.COL_SECTION, 18),
-                    new LinearLayout.LayoutParams(style.dp(28), style.dp(36)));
-        }
+        if (selector) row.addView(style.trailingChevron(), style.trailingParams());
         row.setOnClickListener(listener);
     }
 
@@ -284,11 +299,16 @@ public final class SettingRowFactory {
             }
             row.setEnabled(!unavailable);
         } else if (setting instanceof Settings.IntegerSetting) {
-            TextView value = row.findViewWithTag(PanelTags.ROW_VALUE);
-            if (value instanceof TextView) {
-                value.setText(SettingLabels.formatStepper(
-                        (Settings.IntegerSetting) setting,
-                        host.store().get((Settings.IntegerSetting) setting)));
+            Stepper stepper = steppers.get(row);
+            if (stepper != null) {
+                stepper.sync();
+            } else {
+                TextView value = row.findViewWithTag(PanelTags.ROW_VALUE);
+                if (value instanceof TextView) {
+                    value.setText(SettingLabels.formatStepper(
+                            (Settings.IntegerSetting) setting,
+                            host.store().get((Settings.IntegerSetting) setting)));
+                }
             }
         }
     }
@@ -338,30 +358,78 @@ public final class SettingRowFactory {
     }
 
     /**
-     * Steppers track the pending value locally and only commit ~250ms after the last tick:
-     * expensive consumers would otherwise lag the press-and-hold ramp.
+     * A stepper's draft value. Ticks update the label at once and commit ~250ms after the last
+     * one, so expensive consumers do not lag the press-and-hold ramp. Pure: the clock, label,
+     * and store arrive as functions, so the draft rules are testable without views.
      */
-    private void adjustStepper(Settings.IntegerSetting setting, TextView valueView, int delta,
-                               int[] pending, Runnable commit) {
-        int next = Math.max(setting.minValue, Math.min(setting.maxValue, pending[0] + delta));
-        pending[0] = next;
-        valueView.setText(SettingLabels.formatStepper(setting, next));
-        valueView.removeCallbacks(commit);
-        valueView.postDelayed(commit, 250L);
+    static final class Stepper {
+        static final long COMMIT_DELAY_MS = 250L;
+
+        /** Schedules the debounced commit; the row binds it to its value view. */
+        interface Clock {
+            void post(Runnable action, long delayMs);
+
+            void cancel(Runnable action);
+        }
+
+        private final Settings.IntegerSetting setting;
+        private final java.util.function.IntSupplier stored;
+        private final java.util.function.IntConsumer save;
+        private final java.util.function.Consumer<String> show;
+        private final Clock clock;
+        private final Runnable commit = this::commit;
+        private int pending;
+        private boolean queued;
+
+        Stepper(Settings.IntegerSetting setting, java.util.function.IntSupplier stored,
+                java.util.function.IntConsumer save, java.util.function.Consumer<String> show,
+                Clock clock) {
+            this.setting = setting;
+            this.stored = stored;
+            this.save = save;
+            this.show = show;
+            this.clock = clock;
+            this.pending = stored.getAsInt();
+        }
+
+        void adjust(int delta) {
+            pending = Math.max(setting.minValue, Math.min(setting.maxValue, pending + delta));
+            show.accept(SettingLabels.formatStepper(setting, pending));
+            clock.cancel(commit);
+            queued = true;
+            clock.post(commit, COMMIT_DELAY_MS);
+        }
+
+        /** Writes a queued tick now instead of after the debounce. */
+        void flush() {
+            if (!queued) return;
+            clock.cancel(commit);
+            commit();
+        }
+
+        /** Re-reads the stored value after another path (a reset, a rebind) changed it. */
+        void sync() {
+            flush();
+            pending = stored.getAsInt();
+            show.accept(SettingLabels.formatStepper(setting, pending));
+        }
+
+        private void commit() {
+            queued = false;
+            save.accept(pending);
+        }
     }
 
-    private void attachStepperTouch(View button, final Settings.IntegerSetting setting,
-                                    final TextView valueView, final int delta,
-                                    final int[] pending, final Runnable commit) {
+    private void attachStepperTouch(View button, final Stepper stepper, final int delta) {
         final int[] repeatCount = new int[]{0};
         final Runnable[] repeat = new Runnable[1];
         repeat[0] = () -> {
-            adjustStepper(setting, valueView, delta, pending, commit);
+            stepper.adjust(delta);
             repeatCount[0]++;
             long delayMs = Math.max(45L, 130L - repeatCount[0] * 8L);
             button.postDelayed(repeat[0], delayMs);
         };
-        button.setOnClickListener(v -> adjustStepper(setting, valueView, delta, pending, commit));
+        button.setOnClickListener(v -> stepper.adjust(delta));
         button.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
@@ -370,7 +438,7 @@ public final class SettingRowFactory {
                     // drift and cancels the hold, so press-and-hold repeat never ramps.
                     if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     repeatCount[0] = 0;
-                    adjustStepper(setting, valueView, delta, pending, commit);
+                    stepper.adjust(delta);
                     v.removeCallbacks(repeat[0]);
                     v.postDelayed(repeat[0], 360L);
                     return true;

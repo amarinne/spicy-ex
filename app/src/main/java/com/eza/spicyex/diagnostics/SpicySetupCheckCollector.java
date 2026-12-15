@@ -20,6 +20,13 @@ public final class SpicySetupCheckCollector {
             "org.lsposed.lspatch.metaloader.LSPAppComponentFactoryStub",
             "org.lsposed.lspatch.service.ILSPApplicationService"
     };
+    private static final String[] NPATCH_MARKERS = {
+            "top.nkbe.npatch.loader.LSPApplication",
+            "top.nkbe.npatch.metaloader.LSPAppComponentFactoryStub",
+            "top.nkbe.npatch.service.RemoteApplicationService",
+            "top.nkbe.npatch.service.IntegrApplicationService",
+            "top.nkbe.npatch.service.NeoLocalApplicationService"
+    };
     private static final String[] LSPOSED_MARKERS = {
             "org.lsposed.lspd.impl.LSPosedBridge",
             "org.lsposed.lspd.core.Main",
@@ -42,8 +49,9 @@ public final class SpicySetupCheckCollector {
                 Diagnostics.runtimeHookActive(),
                 xposedApiAvailable,
                 SpicySetupCheckPolicy.installationMode(
-                        hasLspatchMarker(context), hasAnyClass(LSPOSED_MARKERS),
-                        xposedApiVersion, runtimeClassLoaderEvidence()),
+                        hasLspatchMarker(context), hasNpatchMarker(context),
+                        hasAnyClass(LSPOSED_MARKERS), xposedApiVersion,
+                        XpLog.frameworkName(), runtimeClassLoaderEvidence()),
                 "com.spotify.music".equals(processName),
                 Diagnostics.runtimeHookActive(),
                 modulePackageStatus(context),
@@ -78,6 +86,21 @@ public final class SpicySetupCheckCollector {
 
     private static boolean startsWithLspatch(String value) {
         return value != null && value.startsWith("org.lsposed.lspatch.");
+    }
+
+    private static boolean hasNpatchMarker(Context context) {
+        try {
+            String factory = context.getApplicationInfo().appComponentFactory;
+            String application = context.getApplicationInfo().className;
+            if (startsWithNpatch(factory) || startsWithNpatch(application)) return true;
+        } catch (Throwable ignored) {
+            // Fall through to bounded runtime class markers.
+        }
+        return hasAnyClass(NPATCH_MARKERS);
+    }
+
+    private static boolean startsWithNpatch(String value) {
+        return value != null && value.startsWith("top.nkbe.npatch.");
     }
 
     private static int xposedApiVersion() {

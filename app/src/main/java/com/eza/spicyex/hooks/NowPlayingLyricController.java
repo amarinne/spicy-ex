@@ -21,6 +21,7 @@ import com.eza.spicyex.lyrics.processing.LyricsDocumentProcessor;
 import com.eza.spicyex.lyrics.providers.LyricsFetchErrors;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.language.LyricsLocalRomanizer;
+import com.eza.spicyex.lyrics.language.SoundWithholdPolicy;
 import com.eza.spicyex.lyrics.ChineseCharacterForm;
 import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
 import com.eza.spicyex.lyrics.render.LyricsRenderMode;
@@ -87,7 +88,10 @@ final class NowPlayingLyricController {
     private LyricsDocument artworkDocument;
     private volatile String currentId = "";   // track currently on screen
     private String loadedId = "";
+    private static final long LOADING_SHIMMER_DELAY_MS = 250L;
     private String loadingId = "";
+    private long loadingStartedAtMs;
+    private boolean loadingShimmerShown;
     private String failedId = "";    // track known to have no lyrics — don't show stale / re-fetch
     private boolean placeholderShown;
     private int fetchGen;
@@ -222,6 +226,7 @@ final class NowPlayingLyricController {
         refreshConfig();
         this.card.setOnClickListener(v -> handleCardTap());
         this.artworkOverlay.setActions(this::closeArtwork, this::expandArtwork);
+        this.artworkOverlay.setSegmentRomanizer(this::segmentArtworkRomanizedText);
     }
 
     private boolean refreshConfig() {
@@ -446,6 +451,8 @@ final class NowPlayingLyricController {
             lastIdx = Integer.MIN_VALUE;
             clearMiniProjection();
             placeholderShown = false;
+            loadingShimmerShown = false;
+            loadingStartedAtMs = 0L;
             nextFetchAllowedMs = 0L;
             cardDocument = null;
             artworkDocument = null;
@@ -465,10 +472,18 @@ final class NowPlayingLyricController {
         }
         // No lyrics for this track → show a ♪ placeholder (set once).
         if (id.equals(failedId)) {
+            loadingShimmerShown = false;
             if (!placeholderShown) { card.setInterlude(true); placeholderShown = true; }
             return;
         }
-        if (cardDocument == null || !id.equals(loadedId)) return; // not loaded for THIS track → stay cleared
+        if (cardDocument == null || !id.equals(loadedId)) {
+            if (id.equals(loadingId) && !loadingShimmerShown
+                    && loadingStartedAtMs > 0L && nowMs - loadingStartedAtMs >= LOADING_SHIMMER_DELAY_MS) {
+                card.setLoadingShimmer();
+                loadingShimmerShown = true;
+            }
+            return; // not loaded for THIS track → stay cleared or shimmering
+        }
 
         long pos = renderConfig.adjustedPositionMs(
                 hook.readBestMeasuredProgressMs(track, framePlaying));
@@ -736,6 +751,8 @@ final class NowPlayingLyricController {
     private void fetch(SpotifyTrack track, final String id) {
         if (lyricRequest != null) lyricRequest.close();
         loadingId = id;
+        loadingStartedAtMs = System.nanoTime() / 1_000_000L;
+        loadingShimmerShown = false;
         final int gen = ++fetchGen;
         try {
         lyricRequest = hook.fetchLyrics(track, new NativeSpicyLyricsHook.LyricsResultCallback() {
@@ -749,12 +766,18 @@ final class NowPlayingLyricController {
                 handler.post(() -> {
                     if (gen != fetchGen) return;
                     loadingId = "";
+                    loadingStartedAtMs = 0L;
                     if (LyricsFetchErrors.isDurableNoLyrics(error)) {
+                        loadingShimmerShown = false;
                         failedId = id; // durable no lyrics — keep the placeholder and avoid retry spam
                         return;
                     }
                     // Transient provider/network/native misses should retry, but not every frame.
                     if (id.equals(currentId)) {
+                        if (loadingShimmerShown) {
+                            card.clearAnimated();
+                            loadingShimmerShown = false;
+                        }
                         nextFetchAllowedMs = System.nanoTime() / 1_000_000L + 5000L;
                     }
                 });
@@ -953,6 +976,13 @@ final class NowPlayingLyricController {
         String fullText = LyricsDocumentProcessor.collectText(doc);
         for (LyricsLine line : doc.lines) {
             if (line == null || line.interlude || LyricUtils.isBlank(line.text)) continue;
+            if (SoundWithholdPolicy.withholdRow(opts, line.text, line.detection, doc.language)) {
+                if (line.readingRenderPlan == null
+                        && !SpicyTextDetection.allowsProviderTransliteration(line.text, line.romanizedText)) {
+                    line.romanizedText = "";
+                }
+                continue;
+            }
             boolean japanese = SpicyJapaneseChineseProcessor.canRomanizeJapanese(line.text);
             boolean missingJapaneseReading = japanese && (line.japaneseReading == null
                     || line.japaneseReading.furigana == null
@@ -961,7 +991,8 @@ final class NowPlayingLyricController {
                     && !LyricUtils.isBlank(line.readingRenderPlan.joinedDisplayText);
             if (finalizedNonJapanesePlan) continue;
             if (!missingJapaneseReading && !japanese && !LyricUtils.isBlank(line.romanizedText)
-                    && !SpicyTextDetection.hasRomanizableScript(line.romanizedText)) continue;
+                    && !SpicyTextDetection.hasRomanizableScript(line.romanizedText)
+                    && !SpicyTextDetection.hasRomanizableScript(line.text)) continue;
             String local = LyricsLocalRomanizer.romanizeLine(opts, doc, line, fullText);
             if (!LyricUtils.isBlank(local) && !local.equals(line.text) && !SpicyTextDetection.hasRomanizableScript(local)) {
                 line.romanizedText = line.readingRenderPlan == null ? local : "";
@@ -977,11 +1008,25 @@ final class NowPlayingLyricController {
     private String segmentRomanizedText(AppliedLine line,
                                         com.eza.spicyex.lyrics.SyllableSegment segment,
                                         String fullText) {
+        return segmentRomanizedText(cardDocument, line, segment, fullText);
+    }
+
+    private String segmentArtworkRomanizedText(AppliedLine line,
+                                               com.eza.spicyex.lyrics.SyllableSegment segment,
+                                               String fullText) {
+        return segmentRomanizedText(artworkDocument != null ? artworkDocument : cardDocument,
+                line, segment, fullText);
+    }
+
+    private String segmentRomanizedText(LyricsDocument doc,
+                                        AppliedLine line,
+                                        com.eza.spicyex.lyrics.SyllableSegment segment,
+                                        String fullText) {
         // LyricsRowViewFactory calls this only after no timed reading unit matched this segment.
         // Synthetic sentence words do not share the source plan's span IDs, so the plan can exist
         // while this exact display segment still needs the local per-segment fallback.
         return LyricsLocalRomanizer.romanizeDisplaySegment(
-                romanizationOptions().forDocument(cardDocument), cardDocument, line, segment, fullText);
+                romanizationOptions().forDocument(doc), doc, line, segment, fullText);
     }
 
     private boolean isUnsyncedDocument(LyricsDocument doc) {

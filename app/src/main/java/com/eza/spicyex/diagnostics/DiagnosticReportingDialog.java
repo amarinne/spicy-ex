@@ -3,7 +3,6 @@ package com.eza.spicyex.diagnostics;
 
 import com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore;
 import com.eza.spicyex.diagnostics.telemetry.DiagnosticReportContract;
-import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
@@ -11,7 +10,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
@@ -25,16 +23,15 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.eza.spicyex.BuildConfig;
 import com.eza.spicyex.ui.GlossyToggle;
+import com.eza.spicyex.ui.PanelDialog;
 import com.eza.spicyex.R;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SettingsStore;
@@ -47,11 +44,10 @@ import java.nio.charset.StandardCharsets;
 /** User-triggered reporting flow hosted entirely inside Spotify's existing settings dialog. */
 public final class DiagnosticReportingDialog {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final int COL_CARD = 0xFA1C1C22;
-    private static final int COL_CARD_BORDER = 0x30FFFFFF;
-    private static final int COL_TITLE = 0xFFFFFFFF;
-    private static final int COL_SUMMARY = 0xA6FFFFFF;
-    private static final int COL_ACCENT = 0xFF1ED760;
+    private static final int COL_CARD_BORDER = PanelDialog.COL_CARD_BORDER;
+    private static final int COL_TITLE = PanelDialog.COL_TITLE;
+    private static final int COL_SUMMARY = PanelDialog.COL_SUMMARY;
+    private static final int COL_ACCENT = PanelDialog.COL_ACCENT;
     private static final String[] CATEGORY_WIRES =
             DiagnosticReportContract.CATEGORIES.toArray(new String[0]);
     private static final int[] CATEGORY_LABELS = {
@@ -158,19 +154,20 @@ public final class DiagnosticReportingDialog {
 
         PanelDialog dialog = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_report_problem, "Report a problem"),
-                box,
-                text(strings, R.string.diagnostic_start_capture, "Start capture"),
-                text(strings, R.string.diagnostic_preview_now, "Preview"),
-                text(strings, android.R.string.cancel, "Cancel"),
-                true
-        );
-        dialog.negativeButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.positiveButton.setOnClickListener(v -> {
+                text(strings, R.string.diagnostic_report_problem, "Report a problem")
+        ).fillHeight();
+        dialog.add(box);
+        TextView startButton = dialog.primaryButton(
+                text(strings, R.string.diagnostic_start_capture, "Start capture"), null);
+        TextView[] secondary = dialog.secondaryPair(
+                text(strings, android.R.string.cancel, "Cancel"), null,
+                text(strings, R.string.diagnostic_preview_now, "Preview"), null);
+        startButton.setOnClickListener(v -> {
             String body = description.getText().toString().trim();
-            if (!DiagnosticReportContract.validDescription(body)) {
-                description.setError(text(strings, R.string.diagnostic_description_required,
-                        "A description is required."));
+            DiagnosticReportContract.DescriptionIssue issue =
+                    DiagnosticReportContract.validateDescription(body);
+            if (issue != DiagnosticReportContract.DescriptionIssue.VALID) {
+                description.setError(descriptionErrorText(strings, issue));
                 return;
             }
             DiagnosticCaptureStore.CaptureState state = DiagnosticCaptureStore.start(
@@ -181,15 +178,15 @@ public final class DiagnosticReportingDialog {
                         "Could not start capture."));
                 return;
             }
-            dialog.dismiss();
-            toast(context, text(strings, R.string.diagnostic_capture_started,
-                    "Capture started. Reproduce, then reopen About & Diagnostics."));
+            dialog.dismissThen(() -> toast(context, text(strings, R.string.diagnostic_capture_started,
+                    "Capture started. Reproduce, then reopen About & Diagnostics.")));
         });
-        dialog.neutralButton.setOnClickListener(v -> {
+        secondary[1].setOnClickListener(v -> {
             String body = description.getText().toString().trim();
-            if (!DiagnosticReportContract.validDescription(body)) {
-                description.setError(text(strings, R.string.diagnostic_description_required,
-                        "A description is required."));
+            DiagnosticReportContract.DescriptionIssue issue =
+                    DiagnosticReportContract.validateDescription(body);
+            if (issue != DiagnosticReportContract.DescriptionIssue.VALID) {
+                description.setError(descriptionErrorText(strings, issue));
                 return;
             }
             try {
@@ -197,8 +194,7 @@ public final class DiagnosticReportingDialog {
                         SpicyDiagnosticReportFactory.createMetadataOnly(
                                 context, settings, CATEGORY_WIRES[selectedCategory[0]], body);
                 if (!DiagnosticDraftStore.save(context, draft)) throw new IllegalStateException();
-                dialog.dismiss();
-                showPreview(context, settings, strings, draft);
+                dialog.dismissThen(() -> showPreview(context, settings, strings, draft));
             } catch (Throwable ignoredError) {
                 toast(context, text(strings, R.string.diagnostic_prepare_failed,
                         "Could not prepare the report."));
@@ -210,27 +206,15 @@ public final class DiagnosticReportingDialog {
     private static void showCategoryPicker(Context context, SettingsUiStrings strings,
                                            String[] labels, int selected,
                                            java.util.function.IntConsumer onSelected) {
-        LinearLayout options = vertical(context);
         PanelDialog picker = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_category, "Category"),
-                options,
-                null,
-                null,
-                text(strings, R.string.diagnostic_close, "Close"),
-                true
-        );
+                text(strings, R.string.diagnostic_category, "Category")
+        ).fillHeight();
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
-            TextView option = optionRow(context, (i == selected ? "●  " : "○  ") + labels[i]);
-            option.setTextColor(i == selected ? COL_ACCENT : COL_TITLE);
-            option.setOnClickListener(v -> {
-                onSelected.accept(index);
-                picker.dismiss();
-            });
-            options.addView(option, matchWrapWithBottom(context, 4));
+            picker.choiceRow(labels[i], "", i == selected, () -> onSelected.accept(index));
         }
-        picker.negativeButton.setOnClickListener(v -> picker.dismiss());
+        picker.secondary(text(strings, R.string.diagnostic_close, "Close"), null);
         picker.show();
     }
 
@@ -243,35 +227,33 @@ public final class DiagnosticReportingDialog {
             message += "\n\n" + text(strings, R.string.diagnostic_capture_interrupted,
                     "Capture file missing after restart; report marked interrupted.");
         }
-        TextView body = bodyText(context, message);
         PanelDialog dialog = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_capture_title, "Diagnostic capture"),
-                body,
-                text(strings, R.string.diagnostic_finish_capture, "Finish capture"),
-                text(strings, R.string.diagnostic_cancel_capture, "Cancel capture"),
-                text(strings, R.string.diagnostic_close, "Close"),
-                false
+                text(strings, R.string.diagnostic_capture_title, "Diagnostic capture")
         );
-        dialog.negativeButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.positiveButton.setOnClickListener(v -> {
+        dialog.add(bodyText(context, message));
+        TextView finishButton = dialog.primaryButton(
+                text(strings, R.string.diagnostic_finish_capture, "Finish capture"), null);
+        TextView[] secondary = dialog.secondaryPair(
+                text(strings, R.string.diagnostic_close, "Close"), null,
+                text(strings, R.string.diagnostic_cancel_capture, "Cancel capture"), null);
+        finishButton.setOnClickListener(v -> {
             try {
                 DiagnosticCaptureStore.FinishedCapture capture = DiagnosticCaptureStore.finish(context);
                 SpicyDiagnosticReportFactory.Draft draft =
                         SpicyDiagnosticReportFactory.createCaptured(context, settings, capture);
                 if (!DiagnosticDraftStore.save(context, draft)) throw new IllegalStateException();
-                dialog.dismiss();
-                showPreview(context, settings, strings, draft);
+                dialog.dismissThen(() -> showPreview(context, settings, strings, draft));
             } catch (Throwable ignoredError) {
                 toast(context, text(strings, R.string.diagnostic_prepare_failed,
                         "Could not prepare the report."));
             }
         });
-        dialog.neutralButton.setOnClickListener(v -> {
+        secondary[1].setOnClickListener(v -> {
             DiagnosticCaptureStore.cancel(context);
             DiagnosticDraftStore.clear(context);
-            dialog.dismiss();
-            toast(context, text(strings, R.string.diagnostic_capture_cancelled, "Capture cancelled."));
+            dialog.dismissThen(() -> toast(context, text(strings, R.string.diagnostic_capture_cancelled,
+                    "Capture cancelled.")));
         });
         dialog.show();
     }
@@ -309,33 +291,29 @@ public final class DiagnosticReportingDialog {
 
         PanelDialog dialog = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_preview, "Report preview"),
-                box,
-                text(strings, R.string.diagnostic_upload, "Upload"),
-                text(strings, R.string.diagnostic_discard, "Discard"),
-                text(strings, R.string.diagnostic_close, "Close"),
-                true
-        );
-        dialog.setPrimaryEnabled(false);
-        accept.setOnChangeListener(() -> dialog.setPrimaryEnabled(accept.isChecked()));
+                text(strings, R.string.diagnostic_preview, "Report preview")
+        ).fillHeight();
+        dialog.add(box);
+        TextView uploadButton = dialog.primaryButton(
+                text(strings, R.string.diagnostic_upload, "Upload"), null);
+        TextView[] secondary = dialog.secondaryPair(
+                text(strings, R.string.diagnostic_close, "Close"), null,
+                text(strings, R.string.diagnostic_discard, "Discard"), () -> DiagnosticDraftStore.clear(context));
+        setButtonEnabled(uploadButton, false);
+        accept.setOnChangeListener(() -> setButtonEnabled(uploadButton, accept.isChecked()));
         consent.setOnClickListener(v -> accept.setChecked(!accept.isChecked(), true));
-        dialog.negativeButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.neutralButton.setOnClickListener(v -> {
-            DiagnosticDraftStore.clear(context);
-            dialog.dismiss();
-        });
-        dialog.positiveButton.setOnClickListener(v -> {
+        uploadButton.setOnClickListener(v -> {
             if (!accept.isChecked()) return;
-            dialog.setPrimaryEnabled(false);
+            setButtonEnabled(uploadButton, false);
             new DiagnosticUploader().upload(BuildConfig.DIAGNOSTIC_INTAKE_URL, draft, result ->
                     MAIN.post(() -> {
-                        if (result.successful()) {
+                        if (result instanceof DiagnosticUploader.Receipt) {
                             DiagnosticDraftStore.clear(context);
-                            dialog.dismiss();
-                            showReceipt(context, strings, draft, result.receipt);
+                            dialog.dismissThen(() -> showReceipt(context, strings, draft,
+                                    (DiagnosticUploader.Receipt) result));
                         } else {
-                            dialog.setPrimaryEnabled(true);
-                            toast(context, uploadFailure(strings, result.failure));
+                            setButtonEnabled(uploadButton, true);
+                            toast(context, uploadFailure(strings, ((DiagnosticUploader.Failure) result).kind));
                         }
                     }));
         });
@@ -378,15 +356,15 @@ public final class DiagnosticReportingDialog {
 
         PanelDialog dialog = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_uploaded, "Report uploaded"),
-                box,
-                text(strings, R.string.diagnostic_copy_id, "Copy ID"),
-                text(strings, R.string.diagnostic_open_issue, "Open GitHub issue"),
-                text(strings, R.string.diagnostic_close, "Close"),
-                false
+                text(strings, R.string.diagnostic_uploaded, "Report uploaded")
         );
-        dialog.negativeButton.setOnClickListener(v -> dialog.dismiss());
-        dialog.positiveButton.setOnClickListener(v -> {
+        dialog.add(box);
+        TextView copyButton = dialog.primaryButton(
+                text(strings, R.string.diagnostic_copy_id, "Copy ID"), null);
+        TextView[] secondary = dialog.secondaryPair(
+                text(strings, R.string.diagnostic_close, "Close"), null,
+                text(strings, R.string.diagnostic_open_issue, "Open GitHub issue"), null);
+        copyButton.setOnClickListener(v -> {
             ClipboardManager clipboard =
                     (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText(
@@ -394,7 +372,7 @@ public final class DiagnosticReportingDialog {
                     receipt.reportId));
             toast(context, text(strings, R.string.diagnostic_id_copied, "Report ID copied."));
         });
-        dialog.neutralButton.setOnClickListener(v -> openIssue(context, strings, draft));
+        secondary[1].setOnClickListener(v -> openIssue(context, strings, draft));
         dialog.show();
     }
 
@@ -402,14 +380,10 @@ public final class DiagnosticReportingDialog {
                                          SpicyDiagnosticReportFactory.Draft draft) {
         PanelDialog dialog = new PanelDialog(
                 context,
-                text(strings, R.string.diagnostic_included_json, "Included JSON"),
-                diagnosticJsonPreview(context, draft),
-                null,
-                null,
-                text(strings, R.string.diagnostic_close, "Close"),
-                true
-        );
-        dialog.negativeButton.setOnClickListener(v -> dialog.dismiss());
+                text(strings, R.string.diagnostic_included_json, "Included JSON")
+        ).fillHeight();
+        dialog.add(diagnosticJsonPreview(context, draft));
+        dialog.secondary(text(strings, R.string.diagnostic_close, "Close"), null);
         dialog.show();
     }
 
@@ -623,6 +597,7 @@ public final class DiagnosticReportingDialog {
 
     private static String installationModeLabel(String mode) {
         if ("lspatch".equals(mode)) return "LSPatch";
+        if ("npatch".equals(mode)) return "NPatch";
         if ("lsposed".equals(mode)) return "LSPosed";
         return "Xposed";
     }
@@ -673,115 +648,23 @@ public final class DiagnosticReportingDialog {
         return (int) (value * context.getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private static void toast(Context context, String message) {
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+    private static String descriptionErrorText(SettingsUiStrings strings,
+                                               DiagnosticReportContract.DescriptionIssue issue) {
+        if (issue == DiagnosticReportContract.DescriptionIssue.CONTAINS_SECRET) {
+            return strings.get("diagnostic_description_secret",
+                    "Remove API keys or tokens from the description.");
+        }
+        return text(strings, R.string.diagnostic_description_required,
+                "A description is required.");
     }
 
-    private static final class PanelDialog {
-        private final Context context;
-        private final Dialog dialog;
-        private final boolean expanded;
-        final TextView positiveButton;
-        final TextView neutralButton;
-        final TextView negativeButton;
+    private static void setButtonEnabled(TextView button, boolean enabled) {
+        if (button == null) return;
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.42f);
+    }
 
-        PanelDialog(Context context, String title, View body, String positive,
-                    String neutral, String negative, boolean expanded) {
-            this.context = context;
-            this.expanded = expanded;
-            dialog = new Dialog(context);
-            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-            LinearLayout root = new LinearLayout(context);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(dp(context, 20), dp(context, 18), dp(context, 20), dp(context, 16));
-            root.setBackground(rounded(COL_CARD, COL_CARD_BORDER, 26, context));
-
-            TextView heading = bodyText(context, title);
-            heading.setTextSize(26f);
-            heading.setTypeface(Typeface.DEFAULT_BOLD);
-            root.addView(heading, matchWrapWithBottom(context, 16));
-
-            ScrollView scroll = new ScrollView(context);
-            scroll.setVerticalScrollBarEnabled(false);
-            scroll.addView(body, new ScrollView.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    expanded ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT,
-                    expanded ? 1f : 0f);
-            root.addView(scroll, bodyParams);
-
-            positiveButton = positive == null ? null : actionButton(context, positive, true);
-            neutralButton = neutral == null ? null : actionButton(context, neutral, false);
-            negativeButton = negative == null ? null : actionButton(context, negative, false);
-            if (positiveButton != null) {
-                LinearLayout.LayoutParams primaryParams = matchWrapWithBottom(context, 8);
-                primaryParams.topMargin = dp(context, 14);
-                root.addView(positiveButton, primaryParams);
-            }
-            if (neutralButton != null || negativeButton != null) {
-                LinearLayout secondary = new LinearLayout(context);
-                secondary.setOrientation(LinearLayout.HORIZONTAL);
-                if (negativeButton != null) {
-                    secondary.addView(negativeButton, new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                }
-                if (neutralButton != null) {
-                    if (negativeButton != null) {
-                        View spacer = new View(context);
-                        secondary.addView(spacer, new LinearLayout.LayoutParams(dp(context, 8), 1));
-                    }
-                    secondary.addView(neutralButton, new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                }
-                LinearLayout.LayoutParams secondaryParams = matchWrap();
-                if (positiveButton == null) secondaryParams.topMargin = dp(context, 14);
-                root.addView(secondary, secondaryParams);
-            }
-            dialog.setContentView(root);
-        }
-
-        void setPrimaryEnabled(boolean enabled) {
-            if (positiveButton == null) return;
-            positiveButton.setEnabled(enabled);
-            positiveButton.setAlpha(enabled ? 1f : 0.42f);
-        }
-
-        void show() {
-            dialog.show();
-            Window window = dialog.getWindow();
-            if (window == null) return;
-            window.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
-            window.setDimAmount(0.62f);
-            int width = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.92f);
-            int height = expanded
-                    ? (int) (context.getResources().getDisplayMetrics().heightPixels * 0.82f)
-                    : ViewGroup.LayoutParams.WRAP_CONTENT;
-            window.setLayout(width, height);
-        }
-
-        void dismiss() {
-            dialog.dismiss();
-        }
-
-        private static TextView actionButton(Context context, String label, boolean primary) {
-            TextView button = bodyText(context, label);
-            button.setGravity(Gravity.CENTER);
-            button.setTypeface(Typeface.DEFAULT_BOLD);
-            button.setTextColor(primary ? COL_ACCENT : COL_TITLE);
-            button.setMinHeight(dp(context, 48));
-            button.setMaxLines(2);
-            button.setPadding(dp(context, 10), dp(context, 10),
-                    dp(context, 10), dp(context, 10));
-            GradientDrawable background = rounded(
-                    primary ? 0x241ED760 : 0x0DFFFFFF,
-                    primary ? 0x401ED760 : 0,
-                    18,
-                    context
-            );
-            button.setBackground(ripple(background));
-            return button;
-        }
+    private static void toast(Context context, String message) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
     }
 }

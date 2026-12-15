@@ -11,6 +11,7 @@ import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.AppliedLine;
+import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.render.LyricTimeline;
 import com.eza.spicyex.lyrics.session.LyricPipelineMetrics;
 import com.eza.spicyex.lyrics.LyricsDocument;
@@ -275,11 +276,11 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         state.putInt("generation", snapshot.generation);
         state.putLong("sequence", ++sequence);
         state.putString("status", snapshot.status);
-        state.putString("trackUri", safe(track.uri, 512));
-        state.putString("title", safe(track.title, 512));
-        state.putString("artist", safe(track.artist, 512));
-        state.putString("album", safe(track.album, 512));
-        state.putString("imageId", safe(track.imageId, 512));
+        state.putString("trackUri", LyricUtils.safe(track.uri, 512));
+        state.putString("title", LyricUtils.safe(track.title, 512));
+        state.putString("artist", LyricUtils.safe(track.artist, 512));
+        state.putString("album", LyricUtils.safe(track.album, 512));
+        state.putString("imageId", LyricUtils.safe(track.imageId, 512));
         String secondaryModeValue = config.get(Settings.LIVE_CARD_SECONDARY_MODE);
         com.eza.spicyex.settings.values.SecondaryTextMode secondaryMode =
                 com.eza.spicyex.settings.values.StoredValues.fromStored(
@@ -290,9 +291,9 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
                 : secondaryMode.showsTransliteration() && secondaryMode.showsTranslation()
                 ? com.eza.spicyex.lyrics.SecondaryDisplayText.translation(line, reading)
                 : com.eza.spicyex.lyrics.SecondaryDisplayText.translation(line);
-        state.putString("line", line == null || line.dotLine ? "" : safe(line.text, 8192));
-        state.putString("romanizedLine", safe(reading, 8192));
-        state.putString("translatedLine", safe(translated, 8192));
+        state.putString("line", line == null || line.dotLine ? "" : LyricUtils.safe(line.text, 8192));
+        state.putString("romanizedLine", LyricUtils.safe(reading, 8192));
+        state.putString("translatedLine", LyricUtils.safe(translated, 8192));
         state.putInt("lineIndex", lineIndex);
         state.putLong("positionMs", positionMs);
         state.putLong("durationMs", durationMs);
@@ -322,10 +323,5 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         lastLineIndex = Integer.MIN_VALUE;
         lastPlaying = false;
         lastStatus = "";
-    }
-
-    private static String safe(String value, int maxLength) {
-        if (value == null) return "";
-        return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 }

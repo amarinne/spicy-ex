@@ -7,9 +7,12 @@ import com.eza.spicyex.xposed.platform.XpLog;
 import com.eza.spicyex.xposed.platform.XpReflect;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Captures Spotify's own color-lyrics response as it leaves the HTTP stack.
@@ -86,6 +89,16 @@ final class NativeLyricsNetworkHook {
         XpLog.log(NativeSpicyLyricsHook.TAG + " native lyrics response pairing hooks=" + hooked);
     }
 
+    private static final Pattern EMBEDDED_TRACK_PATTERN =
+            Pattern.compile("spotify:track:([A-Za-z0-9]{22})");
+    private static final Pattern TRACK_ID_PATTERN =
+            Pattern.compile("([A-Za-z0-9]{22})");
+
+    private static volatile Class<?> cachedRequestClass;
+    private static volatile Method cachedRequestUrlMethod;
+    private static volatile Class<?> cachedResponseClass;
+    private static volatile Method cachedResponseBodyMethod;
+
     private static void pairRequestWithBody(Object[] args, Object response,
                                             NativeLyricsSource source) {
         try {
@@ -94,7 +107,7 @@ final class NativeLyricsNetworkHook {
             if (url == null || !isLyricsUrl(url)) return;
             String trackId = trackIdFromLyricsUrl(url);
             if (trackId.isEmpty()) return;
-            Object body = invokeNoArg(response, "body");
+            Object body = invokeResponseBody(response);
             if (body != null) PENDING.put(body, trackId);
         } catch (Throwable ignored) {
         }
@@ -111,13 +124,7 @@ final class NativeLyricsNetworkHook {
             XpHooks.hookAllMethods(body, "string", "lyrics:net:ResponseBody#string",
                     (XpHooks.After) param -> capture(param.thisObject, param.getResult()));
             XpHooks.hookAllMethods(body, "bytes", "lyrics:net:ResponseBody#bytes",
-                    (XpHooks.After) param -> {
-                        Object result = param.getResult();
-                        if (result instanceof byte[]) {
-                            capture(param.thisObject,
-                                    new String((byte[]) result, java.nio.charset.StandardCharsets.UTF_8));
-                        }
-                    });
+                    (XpHooks.After) param -> captureBytes(param.thisObject, param.getResult()));
             XpHooks.hookAllMethods(body, "close", "lyrics:net:ResponseBody#close",
                     (XpHooks.After) param -> forgetPending(param.thisObject));
             XpLog.log(NativeSpicyLyricsHook.TAG + " native lyrics response body hooks installed");
@@ -126,18 +133,64 @@ final class NativeLyricsNetworkHook {
         }
     }
 
+    private static void captureBytes(Object body, Object result) {
+        try {
+            if (body == null || !(result instanceof byte[])) return;
+            String paired = PENDING.remove(body);
+            byte[] raw = (byte[]) result;
+            if (raw.length < 32) return;
+            byte first = firstNonWhitespaceByte(raw);
+            // NativeLyricsSource.captureColorLyricsResponse only parses JSON objects/arrays.
+            // Reject binary payloads (artwork, protobuf, media) before UTF-8 decoding.
+            if (first != '{' && first != '[') return;
+            captureString(paired, new String(raw, StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void capture(Object body, Object payload) {
         try {
             if (body == null || !(payload instanceof String)) return;
-            String paired = body == null ? null : PENDING.remove(body);
-            String text = ((String) payload).trim();
-            if (text.length() < 32) return;
-            String trackId = !LyricUtils.isBlank(paired) ? paired : embeddedTrackId(text);
-            if (LyricUtils.isBlank(trackId)) trackId = currentTrackId();
-            if (LyricUtils.isBlank(trackId)) return;
-            if (source() != null) source().captureColorLyricsResponse(trackId, text);
+            String paired = PENDING.remove(body);
+            captureString(paired, (String) payload);
         } catch (Throwable ignored) {
         }
+    }
+
+    private static void captureString(String paired, String raw) {
+        int len = raw.length();
+        if (len < 32) return;
+        int start = 0;
+        while (start < len && raw.charAt(start) <= ' ') start++;
+        int end = len;
+        while (end > start && raw.charAt(end - 1) <= ' ') end--;
+        if (end - start < 32) return;
+        char first = raw.charAt(start);
+        if (first != '{' && first != '[') return;
+        if (LyricUtils.isBlank(paired) && !looksLikeLyricsJson(raw)) return;
+        String text = (start == 0 && end == len) ? raw : raw.substring(start, end);
+        String trackId = !LyricUtils.isBlank(paired) ? paired : embeddedTrackId(text);
+        if (LyricUtils.isBlank(trackId)) trackId = currentTrackId();
+        if (LyricUtils.isBlank(trackId)) return;
+        NativeLyricsSource current = source();
+        if (current != null) current.captureColorLyricsResponse(trackId, text);
+    }
+
+    private static byte firstNonWhitespaceByte(byte[] raw) {
+        for (int i = 0; i < raw.length; i++) {
+            int b = raw[i] & 0xFF;
+            if (b > ' ') return (byte) b;
+        }
+        return 0;
+    }
+
+    private static boolean looksLikeLyricsJson(String text) {
+        return text.indexOf("\"words\"") >= 0
+                || text.indexOf("\"Words\"") >= 0
+                || text.indexOf("\"text\"") >= 0
+                || text.indexOf("\"Text\"") >= 0
+                || text.indexOf("\"startTime") >= 0
+                || text.indexOf("\"StartTime") >= 0;
     }
 
     /** Releases a paired body when the host closes it without reading the payload. */
@@ -148,8 +201,8 @@ final class NativeLyricsNetworkHook {
     /** Track identity carried by the payload itself, when the response includes one. */
     private static String embeddedTrackId(String json) {
         try {
-            java.util.regex.Matcher matcher = java.util.regex.Pattern
-                    .compile("spotify:track:([A-Za-z0-9]{22})").matcher(json);
+            if (json.indexOf("spotify:track:") < 0) return "";
+            Matcher matcher = EMBEDDED_TRACK_PATTERN.matcher(json);
             if (matcher.find()) return matcher.group(1);
             return "";
         } catch (Throwable ignored) {
@@ -180,9 +233,23 @@ final class NativeLyricsNetworkHook {
     }
 
     private static boolean isLyricsUrl(String url) {
-        String lower = url.toLowerCase(java.util.Locale.ROOT);
-        return lower.contains("color-lyrics") || lower.contains("lyrics/v3")
-                || lower.contains("lyrics/v2");
+        return containsAsciiIgnoreCase(url, "color-lyrics")
+                || containsAsciiIgnoreCase(url, "lyrics/v3")
+                || containsAsciiIgnoreCase(url, "lyrics/v2");
+    }
+
+    private static boolean containsAsciiIgnoreCase(String haystack, String lowerNeedle) {
+        int nLen = lowerNeedle.length();
+        int max = haystack.length() - nLen;
+        if (max < 0) return false;
+        char firstLower = lowerNeedle.charAt(0);
+        char firstUpper = (firstLower >= 'a' && firstLower <= 'z') ? (char) (firstLower - 32) : firstLower;
+        for (int i = 0; i <= max; i++) {
+            char c = haystack.charAt(i);
+            if (c != firstLower && c != firstUpper) continue;
+            if (haystack.regionMatches(true, i, lowerNeedle, 0, nLen)) return true;
+        }
+        return false;
     }
 
     /** The track id is the last path segment of the color-lyrics URL. */
@@ -193,36 +260,63 @@ final class NativeLyricsNetworkHook {
             if (query > 0) path = path.substring(0, query);
             int slash = path.lastIndexOf('/');
             String last = slash >= 0 ? path.substring(slash + 1) : path;
-            if (last.matches("[A-Za-z0-9]{22}")) return last;
-            java.util.regex.Matcher matcher =
-                    java.util.regex.Pattern.compile("([A-Za-z0-9]{22})").matcher(path);
+            if (isTrackId22(last)) return last;
+            Matcher matcher = TRACK_ID_PATTERN.matcher(path);
             return matcher.find() ? matcher.group(1) : "";
         } catch (Throwable ignored) {
             return "";
         }
     }
 
+    private static boolean isTrackId22(String s) {
+        if (s.length() != 22) return false;
+        for (int i = 0; i < 22; i++) {
+            char c = s.charAt(i);
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static String readUrl(Object request) {
         try {
             if (request == null) return null;
-            Object url = invokeNoArg(request, "url");
-            if (url == null) {
-                url = request instanceof String ? request : null;
-            }
-            if (url == null) return null;
-            Object text = invokeNoArg(url, "toString");
-            if (text instanceof String) return (String) text;
-            return String.valueOf(url);
+            if (request instanceof String) return (String) request;
+            Object url = invokeRequestUrl(request);
+            return url == null ? null : url.toString();
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static Object invokeNoArg(Object target, String name) {
+    private static Object invokeRequestUrl(Object request) {
         try {
-            Method method = target.getClass().getMethod(name);
-            method.setAccessible(true);
-            return method.invoke(target);
+            Class<?> cls = request.getClass();
+            Method method = cachedRequestClass == cls ? cachedRequestUrlMethod : null;
+            if (method == null) {
+                method = cls.getMethod("url");
+                method.setAccessible(true);
+                cachedRequestUrlMethod = method;
+                cachedRequestClass = cls;
+            }
+            return method.invoke(request);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object invokeResponseBody(Object response) {
+        try {
+            Class<?> cls = response.getClass();
+            Method method = cachedResponseClass == cls ? cachedResponseBodyMethod : null;
+            if (method == null) {
+                method = cls.getMethod("body");
+                method.setAccessible(true);
+                cachedResponseBodyMethod = method;
+                cachedResponseClass = cls;
+            }
+            return method.invoke(response);
         } catch (Throwable ignored) {
             return null;
         }

@@ -37,6 +37,7 @@ public final class LyricsRenderConfig {
     public final BackgroundStyle backgroundStyle;
     public final boolean backgroundEnabled;
     public final boolean backgroundAnimated;
+    public final boolean backgroundAdaptiveSpeed;
     /** Background darkening, 0-100; 0 leaves the background alone. */
     public final int darkening;
     public final boolean lineGradientEnabled;
@@ -102,6 +103,7 @@ public final class LyricsRenderConfig {
 
     private LyricsRenderConfig(
             BackgroundStyle backgroundStyle,
+            boolean backgroundAdaptiveSpeed,
             int darkening,
             boolean lineGradientEnabled,
             LyricsMotionConfig motion,
@@ -159,6 +161,7 @@ public final class LyricsRenderConfig {
         this.backgroundStyle = backgroundStyle;
         this.backgroundEnabled = backgroundStyle.usesTexture();
         this.backgroundAnimated = backgroundStyle.isAnimated();
+        this.backgroundAdaptiveSpeed = backgroundAdaptiveSpeed;
         this.darkening = darkening;
         this.lineGradientEnabled = lineGradientEnabled;
         this.motion = motion;
@@ -234,7 +237,7 @@ public final class LyricsRenderConfig {
 
         String jp = get(cfg, Settings.JAPANESE_READING_MODE);
         String cn = get(cfg, Settings.CHINESE_MODE);
-        String defaultJp = "cycle".equals(jp) ? SpotifyPlusConfig.JP_READING_ROMAJI_ONLY : jp;
+        String defaultJp = shell.currentJapaneseReadingMode(jp);
         String defaultCn = shell.defaultChineseMode(cn);
         String kr = get(cfg, Settings.KOREAN_ROMANIZATION);
         String defaultKr = "cycle".equals(kr) ? KoreanDisplayMode.RR_STANDARD.value : KoreanDisplayMode.valueOfSetting(kr);
@@ -270,6 +273,7 @@ public final class LyricsRenderConfig {
         return new LyricsRenderConfig(
                 AmbientBackgroundLayer.isSupported()
                         ? backgroundStyle(cfg) : BackgroundStyle.DEFAULT,
+                get(cfg, Settings.BACKGROUND_ADAPTIVE_SPEED),
                 get(cfg, Settings.LYRICS_DARKENING),
                 get(cfg, Settings.ENABLE_LINE_GRADIENT),
                 motion,
@@ -366,6 +370,7 @@ public final class LyricsRenderConfig {
                         ? liveCardLineSyncFillMode : LineSyncFill.TOP_TO_BOTTOM);
         return new LyricsRenderConfig(
                 backgroundStyle,
+                backgroundAdaptiveSpeed,
                 darkening,
                 !minimal,
                 motion.forLiveCard(spotlightCard),
@@ -518,7 +523,8 @@ public final class LyricsRenderConfig {
             // Spotlight asks for word spans on its own, so switching into or out of it changes the
             // row shape even when no fill or text setting changed.
             boolean spotlightChanged = oldValue.spotlight != next.spotlight;
-            japaneseModeConfigChanged = changed(oldValue.japaneseModeConfig, next.japaneseModeConfig);
+            japaneseModeConfigChanged = changed(oldValue.japaneseModeConfig, next.japaneseModeConfig)
+                    || changed(oldValue.defaultJapaneseReadingMode, next.defaultJapaneseReadingMode);
             chineseModeConfigChanged = changed(oldValue.chineseModeConfig, next.chineseModeConfig)
                     || changed(oldValue.defaultChineseMode, next.defaultChineseMode);
             koreanModeConfigChanged = changed(oldValue.koreanModeConfig, next.koreanModeConfig)
@@ -569,6 +575,7 @@ public final class LyricsRenderConfig {
                     || oldValue.appleCompactText != next.appleCompactText;
             needsLocalReprocess = transliterationChanged || chineseModeConfigChanged || koreanChanged || chineseTonesChanged || cyrillicChanged;
             needsBackgroundToggle = oldValue.backgroundStyle != next.backgroundStyle
+                    || oldValue.backgroundAdaptiveSpeed != next.backgroundAdaptiveSpeed
                     || oldValue.darkening != next.darkening;
             needsToggleOnly = visualOnlyChanged;
             hasChanges = needsRowRemount || needsLocalReprocess || needsBackgroundToggle || needsToggleOnly

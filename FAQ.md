@@ -42,7 +42,7 @@ Yes, for lyrics already saved on your device.
 
 ## Can I import or correct lyrics myself?
 
-No.
+Yes. Import a TTML file from the lyrics source picker.
 
 ## What survives an update, reinstall, or move to another phone?
 

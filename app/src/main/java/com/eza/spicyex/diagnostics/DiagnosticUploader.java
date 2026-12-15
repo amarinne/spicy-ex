@@ -49,7 +49,7 @@ public final class DiagnosticUploader {
                 || !REPORT_PATH.equals(url.encodedPath())
                 || DiagnosticReportContract.utf8Bytes(draft.json)
                 > DiagnosticReportContract.CLIENT_BODY_BYTES) {
-            callback.onResult(Result.failure(Kind.INVALID_REPORT));
+            callback.onResult(new Failure(Kind.INVALID_REPORT));
             return;
         }
         Request request = new Request.Builder()
@@ -60,7 +60,7 @@ public final class DiagnosticUploader {
         client.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException error) {
-                callback.onResult(Result.failure(
+                callback.onResult(new Failure(
                         error instanceof SocketTimeoutException || error instanceof InterruptedIOException
                                 ? Kind.TIMEOUT : Kind.NETWORK));
             }
@@ -73,13 +73,13 @@ public final class DiagnosticUploader {
                         String body = boundedBody(response.body());
                         Receipt receipt = parseReceipt(body, draft.reportId);
                         callback.onResult(receipt == null
-                                ? Result.failure(Kind.INVALID_RESPONSE)
-                                : Result.success(receipt, code == 200));
+                                ? new Failure(Kind.INVALID_RESPONSE)
+                                : receipt);
                         return;
                     }
-                    callback.onResult(Result.failure(mapStatus(code)));
+                    callback.onResult(new Failure(mapStatus(code)));
                 } catch (Exception ignored) {
-                    callback.onResult(Result.failure(Kind.INVALID_RESPONSE));
+                    callback.onResult(new Failure(Kind.INVALID_RESPONSE));
                 }
             }
         });
@@ -125,7 +125,7 @@ public final class DiagnosticUploader {
             if (!expectedReportId.equals(reportId) || !DiagnosticReportContract.validReportId(reportId)
                     || received.isEmpty() || received.length() > 64
                     || !RETENTION_POLICY_INDEFINITE.equals(retentionPolicy)) return null;
-            return new Receipt(reportId, received, null, retentionPolicy);
+            return new Receipt(reportId, received);
         } catch (Exception ignored) {
             return null;
         }
@@ -148,42 +148,25 @@ public final class DiagnosticUploader {
         INVALID_RESPONSE
     }
 
-    public static final class Receipt {
+    public abstract static class Result {
+        private Result() {}
+    }
+
+    public static final class Receipt extends Result {
         public final String reportId;
         public final String receivedAtUtc;
-        public final String rawExpiresAtUtc;
-        public final String retentionPolicy;
 
-        Receipt(String reportId, String receivedAtUtc, String rawExpiresAtUtc,
-                String retentionPolicy) {
+        private Receipt(String reportId, String receivedAtUtc) {
             this.reportId = reportId;
             this.receivedAtUtc = receivedAtUtc;
-            this.rawExpiresAtUtc = rawExpiresAtUtc;
-            this.retentionPolicy = retentionPolicy;
         }
     }
 
-    public static final class Result {
-        public final Receipt receipt;
-        public final boolean idempotentRetry;
-        public final Kind failure;
+    public static final class Failure extends Result {
+        public final Kind kind;
 
-        private Result(Receipt receipt, boolean idempotentRetry, Kind failure) {
-            this.receipt = receipt;
-            this.idempotentRetry = idempotentRetry;
-            this.failure = failure;
-        }
-
-        static Result success(Receipt receipt, boolean idempotentRetry) {
-            return new Result(receipt, idempotentRetry, null);
-        }
-
-        static Result failure(Kind kind) {
-            return new Result(null, false, kind);
-        }
-
-        public boolean successful() {
-            return receipt != null;
+        private Failure(Kind kind) {
+            this.kind = kind;
         }
     }
 }

@@ -1,9 +1,11 @@
 name: Build Spicy EX APK
 
-# Private checkpoint pushes are validated locally and on-device.
-# Keep this workflow manual-only so GitHub Actions does not spend minutes or artifact quota.
+# Manual-only release build workflow so GitHub Actions does not spend minutes or artifact quota.
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -22,10 +24,14 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
 
       - name: Decode keystore
         run: |
-          echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 --decode > ${{ github.workspace }}/spicyex-release.jks
+          echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 --decode > "${{ runner.temp }}/spicyex-release.jks"
+          chmod 600 "${{ runner.temp }}/spicyex-release.jks"
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -35,7 +41,7 @@ jobs:
 
       - name: Build signed Release APKs
         env:
-          SIGNING_KEYSTORE_FILE: ${{ github.workspace }}/spicyex-release.jks
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/spicyex-release.jks
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -43,7 +49,7 @@ jobs:
 
       - name: Verify release APK signatures
         env:
-          SIGNING_KEYSTORE_FILE: ${{ github.workspace }}/spicyex-release.jks
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/spicyex-release.jks
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
         run: |

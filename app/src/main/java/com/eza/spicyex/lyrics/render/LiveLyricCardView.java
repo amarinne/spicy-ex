@@ -152,6 +152,24 @@ public final class LiveLyricCardView extends LinearLayout {
         invalidateForFrame();
     }
 
+    /** Shows a subtle single-bar shimmer while a slow track fetch is in flight. */
+    public void setLoadingShimmer() {
+        attribution.bind(null);
+        LyricsRenderConfig config = LyricsRenderConfig.read(getContext(), null).forLiveCard();
+        mountedOverflowMode = config.liveCardOverflowMode;
+        LinearLayout nextHost = replaceRowHost(true, config.liveCardTransitionMode);
+        nextHost.addView(new LoadingShimmerBarView(getContext()),
+                new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        animateIn(nextHost, config.liveCardTransitionMode);
+        mountedSourceLine = null;
+        mountedLine = null;
+        mountedRowPlan = null;
+        mountedLiveConfig = config;
+        mountedOverflowViewports.clear();
+        oneRowDocument.appliedLines.clear();
+        invalidateForFrame();
+    }
+
     public void clearAnimated() {
         if (attribution.getVisibility() == VISIBLE) {
             clear();
@@ -574,5 +592,74 @@ public final class LiveLyricCardView extends LinearLayout {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** Single rounded shimmer bar matching LyricsSkeletonView for the compact live card. */
+    private static final class LoadingShimmerBarView extends View {
+        private final android.graphics.Paint barPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint shimmerPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rect = new android.graphics.RectF();
+        private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+        private final float density;
+        private android.graphics.LinearGradient shimmer;
+        private android.animation.ValueAnimator animator;
+        private float sweep;
+
+        LoadingShimmerBarView(Context context) {
+            super(context);
+            density = context.getResources().getDisplayMetrics().density;
+            barPaint.setColor(0x22FFFFFF);
+        }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            setMeasuredDimension(width, Math.round(28f * density));
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w <= 0) return;
+            shimmer = new android.graphics.LinearGradient(0f, 0f, w, 0f,
+                    new int[]{0x00FFFFFF, 0x33FFFFFF, 0x00FFFFFF},
+                    new float[]{0f, 0.5f, 1f}, android.graphics.Shader.TileMode.CLAMP);
+            shimmerPaint.setShader(shimmer);
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float barH = 18f * density;
+            float top = (h - barH) / 2f;
+            float radius = barH / 2f;
+            rect.set(0f, top, w * 0.62f, top + barH);
+            canvas.drawRoundRect(rect, radius, radius, barPaint);
+            if (shimmer != null && Motion.animationsEnabled()) {
+                matrix.setTranslate((sweep * 2f - 1f) * w, 0f);
+                shimmer.setLocalMatrix(matrix);
+                canvas.drawRoundRect(rect, radius, radius, shimmerPaint);
+            }
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (!Motion.animationsEnabled()) return;
+            if (animator == null) {
+                animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                animator.setDuration(1150L);
+                animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                animator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                animator.addUpdateListener(a -> {
+                    sweep = (float) a.getAnimatedValue();
+                    invalidate();
+                });
+            }
+            if (!animator.isStarted()) animator.start();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (animator != null) animator.cancel();
+            super.onDetachedFromWindow();
+        }
     }
 }

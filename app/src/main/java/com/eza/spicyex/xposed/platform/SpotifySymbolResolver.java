@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Owns lazy DexKit discovery; warm startup uses validated symbol records without native loading. */
 public final class SpotifySymbolResolver implements AutoCloseable {
     // Bump when discovery matchers or record semantics change, not for unrelated module updates.
-    private static final int RESOLVER_REVISION = 4;
+    private static final int RESOLVER_REVISION = 5;
     private static final Set<String> AMBIGUITY_WARNINGS = ConcurrentHashMap.newKeySet();
     public final ResolvedSymbolCache cache;
     private final String sourceDir;
@@ -33,10 +33,11 @@ public final class SpotifySymbolResolver implements AutoCloseable {
     private int bridgeAttempts;
     private final long started = SystemClock.elapsedRealtime();
 
-    public SpotifySymbolResolver(Context context, ClassLoader loader) {
+    public SpotifySymbolResolver(Context context, ClassLoader loader, String moduleBuildId) {
         ApplicationInfo app = context.getApplicationInfo();
         sourceDir = app.sourceDir;
-        StringBuilder identity = new StringBuilder("resolver=").append(RESOLVER_REVISION);
+        StringBuilder identity = new StringBuilder("resolver=").append(RESOLVER_REVISION)
+                .append("|module=").append(moduleBuildId == null ? "" : moduleBuildId);
         File cacheFile = null;
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -81,8 +82,13 @@ public final class SpotifySymbolResolver implements AutoCloseable {
             try {
                 System.loadLibrary("dexkit");
                 bridge = java.util.Objects.requireNonNull(DexKitBridge.create(sourceDir));
+                bridge.setThreadNum(2);
                 return bridge;
             } catch (Throwable error) {
+                if (bridge != null) {
+                    try { bridge.close(); } catch (Throwable ignored) { }
+                    bridge = null;
+                }
                 if (attempt == 1) {
                     nativeFailed = true;
                     throw new IllegalStateException("DexKit native initialization failed", error);
@@ -191,7 +197,7 @@ public final class SpotifySymbolResolver implements AutoCloseable {
             if (bridge != null) bridge.close();
         } finally {
             bridge = null;
-            XpLog.log("[SpotifyPlus] symbol discovery " + cache.stats() + " nativeAttempts=" + bridgeAttempts
+            XpLog.log("[SpotifyPlus] dexkit_trace host=spotify generation=" + cache.generation + " " + cache.stats() + " nativeAttempts=" + bridgeAttempts
                     + " elapsedMs=" + (SystemClock.elapsedRealtime() - started) + " bridgeReleased=true");
         }
     }

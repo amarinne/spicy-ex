@@ -107,8 +107,10 @@ public final class QqMusicAdapter {
                     }
                     int searchCode = service.get("code").getAsInt();
                     if (searchCode == 0) {
-                        service.getAsJsonObject("data").getAsJsonObject("body")
-                                .getAsJsonObject("song").getAsJsonArray("list").size();
+                        if (service.getAsJsonObject("data").getAsJsonObject("body")
+                                .getAsJsonObject("song").getAsJsonArray("list") == null) {
+                            throw new IllegalArgumentException("Invalid QQ search list");
+                        }
                     }
                     List<QqSongRanker.Candidate> songs = searchCode == 0
                             ? rankSongs(body, queryTrack) : Collections.emptyList();

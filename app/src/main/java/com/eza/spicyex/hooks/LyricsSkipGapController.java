@@ -22,6 +22,7 @@ import com.eza.spicyex.lyrics.render.SkipGapPolicy;
 import com.eza.spicyex.settings.values.ChipPosition;
 import com.eza.spicyex.settings.values.ChipStyle;
 import com.eza.spicyex.ui.ActionIconDrawable;
+import com.eza.spicyex.ui.Motion;
 
 import java.util.function.Supplier;
 
@@ -39,8 +40,10 @@ import java.util.function.Supplier;
  * the jump-to-current chip's own corner is {@link Settings#FOLLOW_CHIP_POSITION}.
  */
 final class LyricsSkipGapController {
-    private static final long COLLAPSE_DURATION_MS = 260L;
-    private static final long HIDE_DURATION_MS = 240L;
+    private static final int MOTION_OFFSET_DP = 8;
+    private static final long COLLAPSE_DURATION_MS = 320L;
+    private static final long SHOW_DURATION_MS = 300L;
+    private static final long HIDE_DURATION_MS = 220L;
     private static final int TEXT_COLOR = NativeIconButtons.ICON_TINT;
     private static final int SIDE_MARGIN_DP = NativeLyricsUtils.EDGE_BUTTON_MARGIN_DP;
 
@@ -236,12 +239,26 @@ final class LyricsSkipGapController {
         visible = true;
         shownLabel = text;
         if (appearing) {
-            pill.animate().cancel();
+            pill.animate().setListener(null).cancel();
             pill.setVisibility(View.VISIBLE);
-            pill.setAlpha(0f);
-            pill.setScaleX(0.82f);
-            pill.setScaleY(0.82f);
-            pill.animate().alpha(0.92f).scaleX(1f).scaleY(1f).setDuration(220L).start();
+            if (!Motion.animationsEnabled()) {
+                pill.setAlpha(0.92f);
+                pill.setScaleX(1f);
+                pill.setScaleY(1f);
+                pill.setTranslationY(0f);
+            } else {
+                pill.setAlpha(0f);
+                pill.setScaleX(0.8f);
+                pill.setScaleY(0.8f);
+                pill.setTranslationY(dp(MOTION_OFFSET_DP));
+                pill.animate()
+                        .alpha(0.92f)
+                        .translationY(0f)
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(Motion.dur(SHOW_DURATION_MS))
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
+                        .start();
+            }
         }
         applyStyle(text, appearing);
     }
@@ -250,6 +267,7 @@ final class LyricsSkipGapController {
         cancelWidthAnimation();
         pill.removeCallbacks(collapse);
         label.setText(text);
+        pill.setContentDescription(text);
 
         if (style == ChipStyle.ICON) {
             setCollapsed(true);
@@ -267,6 +285,7 @@ final class LyricsSkipGapController {
         collapsed = value;
         label.setVisibility(value ? View.GONE : View.VISIBLE);
         label.setAlpha(value ? 0f : 1f);
+        if (!shownLabel.isEmpty()) pill.setContentDescription(shownLabel);
         ViewGroup.LayoutParams pillLp = pill.getLayoutParams();
         if (pillLp != null) {
             pillLp.width = value ? dp(FloatingChipMetrics.HEIGHT_DP) : ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -286,12 +305,13 @@ final class LyricsSkipGapController {
         if (collapsed || pill.getVisibility() != View.VISIBLE) return;
         int startWidth = pill.getWidth();
         int endWidth = dp(FloatingChipMetrics.HEIGHT_DP);
-        if (startWidth <= endWidth) {
+        if (startWidth <= endWidth || !Motion.animationsEnabled()) {
             setCollapsed(true);
             return;
         }
         ValueAnimator animator = ValueAnimator.ofInt(startWidth, endWidth);
-        animator.setDuration(COLLAPSE_DURATION_MS);
+        animator.setDuration(Motion.dur(COLLAPSE_DURATION_MS));
+        animator.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0f, 0.1f, 1f));
         animator.addUpdateListener(a -> {
             int width = (Integer) a.getAnimatedValue();
             ViewGroup.LayoutParams pillLp = pill.getLayoutParams();
@@ -302,9 +322,12 @@ final class LyricsSkipGapController {
             label.setAlpha(Math.max(0f, 1f - progress * 1.6f));
         });
         animator.addListener(new AnimatorListenerAdapter() {
+            boolean cancelled;
+            @Override public void onAnimationCancel(Animator a) { cancelled = true; }
             @Override
             public void onAnimationEnd(Animator a) {
-                if (pill.getVisibility() == View.VISIBLE) setCollapsed(true);
+                if (widthAnimator == a) widthAnimator = null;
+                if (!cancelled && pill.getVisibility() == View.VISIBLE) setCollapsed(true);
             }
         });
         widthAnimator = animator;
@@ -325,7 +348,15 @@ final class LyricsSkipGapController {
         visible = false;
         shownLabel = "";
         cancelWidthAnimation();
-        pill.animate().cancel();
+        pill.animate().setListener(null).cancel();
+        if (!Motion.animationsEnabled()) {
+            pill.setVisibility(View.GONE);
+            pill.setAlpha(0f);
+            pill.setScaleX(1f);
+            pill.setScaleY(1f);
+            pill.setTranslationY(0f);
+            return;
+        }
         // No geometry reset here: forcing setCollapsed(false) on an already-collapsed icon right
         // as it starts hiding made it visibly snap back to full label width for a frame before
         // shrinking away - an unwanted "expand, then vanish" instead of a clean fade from
@@ -334,15 +365,25 @@ final class LyricsSkipGapController {
         // nothing here needs to pre-empt that.
         // Shrinks slightly as it goes rather than only fading. A control that just dims out reads
         // as the screen dropping frames; one that pulls back reads as the control retiring itself.
-        pill.animate().alpha(0f).scaleX(0.82f).scaleY(0.82f)
-                .setDuration(HIDE_DURATION_MS)
-                .withEndAction(() -> {
-                    if (!visible) {
-                        pill.setVisibility(View.GONE);
-                        pill.setScaleX(1f);
-                        pill.setScaleY(1f);
+        pill.animate()
+                .alpha(0f)
+                .scaleX(0.7f)
+                .scaleY(0.7f)
+                .translationY(dp(MOTION_OFFSET_DP))
+                .setDuration(Motion.dur(HIDE_DURATION_MS))
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(Animator animation) {
+                        pill.animate().setListener(null);
+                        if (!visible) {
+                            pill.setVisibility(View.GONE);
+                            pill.setScaleX(1f);
+                            pill.setScaleY(1f);
+                            pill.setTranslationY(0f);
+                        }
                     }
-                }).start();
+                })
+                .start();
     }
 
     private void cancelWidthAnimation() {

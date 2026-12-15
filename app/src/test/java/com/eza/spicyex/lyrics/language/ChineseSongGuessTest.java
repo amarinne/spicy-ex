@@ -110,6 +110,57 @@ public class ChineseSongGuessTest {
         assertEquals("pinyin", ChineseAutoMode.resolve("auto", document("shortTrack", "今天天氣很好")));
     }
 
+    @Test
+    public void mixedEnglishLinesUseLastHanCharacterForRhymeKeyAndIgnoreEnglishOnlyLines() {
+        List<String> cleaned = ChineseSongGuess.cleanLines(Arrays.asList(
+                "Hoo, ah, ah",
+                "Tell me where did you go",
+                "Where did you go 山海同夢",
+                "Whoa, whoa 夜空吹風 Tell me where did you go"));
+        assertEquals(2, cleaned.size());
+        ChineseSongGuess.RhymeKey a = ChineseSongGuess.rhymeKey("山海同夢");
+        ChineseSongGuess.RhymeKey b = ChineseSongGuess.rhymeKey("夜空吹風");
+        assertEquals("ung", a.jyutping);
+        assertEquals("ung", b.jyutping);
+        assertEquals("eng", a.pinyin);
+        assertEquals("eng", b.pinyin);
+    }
+
+    @Test
+    public void templatedRepeatedFramesAreExcludedFromToneParallelism() {
+        // Lines sharing >60% characters at identical positions must not inflate toneExcess.
+        List<String> templated = Arrays.asList(
+                "差不多的紅天",
+                "差不多的藍天",
+                "差不多的白雲",
+                "差不多的黑夜",
+                "差不多的青山",
+                "差不多的綠水");
+        assertEquals(0.0, ChineseSongGuess.toneExcess(templated), 1e-9);
+    }
+
+    @Test
+    public void toneParallelismSeparatesMatchingContourFromReversedContour() {
+        // Synthetic 10-char phrases sharing a 4-3-6-4-1-1-4-4-1-1 Cantonese pitch contour.
+        List<String> aligned = Arrays.asList(
+                "藍見夜雲風光長河星花",
+                "紅去月泥天山明湖秋波",
+                "寒照路人煙花平橋春風");
+        double excess = ChineseSongGuess.toneExcess(aligned);
+        org.junit.Assert.assertTrue("expected strong positive toneExcess, got " + excess, excess > 0.45);
+    }
+
+    @Test
+    public void crossLengthToneParallelismCatchesPickupSyllableMismatch() {
+        // One extra leading pickup character breaks exact-length grouping but preserves sliding tone contour.
+        List<String> shifted = Arrays.asList(
+                "藍見夜雲風光長河星花",
+                "而紅去月泥天山明湖秋波");
+        assertEquals(0.0, ChineseSongGuess.toneExcess(shifted), 1e-9);
+        double cross = ChineseSongGuess.crossToneExcess(shifted);
+        org.junit.Assert.assertTrue("expected strong positive crossToneExcess, got " + cross, cross > 0.45);
+    }
+
     private static LyricsDocument document(String trackId, String... lines) {
         LyricsDocument doc = new LyricsDocument();
         doc.trackId = trackId;

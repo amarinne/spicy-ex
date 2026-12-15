@@ -16,7 +16,9 @@ import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
@@ -35,24 +37,46 @@ public final class LyricsLocalRomanizer {
                 && ReadingLanguagePolicy.language(line.text, line.detection, doc == null ? "" : doc.language).isEmpty()) return false;
         List<SpicyTextDetection.Script> scripts = scriptsFor(doc, fullText);
         boolean chineseLine = isChineseLine(doc, line);
-        if (chineseLine && isBlank(chineseMode)) return false;
-        boolean needsChineseMode = chineseLine
-                && (isBlank(line.chineseMode) || !normalizeChineseMode(line.chineseMode).equals(normalizeChineseMode(chineseMode)));
-        if (needsChineseMode) return true;
-        boolean needsJapaneseReading = isJapaneseLine(doc, line);
-        if (needsJapaneseReading) return true;
-        if (!shouldGoogleRomanize(showRomanization, line)) return false;
+        if (chineseLine) {
+            if (isBlank(chineseMode)) return false;
+            boolean hasReading = line.readingRenderPlan != null || !isBlank(line.romanizedText);
+            return !hasReading
+                    || isBlank(line.chineseMode)
+                    || !normalizeChineseMode(line.chineseMode).equals(normalizeChineseMode(chineseMode));
+        }
+        if (isJapaneseLine(doc, line)) return true;
+        if (line.readingRenderPlan != null) return false;
         return SpicyRomanizer.canRomanizeLocally(line.text, scripts, doc == null ? "" : doc.language);
     }
 
+    /**
+     * Per-song memoization cache scoped to one Sound-lane pass. Eliminates duplicate linguistic
+     * analysis for repeated chorus lines and repeated single-character/word timing segments while
+     * preserving per-line timestamps and fail-closed segment alignment.
+     */
+    public static final class RunCache {
+        final Map<String, String> chineseLines = new HashMap<>();
+        final Map<String, JapaneseReading> japaneseLines = new HashMap<>();
+        final Map<String, String> segments = new HashMap<>();
+    }
+
     public static String romanizeLine(RomanizationOptions opts, LyricsDocument doc, LyricsLine line, String fullText) {
+        return romanizeLine(opts, doc, line, fullText, null);
+    }
+
+    public static String romanizeLine(RomanizationOptions opts, LyricsDocument doc, LyricsLine line,
+                                      String fullText, RunCache cache) {
         try {
             if (line == null) return "";
             if (SpicyTextDetection.hasCjkIdeograph(line.text)
                     && ReadingLanguagePolicy.language(line.text, line.detection, doc == null ? "" : doc.language).isEmpty()) return "";
             List<SpicyTextDetection.Script> scripts = scriptsFor(doc, fullText);
             if (doc != null && isChineseLine(doc, line)) {
-                if (opts == null || isBlank(opts.chineseMode)) return "";
+                if (opts == null || isBlank(opts.chineseMode)) {
+                    line.readingRenderPlan = null;
+                    line.romanizedText = "";
+                    return "";
+                }
                 // Chinese mode changes must discard the previous plan and segment output. Otherwise
                 // an aligned row can keep displaying the prior mode before fallback resolution runs.
                 line.japaneseReading = new JapaneseReading("", "", new ArrayList<>());
@@ -68,31 +92,46 @@ public final class LyricsLocalRomanizer {
                     line.readingRenderPlan = ReadingPlanFactory.zhuyin(line, parts);
                     return display;
                 }
+                if (cache != null) {
+                    String key = line.chineseMode + '|' + (opts.chineseTones ? '1' : '0')
+                            + '|' + opts.chineseOutputStyle + '|' + line.text;
+                    String cached = cache.chineseLines.get(key);
+                    if (cached != null) return cached;
+                    String computed = SpicyJapaneseChineseProcessor.romanizeChineseLine(
+                            line.text, line.chineseMode, opts.chineseTones, opts.chineseOutputStyle);
+                    if (computed != null) cache.chineseLines.put(key, computed);
+                    return computed;
+                }
                 return SpicyJapaneseChineseProcessor.romanizeChineseLine(line.text, line.chineseMode, opts.chineseTones,
                         opts.chineseOutputStyle);
             }
             if (doc != null && isJapaneseLine(doc, line)) {
                 line.chineseMode = "";
-                JapaneseReading local =
-                        SpicyJapaneseChineseProcessor.analyzeJapaneseLine(
-                                line.text, null, japaneseAnalysisBoundaries(line));
-                if (local != null) {
-                    boolean hasProviderFurigana = line.japaneseReading != null
-                            && line.japaneseReading.furigana != null
-                            && !line.japaneseReading.furigana.isEmpty();
-                    if (hasProviderFurigana) {
-                        JapaneseReading providerAware =
-                                SpicyJapaneseChineseProcessor.analyzeJapaneseLineWithProviderFurigana(
-                                line.text, line.japaneseReading.furigana,
-                                japaneseAnalysisBoundaries(line));
-                        if (providerAware != null) line.japaneseReading = providerAware;
-                        String romaji = providerAware == null ? "" : providerAware.romaji;
-                        if (!isBlank(romaji)) {
-                            line.readingRenderPlan = ReadingPlanFactory.japanese(line, providerAware);
-                            return line.readingRenderPlan == null ? romaji : line.readingRenderPlan.joinedDisplayText;
-                        }
-                        return "";
+                List<JapaneseReadingPolicyModels.BoundaryEvidence> boundaries = japaneseAnalysisBoundaries(line);
+                boolean hasProviderFurigana = line.japaneseReading != null
+                        && line.japaneseReading.furigana != null
+                        && !line.japaneseReading.furigana.isEmpty();
+                String jpKey = cache == null ? null : japaneseCacheKey(
+                        line.text, boundaries, hasProviderFurigana ? line.japaneseReading.furigana : null);
+                if (hasProviderFurigana) {
+                    JapaneseReading providerAware = cache != null && cache.japaneseLines.containsKey(jpKey)
+                            ? cache.japaneseLines.get(jpKey)
+                            : SpicyJapaneseChineseProcessor.analyzeJapaneseLineWithProviderFurigana(
+                                    line.text, line.japaneseReading.furigana, boundaries);
+                    if (cache != null) cache.japaneseLines.put(jpKey, providerAware);
+                    if (providerAware != null) line.japaneseReading = providerAware;
+                    String romaji = providerAware == null ? "" : providerAware.romaji;
+                    if (!isBlank(romaji)) {
+                        line.readingRenderPlan = ReadingPlanFactory.japanese(line, providerAware);
+                        return line.readingRenderPlan == null ? romaji : line.readingRenderPlan.joinedDisplayText;
                     }
+                    return "";
+                }
+                JapaneseReading local = cache != null && cache.japaneseLines.containsKey(jpKey)
+                        ? cache.japaneseLines.get(jpKey)
+                        : SpicyJapaneseChineseProcessor.analyzeJapaneseLine(line.text, null, boundaries);
+                if (cache != null) cache.japaneseLines.put(jpKey, local);
+                if (local != null) {
                     line.japaneseReading = local;
                     if (!isBlank(local.romaji)) {
                         line.readingRenderPlan = ReadingPlanFactory.japanese(line, local);
@@ -132,7 +171,38 @@ public final class LyricsLocalRomanizer {
         }
     }
 
+    private static String japaneseCacheKey(
+            String text,
+            List<JapaneseReadingPolicyModels.BoundaryEvidence> boundaries,
+            List<JapaneseReading.FuriganaSegment> providerFurigana) {
+        if ((boundaries == null || boundaries.isEmpty())
+                && (providerFurigana == null || providerFurigana.isEmpty())) {
+            return text;
+        }
+        StringBuilder key = new StringBuilder(text.length() + 32);
+        key.append(text);
+        if (boundaries != null && !boundaries.isEmpty()) {
+            key.append('\u0001');
+            for (JapaneseReadingPolicyModels.BoundaryEvidence b : boundaries) {
+                key.append(b.offset).append(':').append(b.kind).append(':').append(b.strength).append(',');
+            }
+        }
+        if (providerFurigana != null && !providerFurigana.isEmpty()) {
+            key.append('\u0002');
+            for (JapaneseReading.FuriganaSegment f : providerFurigana) {
+                if (f == null) continue;
+                key.append(f.start).append('-').append(f.end).append('=').append(safe(f.reading)).append(',');
+            }
+        }
+        return key.toString();
+    }
+
     public static void populateLocalSegmentRomanization(RomanizationOptions opts, LyricsDocument doc, LyricsLine line, String fullText) {
+        populateLocalSegmentRomanization(opts, doc, line, fullText, null);
+    }
+
+    public static void populateLocalSegmentRomanization(RomanizationOptions opts, LyricsDocument doc,
+                                                        LyricsLine line, String fullText, RunCache cache) {
         if (line == null || line.syllables == null || line.syllables.isEmpty()) return;
         if (line.readingRenderPlan != null) {
             clearSegmentRomanization(line);
@@ -165,12 +235,28 @@ public final class LyricsLocalRomanizer {
                 && populateKoreanSegments(line, opts)) {
             return;
         }
+        String detLang = line.detection != null ? safe(line.detection.language) : "";
+        String lineMode = safe(line.chineseMode);
         for (SyllableSegment seg : line.syllables) {
             if (seg == null || isBlank(seg.text)) continue;
             if (!isBlank(seg.romanizedText)) continue;
-            String local = romanizeText(opts, doc, seg.text, fullText, line.chineseMode, line.detection);
-            seg.romanizedText = !isBlank(local) && !local.equals(seg.text) && !SpicyTextDetection.hasRomanizableScript(local)
-                    ? local : "";
+            if (cache != null) {
+                String segKey = detLang + '|' + lineMode + '|' + seg.text;
+                String cached = cache.segments.get(segKey);
+                if (cached != null) {
+                    seg.romanizedText = cached;
+                    continue;
+                }
+                String local = romanizeText(opts, doc, seg.text, fullText, line.chineseMode, line.detection);
+                String resolved = !isBlank(local) && !local.equals(seg.text)
+                        && !SpicyTextDetection.hasRomanizableScript(local) ? local : "";
+                cache.segments.put(segKey, resolved);
+                seg.romanizedText = resolved;
+            } else {
+                String local = romanizeText(opts, doc, seg.text, fullText, line.chineseMode, line.detection);
+                seg.romanizedText = !isBlank(local) && !local.equals(seg.text) && !SpicyTextDetection.hasRomanizableScript(local)
+                        ? local : "";
+            }
         }
         if (!isBlank(line.romanizedText)) {
             com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan plan =

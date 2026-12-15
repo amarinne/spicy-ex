@@ -20,7 +20,14 @@ public final class ChineseCharacterConverter {
     private ChineseCharacterConverter() {}
 
     public static String convert(String text, ChineseCharacterForm form) {
-        return project(text, form).text;
+        if (text == null) return "";
+        if (form == null || form == ChineseCharacterForm.ORIGINAL || text.isEmpty()) return text;
+        int[] input = codePoints(text);
+        int[] normalized = convertPoints(input, Common.NORMALIZATION);
+        if (form == ChineseCharacterForm.SIMPLIFIED) {
+            return convertToString(normalized, Simplified.CONVERSION, text, normalized == input);
+        }
+        return traditionalString(normalized, true);
     }
 
     /** Convert once with full phrase context, then project canonical code-point spans. */
@@ -40,11 +47,115 @@ public final class ChineseCharacterConverter {
      */
     public static String cantoneseLookupForm(String text) {
         if (text == null || text.isEmpty()) return text == null ? "" : text;
-        Projection source = Projection.identity(text);
-        if (!source.through(Simplified.CONVERSION).text.equals(text)) return text;
-        String converted = traditional(source, false).text;
-        return converted.codePointCount(0, converted.length()) == source.sourceCodePointCount()
+        int[] input = codePoints(text);
+        if (Simplified.CONVERSION.changesAny(input)) return text;
+        String converted = traditionalString(input, false);
+        return converted.codePointCount(0, converted.length()) == input.length
                 ? converted : text;
+    }
+
+    private static int[] convertPoints(int[] input, Trie dictionary) {
+        if (!dictionary.changesAny(input)) return input;
+        String converted = convertToString(input, dictionary, null, false);
+        return codePoints(converted);
+    }
+
+    private static String convertToString(int[] input, Trie dictionary, String originalIfUnchanged,
+                                          boolean canReturnOriginal) {
+        StringBuilder out = null;
+        int copiedUpTo = 0;
+        for (int start = 0; start < input.length; ) {
+            int matchEnd = dictionary.matchEnd(input, start, input.length, false);
+            if (matchEnd > start) {
+                String value = dictionary.matchValue(input, start, matchEnd);
+                if (out == null) {
+                    if (matchesSlice(value, input, start, matchEnd)) {
+                        start = matchEnd;
+                        copiedUpTo = matchEnd;
+                        continue;
+                    }
+                    out = new StringBuilder(input.length * 2);
+                    appendCodePoints(out, input, 0, start);
+                }
+                out.append(value);
+                start = matchEnd;
+                copiedUpTo = matchEnd;
+            } else {
+                int end = unmatchedEnd(input, start, input.length);
+                if (out != null) appendCodePoints(out, input, start, end);
+                start = end;
+                copiedUpTo = end;
+            }
+        }
+        if (out == null) {
+            return (canReturnOriginal && originalIfUnchanged != null)
+                    ? originalIfUnchanged : new String(input, 0, input.length);
+        }
+        return out.toString();
+    }
+
+    private static String traditionalString(int[] input, boolean regionalVariants) {
+        StringBuilder output = new StringBuilder(input.length * 2);
+        for (int start = 0; start < input.length; ) {
+            int phraseEnd = Traditional.CONVERSION.matchEnd(input, start, input.length, true);
+            if (phraseEnd > start) {
+                String phraseValue = Traditional.CONVERSION.matchValue(input, start, phraseEnd);
+                if (regionalVariants) {
+                    int[] phrasePoints = codePoints(phraseValue);
+                    output.append(convertToString(phrasePoints, Traditional.VARIANTS, phraseValue, true));
+                } else {
+                    output.append(phraseValue);
+                }
+                start = phraseEnd;
+            } else {
+                int end = unmatchedEnd(input, start, input.length);
+                while (end < input.length
+                        && Traditional.CONVERSION.matchEnd(input, end, input.length, true) < 0) {
+                    end = unmatchedEnd(input, end, input.length);
+                }
+                if (regionalVariants) {
+                    StringBuilder seg = new StringBuilder(end - start);
+                    appendConvertedRange(seg, input, start, end, Traditional.CONVERSION);
+                    String segText = seg.toString();
+                    output.append(convertToString(codePoints(segText), Traditional.VARIANTS, segText, true));
+                } else {
+                    appendConvertedRange(output, input, start, end, Traditional.CONVERSION);
+                }
+                start = end;
+            }
+        }
+        return output.toString();
+    }
+
+    private static void appendConvertedRange(StringBuilder out, int[] input, int rangeStart,
+                                             int rangeEnd, Trie dictionary) {
+        for (int start = rangeStart; start < rangeEnd; ) {
+            int matchEnd = dictionary.matchEnd(input, start, rangeEnd, false);
+            if (matchEnd > start) {
+                out.append(dictionary.matchValue(input, start, matchEnd));
+                start = matchEnd;
+            } else {
+                int end = unmatchedEnd(input, start, rangeEnd);
+                appendCodePoints(out, input, start, end);
+                start = end;
+            }
+        }
+    }
+
+    private static void appendCodePoints(StringBuilder out, int[] input, int start, int end) {
+        for (int i = start; i < end; i++) out.appendCodePoint(input[i]);
+    }
+
+    private static boolean matchesSlice(String value, int[] input, int start, int end) {
+        int pos = 0;
+        int len = value.length();
+        for (int i = start; i < end; i++) {
+            if (pos >= len) return false;
+            int cp = value.codePointAt(pos);
+            if (cp != input[i]) return false;
+            pos += Character.charCount(cp);
+        }
+        return pos == len;
     }
 
     private static Projection traditional(Projection normalized, boolean regionalVariants) {
@@ -182,6 +293,54 @@ public final class ChineseCharacterConverter {
             this.edgeTargets = edgeTargets;
             this.values = values;
             this.segmentationTerminals = segmentationTerminals;
+        }
+
+        boolean changesAny(int[] input) {
+            for (int start = 0; start < input.length; ) {
+                int node = 0, matchedEnd = -1;
+                String value = null;
+                for (int i = start; i < input.length; i++) {
+                    int edge = Arrays.binarySearch(edgeCodePoints,
+                            firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
+                    if (edge < 0) break;
+                    node = edgeTargets[edge];
+                    if (values[node] != null) {
+                        matchedEnd = i + 1;
+                        value = values[node];
+                    }
+                }
+                if (matchedEnd > start) {
+                    if (!matchesSlice(value, input, start, matchedEnd)) return true;
+                    start = matchedEnd;
+                } else {
+                    start = unmatchedEnd(input, start, input.length);
+                }
+            }
+            return false;
+        }
+
+        int matchEnd(int[] input, int start, int limit, boolean segmentationOnly) {
+            int node = 0, matchedEnd = -1;
+            for (int i = start; i < limit; i++) {
+                int edge = Arrays.binarySearch(edgeCodePoints,
+                        firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
+                if (edge < 0) break;
+                node = edgeTargets[edge];
+                if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
+                    matchedEnd = i + 1;
+                }
+            }
+            return matchedEnd;
+        }
+
+        String matchValue(int[] input, int start, int end) {
+            int node = 0;
+            for (int i = start; i < end; i++) {
+                int edge = Arrays.binarySearch(edgeCodePoints,
+                        firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
+                node = edgeTargets[edge];
+            }
+            return values[node];
         }
 
         Match match(int[] input, int start, int limit, boolean segmentationOnly) {

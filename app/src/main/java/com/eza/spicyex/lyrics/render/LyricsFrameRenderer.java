@@ -311,59 +311,17 @@ public final class LyricsFrameRenderer {
             } else {
                 applySecondaryGradient(line, positionMs, lineGlow, config);
                 WordGradientRoute wordGradientRoute = wordGradientRoute(config.lineSyncFillMode);
-                if (hasRealTimedWords(line)) {
-                    boolean degenerateWordTiming =
-                            sweepsDegenerateWordsAsSentence(config, line, wordGradientRoute);
-                    if (lineState.active || lineState.sung) {
-                        if (degenerateWordTiming) {
-                            // Provider word spans are too compressed or malformed to light word by
-                            // word; neutralize word motion and sweep the line as one sentence so
-                            // the row matches line-synced rows instead of popping as a block.
-                            // Spotlight owns word emphasis, so it never takes this fill fallback.
-                            LyricsAnimationApplier.resetSyllables(line, styleSink, false);
-                            applyContinuousWordGradient(line, lineState, lineGlow);
-                        } else {
-                            LyricsAnimationApplier.animateSyllables(
-                                    line,
-                                    positionMs,
-                                    deltaSeconds,
-                                    spToPx(LyricsLineViewState.effectiveBaseTextSp(line)),
-                                    styleSink,
-                                    config.appleStyle,
-                                    config.spotlight,
-                                    config.glowBlurEnabled,
-                                    wordBounceEnabled(config, line),
-                                    false,
-                                    liftMotion(config),
-                                    individualWordBounce(config),
-                                    config.appleLift,
-                                    config.appleDimPassed);
-                            if (wordGradientRoute == WordGradientRoute.CONTINUOUS_BLOCK
-                                    && !config.spotlight) {
-                                applyContinuousWordGradient(line, lineState, lineGlow);
-                            }
-                        }
-                    } else {
-                            LyricsAnimationApplier.resetSyllables(
-                                    line, styleSink, wordBounceEnabled(config, line),
-                                    liftMotion(config), individualWordBounce(config));
-                    }
-                } else if (line.words != null && !line.words.isEmpty()
-                        && wordGradientRoute == WordGradientRoute.CONTINUOUS_BLOCK
-                        && !config.spotlight) {
-                    // A block fill is still a fill. Spotlight owns word emphasis on every stored
-                    // fill direction, so it never runs the block sweep.
+                boolean realTimedWords = hasRealTimedWords(line);
+                boolean continuousBlock = wordGradientRoute == WordGradientRoute.CONTINUOUS_BLOCK
+                        && !config.spotlight;
+                if (!realTimedWords && continuousBlock && line.words != null && !line.words.isEmpty()) {
                     animateContinuousLineWords(line, lineState, lineGlow, deltaSeconds, config.appleStyle);
                 } else if (lineState.active || lineState.sung) {
-                    if (sweepsSyntheticWordsAsSentence(config, line, wordGradientRoute)) {
-                        // These word spans are fabricated (evenly spread across the line purely to
-                        // attach romanization - see AppliedLine#syntheticWords), not real per-word
-                        // timing, so animating them under a word-by-word fill mode faked a
-                        // karaoke-style reveal for plain Line-synced lyrics. Same fallback as the
-                        // degenerate-provider-timing case above: reset the words and sweep the
-                        // line as one sentence instead. Spotlight is not a fill, though: it owns
-                        // the per-word emphasis, so it keeps the synthetic spans and lights them
-                        // word by word instead of turning the whole line into one brightness fade.
+                    // Fabricated and degenerate word timings both use a sentence sweep.
+                    boolean sentenceSweep = realTimedWords
+                            ? sweepsDegenerateWordsAsSentence(config, line, wordGradientRoute)
+                            : sweepsSyntheticWordsAsSentence(config, line, wordGradientRoute);
+                    if (sentenceSweep) {
                         LyricsAnimationApplier.resetSyllables(line, styleSink, false);
                         applyContinuousWordGradient(line, lineState, lineGlow);
                     } else {
@@ -382,17 +340,18 @@ public final class LyricsFrameRenderer {
                                 individualWordBounce(config),
                                 config.appleLift,
                                 config.appleDimPassed);
+                        if (realTimedWords && continuousBlock) {
+                            applyContinuousWordGradient(line, lineState, lineGlow);
+                        }
                     }
+                } else if (!realTimedWords && (config.lineSyncFillWord() || config.lineSyncFillSentence())) {
+                    resetNearbySyllables(
+                            line, i, activeIndex, styleSink, wordBounceEnabled(config, line),
+                            liftMotion(config), individualWordBounce(config));
                 } else {
-                    if (config.lineSyncFillWord() || config.lineSyncFillSentence()) {
-                        resetNearbySyllables(
-                                line, i, activeIndex, styleSink, wordBounceEnabled(config, line),
-                                liftMotion(config), individualWordBounce(config));
-                    } else {
-                        LyricsAnimationApplier.resetSyllables(
-                                line, styleSink, wordBounceEnabled(config, line),
-                                liftMotion(config), individualWordBounce(config));
-                    }
+                    LyricsAnimationApplier.resetSyllables(
+                            line, styleSink, wordBounceEnabled(config, line),
+                            liftMotion(config), individualWordBounce(config));
                 }
             }
             if (!line.dotLine && config.lineGradientEnabled && !config.spotlight

@@ -219,6 +219,16 @@ public final class LyricsShellSettings {
                 : config.get(Settings.LIVE_CARD_SCROLL_SCOPE, LiveCardScrollScope.class);
     }
 
+    /** Japanese reading mode actually in effect, honouring an in-progress cycle. */
+    public String currentJapaneseReadingMode(String configuredMode) {
+        String configured = safe(configuredMode);
+        if (!"cycle".equals(configured)) return configured;
+        String lastCycle = config == null
+                ? Settings.LAST_JAPANESE_CYCLE_MODE.defaultValue
+                : config.get(Settings.LAST_JAPANESE_CYCLE_MODE);
+        return safe(lastCycle).isEmpty() ? SpotifyPlusConfig.JP_READING_ROMAJI_ONLY : safe(lastCycle);
+    }
+
     public String defaultChineseMode(String configuredMode) {
         String configured = safe(configuredMode);
         ChineseMode mode = StoredValues.fromStored(ChineseMode.class, configured);

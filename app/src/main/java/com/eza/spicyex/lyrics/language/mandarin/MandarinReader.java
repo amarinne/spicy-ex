@@ -91,20 +91,6 @@ public final class MandarinReader {
         for (int index = 0; index < source.length; index++) {
             shaped[index] = engine.normalize(source[index]);
         }
-        // Whole-token phrase readings decide alwaysNeutral: a word whose only reading is neutral
-        // at a position keeps a preceding third tone (姐姐, 椅子, 耳朵); one that can also give a
-        // full tone does not (想想).
-        java.util.Map<String, List<String[]>> wordReadings = new HashMap<>();
-        for (MandarinG2pM.PhraseMatch match : engine.lookupPhrases(text)) {
-            if (match.end - match.start < 2) continue;
-            String key = match.start + ":" + match.end;
-            List<String[]> rows = wordReadings.get(key);
-            if (rows == null) {
-                rows = new ArrayList<>();
-                wordReadings.put(key, rows);
-            }
-            for (String reading : match.readings) rows.add(reading.split(" "));
-        }
         List<MandarinToken> tokens = new ArrayList<>();
         for (int start = 0; start < shaped.length; ) {
             String tokenKind = kind(shaped[start]);
@@ -119,11 +105,15 @@ public final class MandarinReader {
                     for (int[] range : surface.subwords) {
                         subwords.add(MandarinG2pM.join(source, tokenStart + range[0], tokenStart + range[1]));
                     }
-                    List<String[]> rows = wordReadings.get(tokenStart + ":" + tokenEnd);
-                    List<MandarinSyllable> syllables = new ArrayList<>(tokenEnd - tokenStart);
+                    // Whole-token phrase readings decide alwaysNeutral: a word whose only reading
+                    // is neutral at a position keeps a preceding third tone (姐姐, 椅子, 耳朵);
+                    // one that can also give a full tone does not (想想). Look up directly by the
+                    // normalized token text only when a syllable is actually neutral.
+                    int tokenLen = tokenEnd - tokenStart;
+                    List<MandarinSyllable> syllables = new ArrayList<>(tokenLen);
                     for (int index = tokenStart; index < tokenEnd; index++) {
-                        syllables.add(syllable(line.syllables.get(index), source[index], rows,
-                                index - tokenStart));
+                        syllables.add(syllable(line.syllables.get(index), source[index], engine,
+                                tokenLen >= 2 ? surface.text : null, index - tokenStart));
                     }
                     tokens.add(new MandarinToken(MandarinG2pM.join(source, tokenStart, tokenEnd),
                             tokenStart, tokenEnd, "han", surface.tag, subwords, syllables));
@@ -144,7 +134,7 @@ public final class MandarinReader {
      * keeps tone 5.
      */
     private static MandarinSyllable syllable(MandarinG2pM.Syllable syllable, String character,
-                                             List<String[]> wordReadings, int at) {
+                                             MandarinG2pM engine, String phraseToken, int at) {
         if (syllable.status == MandarinG2pM.Status.UNAVAILABLE) {
             return MandarinSyllable.unavailable(syllable.reason);
         }
@@ -176,28 +166,23 @@ public final class MandarinReader {
             citationTone = 4;
             neutral = false;
         }
-        boolean alwaysNeutral = neutral && allNeutral(wordReadings, candidates, raw, at);
+        boolean alwaysNeutral = neutral && allNeutral(engine, phraseToken, candidates, raw, at);
         List<String> alternatives = candidates.length > 1
                 ? new ArrayList<>(Arrays.asList(candidates)) : null;
         return MandarinSyllable.fromData(letters, citationTone, neutral, alwaysNeutral,
                 syllable.basis, syllable.contextStart, syllable.contextEnd, null, alternatives);
     }
 
-    private static boolean allNeutral(List<String[]> wordReadings, String[] candidates,
-                                      String raw, int at) {
-        List<String[]> rows = wordReadings;
-        if (rows == null || rows.isEmpty()) {
-            rows = new ArrayList<>();
-            if (candidates.length > 0) {
-                rows.add(candidates);
-            } else {
-                rows.add(new String[]{raw});
-            }
+    private static boolean allNeutral(MandarinG2pM engine, String phraseToken,
+                                      String[] candidates, String raw, int at) {
+        if (phraseToken != null) {
+            int state = engine.phraseNeutralAt(phraseToken, at);
+            if (state >= 0) return state == 1;
         }
-        for (String[] row : rows) {
-            if (at >= row.length || tone(row[at]) != 5) return false;
+        if (candidates.length > 0) {
+            return at < candidates.length && tone(candidates[at]) == 5;
         }
-        return true;
+        return at == 0 && tone(raw) == 5;
     }
 
     static String letters(String syllable) {

@@ -30,7 +30,7 @@ import java.util.Properties;
  */
 final class AutoSymbolCache {
     // Bump when AndroidAutoResolver matchers or persisted field semantics change.
-    static final int RESOLVER_REVISION = 2;
+    static final int RESOLVER_REVISION = 3;
     private static final String SCHEMA_VERSION = "1";
     private static final String FILE_NAME = "spicy-auto-symbols.properties";
     private static final long MAX_CACHE_BYTES = 256 * 1024;
@@ -63,7 +63,8 @@ final class AutoSymbolCache {
     static String identity(Context context, int temperatureId, int explicitId) {
         ApplicationInfo app = context == null ? null : context.getApplicationInfo();
         String sourceDir = app == null ? "" : app.sourceDir;
-        StringBuilder id = new StringBuilder("resolver=").append(RESOLVER_REVISION);
+        StringBuilder id = new StringBuilder("resolver=").append(RESOLVER_REVISION)
+                .append("|module=").append(com.eza.spicyex.BuildConfig.MODULE_SOURCE_SHA256);
         if (context != null) {
             try {
                 PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -86,7 +87,8 @@ final class AutoSymbolCache {
     }
 
     static String apkIdentity(String apk, int temperatureId, int explicitId) {
-        StringBuilder id = new StringBuilder("resolver=").append(RESOLVER_REVISION);
+        StringBuilder id = new StringBuilder("resolver=").append(RESOLVER_REVISION)
+                .append("|module=").append(com.eza.spicyex.BuildConfig.MODULE_SOURCE_SHA256);
         appendApk(id, apk);
         id.append("|temp=").append(temperatureId).append("|explicit=").append(explicitId);
         return id.toString();
@@ -158,7 +160,7 @@ final class AutoSymbolCache {
         return !any || all;
     }
 
-    static boolean save(File file, String identity, AndroidAutoResolver.Results r) {
+    static synchronized boolean save(File file, String identity, AndroidAutoResolver.Results r) {
         if (file == null || identity == null || identity.isEmpty() || !isCacheable(r)) return false;
         Properties props = new Properties();
         props.setProperty("identity", identity);
@@ -252,7 +254,7 @@ final class AutoSymbolCache {
         }
     }
 
-    static AndroidAutoResolver.Results load(File file, String identity, ClassLoader loader) {
+    static synchronized AndroidAutoResolver.Results load(File file, String identity, ClassLoader loader) {
         if (file == null || identity == null || identity.isEmpty() || loader == null
                 || !file.isFile() || file.length() == 0 || file.length() > MAX_CACHE_BYTES) {
             return null;
@@ -536,7 +538,7 @@ final class AutoSymbolCache {
             return null;
         }
         Class<?> cls = Class.forName(saved, false, loader);
-        cls.getDeclaredMethods();
+        if (cls.getDeclaredMethods() == null) throw new ClassNotFoundException(saved);
         return cls;
     }
 }

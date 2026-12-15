@@ -35,11 +35,43 @@ public final class CodePointRanges {
 
     /** Remove invisible markers without destroying timing-span edge whitespace. */
     public static String cleanInvisiblesPreserveEdges(String value) {
-        if (value == null) return "";
-        return value
-                .replace("\u200B", "")
-                .replace("\uFEFF", "")
-                .replace('\u00A0', ' ')
-                .replaceAll("[ \t]{2,}", " ");
+        if (value == null || value.isEmpty()) return "";
+        int len = value.length();
+        boolean needsClean = false;
+        boolean prevSpaceOrTab = false;
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            if (c == '\u200B' || c == '\uFEFF' || c == '\u00A0') {
+                needsClean = true;
+                break;
+            }
+            boolean spaceOrTab = (c == ' ' || c == '\t');
+            if (spaceOrTab && prevSpaceOrTab) {
+                needsClean = true;
+                break;
+            }
+            prevSpaceOrTab = spaceOrTab;
+        }
+        if (!needsClean) return value;
+        StringBuilder out = new StringBuilder(len);
+        int runCount = 0;
+        char firstRunChar = 0;
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            if (c == '\u200B' || c == '\uFEFF') continue;
+            if (c == '\u00A0') c = ' ';
+            if (c == ' ' || c == '\t') {
+                if (runCount == 0) firstRunChar = c;
+                runCount++;
+            } else {
+                if (runCount == 1) out.append(firstRunChar);
+                else if (runCount > 1) out.append(' ');
+                runCount = 0;
+                out.append(c);
+            }
+        }
+        if (runCount == 1) out.append(firstRunChar);
+        else if (runCount > 1) out.append(' ');
+        return out.toString();
     }
 }

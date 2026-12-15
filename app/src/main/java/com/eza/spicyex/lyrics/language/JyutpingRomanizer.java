@@ -39,7 +39,7 @@ final class JyutpingRomanizer {
 
     static String romanize(String text) {
         if (text == null || text.trim().isEmpty()) return text;
-        StringBuilder out = new StringBuilder();
+        StringBuilder out = new StringBuilder(text.length() * 4);
         boolean lastWasReading = false;
         for (Segment segment : walk(text).segments) {
             if (segment.reading != null) {
@@ -52,7 +52,31 @@ final class JyutpingRomanizer {
                 lastWasReading = false;
             }
         }
-        return out.toString().replaceAll("[ \\t]+", " ").trim();
+        return collapseSpacesAndTrim(out);
+    }
+
+    private static String collapseSpacesAndTrim(StringBuilder raw) {
+        int len = raw.length();
+        int start = 0;
+        while (start < len && raw.charAt(start) <= ' ') start++;
+        int end = len;
+        while (end > start && raw.charAt(end - 1) <= ' ') end--;
+        if (start >= end) return "";
+        StringBuilder out = new StringBuilder(end - start);
+        boolean prevSpace = false;
+        for (int i = start; i < end; i++) {
+            char c = raw.charAt(i);
+            if (c == ' ' || c == '\t') {
+                if (!prevSpace) {
+                    out.append(' ');
+                    prevSpace = true;
+                }
+            } else {
+                out.append(c);
+                prevSpace = false;
+            }
+        }
+        return out.toString();
     }
 
     /**
@@ -67,29 +91,67 @@ final class JyutpingRomanizer {
 
     /** {@code ngInitial == false} returns the lexicon readings without the R2 ng insertion. */
     static TrieWalk walk(String text, boolean ngInitial) {
-        java.util.ArrayList<Segment> segments = new java.util.ArrayList<>();
-        if (text == null) return new TrieWalk(segments);
-        int[] source = text.codePoints().toArray();
-        int[] lookup = ChineseCharacterConverter.cantoneseLookupForm(text).codePoints().toArray();
+        if (text == null) return new TrieWalk(new java.util.ArrayList<>());
+        String lookupText = ChineseCharacterConverter.cantoneseLookupForm(text);
+        return walkWithLookupForm(text, lookupText, ngInitial);
+    }
+
+    /** Walks {@code text} using a precomputed {@link ChineseCharacterConverter#cantoneseLookupForm}. */
+    static TrieWalk walkWithLookupForm(String text, String lookupText, boolean ngInitial) {
+        if (text == null || text.isEmpty()) return new TrieWalk(new java.util.ArrayList<>());
+        int[] source = toCodePoints(text);
+        int[] lookup = (lookupText == null || lookupText == text || lookupText.equals(text))
+                ? source : toCodePoints(lookupText);
         if (lookup.length != source.length) lookup = source;
+        java.util.ArrayList<Segment> segments = new java.util.ArrayList<>(lookup.length);
         TrieNode localTrie = trie();
         Map<Integer, String> local = map();
-        for (int i = 0; i < lookup.length;) {
-            int phraseEnd = matchPhrase(localTrie, lookup, i);
-            if (phraseEnd > i) {
-                String reading = phraseReading(localTrie, lookup, i, phraseEnd);
+        for (int i = 0; i < lookup.length; ) {
+            TrieNode node = localTrie;
+            TrieNode matchedNode = null;
+            int phraseEnd = i;
+            for (int j = i; j < lookup.length; j++) {
+                node = node.children.get(lookup[j]);
+                if (node == null) break;
+                if (node.reading != null) {
+                    matchedNode = node;
+                    phraseEnd = j + 1;
+                }
+            }
+            if (matchedNode != null) {
+                String reading = matchedNode.reading;
                 segments.add(new Segment(ngInitial ? preferNgInitial(reading, source, i) : reading, -1,
                         phraseEnd - i));
                 i = phraseEnd;
                 continue;
             }
             String value = local.get(lookup[i]);
-            segments.add(value == null || value.trim().isEmpty()
+            segments.add(value == null || isBlankAscii(value)
                     ? new Segment(null, source[i])
                     : new Segment(ngInitial ? preferNgInitial(value, source, i) : value, source[i]));
             i++;
         }
         return new TrieWalk(segments);
+    }
+
+    private static int[] toCodePoints(String text) {
+        int len = text.length();
+        int count = text.codePointCount(0, len);
+        int[] out = new int[count];
+        int at = 0;
+        for (int i = 0; i < count; i++) {
+            int cp = text.codePointAt(at);
+            out[i] = cp;
+            at += Character.charCount(cp);
+        }
+        return out;
+    }
+
+    private static boolean isBlankAscii(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > ' ') return false;
+        }
+        return true;
     }
 
     /**
@@ -98,15 +160,44 @@ final class JyutpingRomanizer {
      * the source characters from {@code start}; the lexicon gives one syllable per character.
      */
     private static String preferNgInitial(String reading, int[] source, int start) {
-        String[] syllables = reading.trim().split("\\s+");
-        StringBuilder out = new StringBuilder(reading.length() + 4);
-        for (int k = 0; k < syllables.length; k++) {
-            String syllable = syllables[k];
+        int len = reading.length();
+        int s = 0;
+        while (s < len && reading.charAt(s) <= ' ') s++;
+        int e = len;
+        while (e > s && reading.charAt(e - 1) <= ' ') e--;
+        if (s >= e) return "";
+        // Fast path for single-syllable reading (no internal whitespace).
+        int firstSpace = -1;
+        for (int i = s; i < e; i++) {
+            if (Character.isWhitespace(reading.charAt(i))) {
+                firstSpace = i;
+                break;
+            }
+        }
+        if (firstSpace < 0) {
+            boolean particle = start < source.length && PARTICLES.indexOf(source[start]) >= 0;
+            char c = reading.charAt(s);
+            if (!particle && (c == 'a' || c == 'o' || c == 'u')) {
+                return "ng" + (s == 0 && e == len ? reading : reading.substring(s, e));
+            }
+            return s == 0 && e == len ? reading : reading.substring(s, e);
+        }
+        StringBuilder out = new StringBuilder(e - s + 8);
+        int pos = s;
+        int k = 0;
+        while (pos < e) {
+            while (pos < e && Character.isWhitespace(reading.charAt(pos))) pos++;
+            if (pos >= e) break;
+            int segEnd = pos;
+            while (segEnd < e && !Character.isWhitespace(reading.charAt(segEnd))) segEnd++;
             int index = start + k;
             boolean particle = index < source.length && PARTICLES.indexOf(source[index]) >= 0;
             if (k > 0) out.append(' ');
-            if (!particle && !syllable.isEmpty() && "aou".indexOf(syllable.charAt(0)) >= 0) out.append("ng");
-            out.append(syllable);
+            char c = reading.charAt(pos);
+            if (!particle && (c == 'a' || c == 'o' || c == 'u')) out.append("ng");
+            out.append(reading, pos, segEnd);
+            k++;
+            pos = segEnd;
         }
         return out.toString();
     }

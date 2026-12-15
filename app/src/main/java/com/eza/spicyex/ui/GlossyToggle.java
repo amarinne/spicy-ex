@@ -57,10 +57,10 @@ public final class GlossyToggle extends View {
     public void setChecked(boolean value, boolean animate) {
         if (value == checked && progress == (value ? 1f : 0f)) return;
         checked = value;
-        if (animate) {
+        if (animate && Motion.animationsEnabled()) {
             if (animator != null) animator.cancel();
             animator = ValueAnimator.ofFloat(progress, value ? 1f : 0f);
-            animator.setDuration(220);
+            animator.setDuration(Motion.dur(220));
             animator.setInterpolator(new DecelerateInterpolator());
             animator.addUpdateListener(a -> {
                 progress = (float) a.getAnimatedValue();
@@ -68,6 +68,7 @@ public final class GlossyToggle extends View {
             });
             animator.start();
         } else {
+            if (animator != null) animator.cancel();
             progress = value ? 1f : 0f;
             invalidate();
         }

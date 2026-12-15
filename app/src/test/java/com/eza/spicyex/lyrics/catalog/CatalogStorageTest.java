@@ -16,7 +16,7 @@ public class CatalogStorageTest {
     @Test
     public void byteUnitsScaleWithoutThrowing() {
         assertEquals("512 B", CatalogStorage.formatReport(1, 1, 512L).split(" · ")[2]);
-        assertEquals("38.0 KB", CatalogStorage.formatReport(1, 1, 38912L).split(" · ")[2]);
+        assertEquals("38 KB", CatalogStorage.formatReport(1, 1, 38912L).split(" · ")[2]);
         assertEquals("0 B", CatalogStorage.formatReport(-1, -2, -3L).split(" · ")[2]);
     }
 }

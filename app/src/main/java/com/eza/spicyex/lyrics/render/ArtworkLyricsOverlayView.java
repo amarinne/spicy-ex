@@ -14,8 +14,10 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.eza.spicyex.R;
+import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.ui.SettingsUiStrings;
+import com.eza.spicyex.ui.UiLanguage;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -34,6 +36,7 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
 
     private LyricsDocument document;
     private LyricsRenderConfig renderConfig;
+    private LyricsRowViewFactory.RomanizedWordProvider segmentRomanizer;
     private int[] rowHeights;
     private int measuredAnchor = Integer.MIN_VALUE;
     private int mountedStart = -1;
@@ -78,8 +81,11 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
         LayoutParams actionsLp = new LayoutParams(LayoutParams.MATCH_PARENT, dp(54), Gravity.TOP);
         addView(actions, actionsLp);
 
-        TextView expand = actionButton(context, "↗", context.getString(R.string.artwork_lyrics_expand));
-        TextView close = actionButton(context, "×", context.getString(R.string.artwork_lyrics_close));
+        SettingsUiStrings strings = resolveUiStrings(context);
+        TextView expand = actionButton(context, "↗",
+                uiText(strings, "artwork_lyrics_expand", "Open fullscreen lyrics"));
+        TextView close = actionButton(context, "×",
+                uiText(strings, "artwork_lyrics_close", "Close artwork lyrics"));
         actions.addView(expand, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(48), dp(48));
         closeLp.leftMargin = dp(4);
@@ -96,6 +102,12 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
         View expand = findViewWithTag(ActionTag.EXPAND);
         if (close != null) close.setOnClickListener(v -> { if (onClose != null) onClose.run(); });
         if (expand != null) expand.setOnClickListener(v -> { if (onExpand != null) onExpand.run(); });
+    }
+
+    public void setSegmentRomanizer(LyricsRowViewFactory.RomanizedWordProvider romanizer) {
+        if (this.segmentRomanizer == romanizer) return;
+        this.segmentRomanizer = romanizer;
+        invalidateMeasurements();
     }
 
     public void showOverlay() {
@@ -205,7 +217,7 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
         for (int i = start; i < end; i++) {
             AppliedLine line = document.appliedLines.get(i);
             LyricsSurfaceRowPlanner.RowPlan plan = LyricsSurfaceRowPlanner.plan(line, document, policy);
-            View row = factory.build(plan.line, plan.options, null);
+            View row = factory.build(plan.line, plan.options, segmentRomanizer, null);
             row.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
             rowHeights[i] = Math.max(1, row.getMeasuredHeight());
@@ -224,7 +236,7 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
         for (int i = window.startInclusive; i < window.endExclusive; i++) {
             AppliedLine line = document.appliedLines.get(i);
             LyricsSurfaceRowPlanner.RowPlan plan = LyricsSurfaceRowPlanner.plan(line, document, policy);
-            View row = factory.build(plan.line, plan.options, null);
+            View row = factory.build(plan.line, plan.options, segmentRomanizer, null);
             rowsHost.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             mountedIndices.add(i);
@@ -282,6 +294,22 @@ public final class ArtworkLyricsOverlayView extends FrameLayout {
                 : Math.max(-rowsHost.getHeight() * 0.5f,
                         Math.min(rowsHost.getHeight() * 0.5f, desired));
         rowsHost.setTranslationY(bounded);
+    }
+
+    private static SettingsUiStrings resolveUiStrings(Context context) {
+        if (context == null) return null;
+        try {
+            SpotifyPlusConfig config = SpotifyPlusConfig.from(context);
+            String language = config == null ? Settings.UI_LANGUAGE.defaultValue
+                    : config.get(Settings.UI_LANGUAGE);
+            return UiLanguage.strings(context, language);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String uiText(SettingsUiStrings strings, String name, String fallback) {
+        return strings == null ? fallback : strings.get(name, fallback);
     }
 
     private static TextView actionButton(Context context, String glyph, String description) {

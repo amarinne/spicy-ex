@@ -24,6 +24,7 @@ import com.eza.spicyex.lyrics.render.LyricsTextFactory;
 import com.eza.spicyex.settings.values.ChipPosition;
 import com.eza.spicyex.settings.values.ChipStyle;
 import com.eza.spicyex.settings.values.FollowChipIcon;
+import com.eza.spicyex.ui.Motion;
 
 /** Owns the floating "jump back to active lyric" affordance. */
 final class LyricsJumpToCurrentController {
@@ -220,12 +221,12 @@ final class LyricsJumpToCurrentController {
         if (button.getVisibility() != View.VISIBLE) return;
         int startWidth = button.getWidth();
         int endWidth = dp(FloatingChipMetrics.HEIGHT_DP);
-        if (startWidth <= endWidth || widthAnimator != null) {
+        if (startWidth <= endWidth || widthAnimator != null || !Motion.animationsEnabled()) {
             applyCollapsed(true);
             return;
         }
         ValueAnimator animator = ValueAnimator.ofInt(startWidth, endWidth);
-        animator.setDuration(COLLAPSE_DURATION_MS);
+        animator.setDuration(Motion.dur(COLLAPSE_DURATION_MS));
         animator.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0f, 0.1f, 1f));
         animator.addUpdateListener(a -> {
             int width = (Integer) a.getAnimatedValue();
@@ -278,8 +279,14 @@ final class LyricsJumpToCurrentController {
 
         if (show) {
             applyStyle(true);
-            button.animate().cancel();
-            if (button.getVisibility() != View.VISIBLE) {
+            button.animate().setListener(null).cancel();
+            if (!Motion.animationsEnabled()) {
+                button.setVisibility(View.VISIBLE);
+                button.setAlpha(0.92f);
+                button.setScaleX(1f);
+                button.setScaleY(1f);
+                button.setTranslationY(0f);
+            } else if (button.getVisibility() != View.VISIBLE) {
                 button.setVisibility(View.VISIBLE);
 
                 button.setScaleX(0.8f);
@@ -290,29 +297,43 @@ final class LyricsJumpToCurrentController {
                         .alpha(0.92f)
                         .translationY(0f)
                         .scaleX(1f).scaleY(1f)
-                        .setDuration(300)
+                        .setDuration(Motion.dur(300))
                         .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
                         .start();
             } else {
-                button.animate().alpha(0.92f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(180).start();
+                button.animate().alpha(0.92f).scaleX(1f).scaleY(1f).translationY(0f)
+                        .setDuration(Motion.dur(180)).start();
             }
         } else {
             button.removeCallbacks(collapse);
             cancelWidthAnimation();
             if (button.getVisibility() == View.VISIBLE) {
-                button.animate().cancel();
+                button.animate().setListener(null).cancel();
+                if (!Motion.animationsEnabled()) {
+                    button.setVisibility(View.GONE);
+                    button.setAlpha(0f);
+                    button.setScaleX(1f);
+                    button.setScaleY(1f);
+                    button.setTranslationY(0f);
+                    return;
+                }
                 button.animate()
                         .alpha(0f)
                         .scaleX(0.7f)
                         .scaleY(0.7f)
                         .translationY(dp(MOTION_OFFSET_DP))
-                        .setDuration(220)
+                        .setDuration(Motion.dur(220))
                         .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
-                        .withEndAction(() -> {
-                            button.setVisibility(View.GONE);
-                            button.setScaleX(1f);
-                            button.setScaleY(1f);
-                            button.setTranslationY(0f);
+                        .setListener(new AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(Animator animation) {
+                                button.animate().setListener(null);
+                                if (!shown) {
+                                    button.setVisibility(View.GONE);
+                                    button.setScaleX(1f);
+                                    button.setScaleY(1f);
+                                    button.setTranslationY(0f);
+                                }
+                            }
                         })
                         .start();
             }
@@ -328,10 +349,6 @@ final class LyricsJumpToCurrentController {
 
     void fadeProgress() {
         progressDrawable.fadeOut();
-    }
-
-    void resetProgress() {
-        progressDrawable.reset();
     }
 
     /** The real on-screen chip, for the layout editor's tap/outline overlay. */
@@ -454,9 +471,14 @@ final class LyricsJumpToCurrentController {
         void fadeOut() {
             if (progress <= 0.001f || mist >= 1f || mistAnimator != null) return;
             cancelDrain();
+            if (!Motion.animationsEnabled()) {
+                mist = 1f;
+                invalidateSelf();
+                return;
+            }
             ValueAnimator animator = ValueAnimator.ofFloat(mist, 1f);
             mistAnimator = animator;
-            animator.setDuration(700L);
+            animator.setDuration(Motion.dur(700L));
             animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f));
             animator.addUpdateListener(a -> {
                 mist = (Float) a.getAnimatedValue();
@@ -470,26 +492,19 @@ final class LyricsJumpToCurrentController {
             animator.start();
         }
 
-        /** The list was touched: the fill drains back to empty. */
-        void reset() {
-            cancelMist();
-            mist = 0f;
-            if (progress <= 0.001f) {
-                progress = 0f;
-                invalidateSelf();
-                return;
-            }
-            drainTo(0f);
-        }
-
         private void drainTo(float target) {
             if (drainAnimator != null && Math.abs(drainTarget - target) < 0.005f) return;
             cancelDrain();
+            if (!Motion.animationsEnabled()) {
+                progress = target;
+                invalidateSelf();
+                return;
+            }
             ValueAnimator animator = ValueAnimator.ofFloat(progress, target);
             drainAnimator = animator;
             drainTarget = target;
             // A longer fill takes a little longer to drain, never sluggishly.
-            animator.setDuration(Math.round(180L + 220L * (progress - target)));
+            animator.setDuration(Motion.dur(Math.round(180L + 220L * (progress - target))));
             animator.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0f, 0.1f, 1f));
             animator.addUpdateListener(a -> {
                 progress = (Float) a.getAnimatedValue();

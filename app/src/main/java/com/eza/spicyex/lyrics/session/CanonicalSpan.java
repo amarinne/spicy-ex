@@ -17,7 +17,14 @@ public final class CanonicalSpan {
         this.endMs = endMs;
     }
 
+    void appendDigestPayload(StringBuilder out) {
+        out.append(spanId).append(Digests.SEP).append(text)
+                .append(Digests.SEP).append(startMs).append(Digests.SEP).append(endMs);
+    }
+
     String digestPayload() {
-        return spanId + Digests.SEP + text + Digests.SEP + startMs + Digests.SEP + endMs;
+        StringBuilder out = new StringBuilder(32);
+        appendDigestPayload(out);
+        return out.toString();
     }
 }

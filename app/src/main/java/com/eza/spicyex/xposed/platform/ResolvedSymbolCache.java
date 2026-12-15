@@ -19,10 +19,13 @@ public final class ResolvedSymbolCache {
     private final File file;
     private final ClassLoader loader;
     private final Properties records = new Properties();
-    private int hits;
-    private int misses;
+    private final Object scanLock = new Object();
+    private final java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger misses = new java.util.concurrent.atomic.AtomicInteger();
+    final String generation;
 
     public ResolvedSymbolCache(File file, String identity, ClassLoader loader) {
+        generation = Integer.toHexString(identity.hashCode());
         this.file = file;
         this.loader = loader;
         try {
@@ -36,132 +39,124 @@ public final class ResolvedSymbolCache {
         records.setProperty("identity", identity);
     }
 
-    public synchronized List<Class<?>> classes(String key, Discovery<List<String>> discover)
-            throws Exception {
-        String recordKey = "classes." + key;
-        String saved = records.getProperty(recordKey);
+    private interface Decode<T> { T read(String record) throws ReflectiveOperationException; }
+
+    // Warm readers only touch Properties. A concurrent miss rechecks after the scan owner finishes.
+    private <T> T lookup(String key, Decode<T> decode, Discovery<T> discover) throws Exception {
+        String saved = records.getProperty(key);
         if (saved != null) {
             try {
-                List<Class<?>> result = new ArrayList<>();
-                if (!saved.isEmpty()) {
-                    for (String name : saved.split("\n", -1)) {
-                        Class<?> cls = Class.forName(name, false, loader);
-                        // Also verify referenced method types before accepting a cached candidate.
-                        cls.getDeclaredMethods();
-                        result.add(cls);
-                    }
-                }
-                hits++;
+                T result = decode.read(saved);
+                hits.incrementAndGet();
+                trace(key, "cache", saved, null);
                 return result;
             } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-                records.remove(recordKey);
+                // Remove only the exact rejected value under the scan lock.
             }
         }
-        misses++;
-        List<String> names = discover.run();
-        List<Class<?>> result = new ArrayList<>();
-        boolean complete = true;
-        for (String name : names) {
+        synchronized (scanLock) {
+            if (!java.util.Objects.equals(saved, records.getProperty(key))) return lookup(key, decode, discover);
+            if (saved != null) {
+                records.remove(key);
+                save();
+            }
+            misses.incrementAndGet();
             try {
-                Class<?> cls = Class.forName(name, false, loader);
-                cls.getDeclaredMethods();
-                result.add(cls);
-            } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-                complete = false;
+                T result = discover.run();
+                String record = records.getProperty(key);
+                if (record != null) save();
+                trace(key, "scan", record, record == null ? "preflight_rejected" : null);
+                return result;
+            } catch (Exception | LinkageError error) {
+                trace(key, "scan", null, "query_error");
+                throw error;
             }
         }
-        // Preserve usable candidates, but retry incomplete class loading on the next startup.
-        if (complete) records.setProperty(recordKey, String.join("\n", names));
-        save();
-        return result;
     }
 
-    public synchronized boolean flag(String key, Discovery<Boolean> discover) throws Exception {
+    private void trace(String key, String source, String record, String status) {
+        if (status == null) status = record.isEmpty() || ABSENT.equals(record) || "false".equals(record)
+                ? "no_match" : "resolved";
+        String descriptor = record == null || record.isEmpty() ? "-" : record.replace('\n', ',');
+        XpLog.log("[SpotifyPlus] dexkit_family host=spotify generation=" + generation
+                + " family=" + key.replaceAll("\\s", "_") + " source=" + source + " status=" + status
+                + " descriptor=" + descriptor);
+    }
+
+    private Class<?> loadClass(String name) throws ClassNotFoundException {
+        Class<?> cls = Class.forName(name, false, loader);
+        if (cls.getDeclaredMethods() == null) throw new ClassNotFoundException(name);
+        return cls;
+    }
+
+    public List<Class<?>> classes(String key, Discovery<List<String>> discover) throws Exception {
+        String recordKey = "classes." + key;
+        return lookup(recordKey, saved -> {
+            List<Class<?>> result = new ArrayList<>();
+            if (!saved.isEmpty()) for (String name : saved.split("\n", -1)) result.add(loadClass(name));
+            return result;
+        }, () -> {
+            List<String> names = discover.run();
+            List<Class<?>> result = new ArrayList<>();
+            for (String name : names) {
+                try { result.add(loadClass(name)); }
+                catch (ReflectiveOperationException | LinkageError | SecurityException ignored) { }
+            }
+            // Keep usable candidates but retry incomplete class loading on the next startup.
+            if (result.size() == names.size()) records.setProperty(recordKey, String.join("\n", names));
+            return result;
+        });
+    }
+
+    public boolean flag(String key, Discovery<Boolean> discover) throws Exception {
         String recordKey = "flag." + key;
-        String saved = records.getProperty(recordKey);
-        if ("true".equals(saved) || "false".equals(saved)) {
-            hits++;
+        return lookup(recordKey, saved -> {
+            if (!"true".equals(saved) && !"false".equals(saved)) throw new ReflectiveOperationException();
             return Boolean.parseBoolean(saved);
-        }
-        records.remove(recordKey);
-        misses++;
-        boolean value = Boolean.TRUE.equals(discover.run());
-        records.setProperty(recordKey, Boolean.toString(value));
-        save();
-        return value;
+        }, () -> {
+            boolean value = Boolean.TRUE.equals(discover.run());
+            records.setProperty(recordKey, Boolean.toString(value));
+            return value;
+        });
     }
 
-    public synchronized Method optionalMethod(String key, Discovery<Method> discover) throws Exception {
+    public Method optionalMethod(String key, Discovery<Method> discover) throws Exception {
         return optionalMethod(key, method -> true, discover);
     }
 
-    public synchronized Method optionalMethod(String key, Predicate<Method> usable,
-            Discovery<Method> discover) throws Exception {
-        String recordKey = "method." + key;
-        String saved = records.getProperty(recordKey);
-        if (ABSENT.equals(saved)) {
-            hits++;
-            return null;
-        }
-        if (saved != null) {
-            try {
-                int split = saved.indexOf('|');
-                if (split > 0) {
-                    Class<?> owner = Class.forName(saved.substring(0, split), false, loader);
-                    for (Method method : owner.getDeclaredMethods()) {
-                        if (signature(method).equals(saved) && usable.test(method)) {
-                            hits++;
-                            return method;
-                        }
-                    }
-                }
-            } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-                // Re-discover stale or incomplete records with the current loader.
-            }
-            records.remove(recordKey);
-        }
-        misses++;
-        Method result = discover.run();
-        if (result == null || !usable.test(result)) {
-            records.setProperty(recordKey, ABSENT);
-            save();
-            return null;
-        }
-        records.setProperty(recordKey, signature(result));
-        save();
-        return result;
+    public Method optionalMethod(String key, Predicate<Method> usable, Discovery<Method> discover) throws Exception {
+        return resolveMethod(key, usable, discover, true);
     }
 
-    public synchronized Method method(String key, Discovery<Method> discover) throws Exception {
+    public Method method(String key, Discovery<Method> discover) throws Exception {
         return method(key, method -> true, discover);
     }
 
-    synchronized Method method(String key, Predicate<Method> usable, Discovery<Method> discover)
-            throws Exception {
+    public Method method(String key, Predicate<Method> usable, Discovery<Method> discover) throws Exception {
+        return resolveMethod(key, usable, discover, false);
+    }
+
+    private Method resolveMethod(String key, Predicate<Method> usable, Discovery<Method> discover,
+                                 boolean optional) throws Exception {
         String recordKey = "method." + key;
-        String saved = records.getProperty(recordKey);
-        if (saved != null) {
-            try {
-                int split = saved.indexOf('|');
-                if (split > 0) {
-                    Class<?> owner = Class.forName(saved.substring(0, split), false, loader);
-                    for (Method method : owner.getDeclaredMethods()) {
-                        if (signature(method).equals(saved) && usable.test(method)) {
-                            hits++;
-                            return method;
-                        }
-                    }
+        return lookup(recordKey, saved -> {
+            if (optional && ABSENT.equals(saved)) return null;
+            int split = saved.indexOf('|');
+            if (split > 0) {
+                Class<?> owner = Class.forName(saved.substring(0, split), false, loader);
+                for (Method method : owner.getDeclaredMethods()) {
+                    if (signature(method).equals(saved) && usable.test(method)) return method;
                 }
-            } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-                // Re-discover stale or incomplete records with the current loader.
             }
-            records.remove(recordKey);
-        }
-        misses++;
-        Method result = discover.run();
-        records.setProperty(recordKey, signature(result));
-        save();
-        return result;
+            throw new NoSuchMethodException(key);
+        }, () -> {
+            Method result = discover.run();
+            if (result == null && optional) records.setProperty(recordKey, ABSENT);
+            else if (result != null && usable.test(result)) records.setProperty(recordKey, signature(result));
+            else if (optional) return null;
+            else throw new NoSuchMethodException(key);
+            return result;
+        });
     }
 
     public static String signature(Method method) {
@@ -189,5 +184,5 @@ public final class ResolvedSymbolCache {
         }
     }
 
-    public synchronized String stats() { return "hits=" + hits + " misses=" + misses; }
+    public String stats() { return "hits=" + hits + " misses=" + misses; }
 }

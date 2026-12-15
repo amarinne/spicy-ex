@@ -21,6 +21,8 @@ public class SyllableSegment {
     public boolean partOfWord;
     public boolean dot;
     public boolean bgWord;
+    /** Renderer-owned state slot stored directly to avoid WeakHashMap lookups every frame. */
+    public transient Object renderState;
 
     public static SyllableSegment copyOf(SyllableSegment source) {
         if (source == null) return null;

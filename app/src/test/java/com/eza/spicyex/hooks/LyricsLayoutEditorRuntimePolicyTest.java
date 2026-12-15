@@ -15,6 +15,13 @@ public class LyricsLayoutEditorRuntimePolicyTest {
     }
 
     @Test
+    public void pendingAiSuppressesChromeAutoHideUntilSettled() {
+        assertFalse(LyricsLayoutEditorRuntimePolicy.chromeAutoHideAllowed(false, true, 5));
+        assertTrue(LyricsLayoutEditorRuntimePolicy.chromeAutoHideAllowed(false, false, 5));
+        assertFalse(LyricsLayoutEditorRuntimePolicy.chromeAutoHideAllowed(false, false, 0));
+    }
+
+    @Test
     public void editorPinsChipWhileRememberingRequestedVisibility() {
         assertTrue(LyricsLayoutEditorRuntimePolicy.chipShouldBeVisible(false, true));
         assertTrue(LyricsLayoutEditorRuntimePolicy.chipShouldBeVisible(true, true));

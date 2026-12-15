@@ -34,4 +34,10 @@ public class SettingsDefaultsTest {
             assertEquals(setting.key, once, setting.coerce(once));
         }
     }
+
+    /** Owner decision (2026-10-22): translation target defaults to English deliberately. */
+    @Test
+    public void translationTargetDefaultsToEnglish() {
+        assertEquals("en", Settings.TRANSLATION_TARGET.defaultValue);
+    }
 }

@@ -5,6 +5,7 @@ import android.content.Context;
 import com.eza.spicyex.Diagnostics;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.lyrics.LyricUtils;
 import com.eza.spicyex.lyrics.catalog.CanonicalSourceCache;
 import com.eza.spicyex.lyrics.catalog.SpicyCacheStore;
 
@@ -205,23 +206,6 @@ public final class CacheStoragePolicy {
 
     /** Compact binary size: B, KB, MB, GB; one decimal only when it carries information. */
     public static String formatBytes(long bytes) {
-        long safe = Math.max(0L, bytes);
-        if (safe < KIB) return safe + " B";
-        double kb = safe / (double) KIB;
-        if (kb < KIB) return unit(kb, "KB");
-        double mb = kb / (double) KIB;
-        if (mb < KIB) return unit(mb, "MB");
-        return unit(mb / (double) KIB, "GB");
-    }
-
-    private static String unit(double value, String suffix) {
-        double rounded = Math.round(value * 10.0) / 10.0;
-        if (rounded >= 1024.0) {
-            return unit(rounded / KIB, suffix.equals("KB") ? "MB" : "GB");
-        }
-        if (rounded == Math.floor(rounded)) {
-            return String.format(Locale.US, "%.0f %s", rounded, suffix);
-        }
-        return String.format(Locale.US, "%.1f %s", rounded, suffix);
+        return LyricUtils.formatBytes(bytes);
     }
 }

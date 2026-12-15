@@ -12,27 +12,28 @@ package com.eza.spicyex.lyrics.ai;
 public interface AiRecordStore {
 
     /** Result of claiming enough durable space before one provider dispatch. */
-    final class Reservation {
-        public enum Status { ADMITTED, FULL, BUSY, UNAVAILABLE }
+    abstract class Reservation {
+        public static final Denied FULL = new Denied(AiFailureReason.STORAGE_FULL);
+        public static final Denied UNAVAILABLE = new Denied(AiFailureReason.STORAGE_UNAVAILABLE);
 
-        public final Status status;
-        public final String reason;
+        private Reservation() {}
 
-        private Reservation(Status status, String reason) {
-            this.status = status;
-            this.reason = AiText.nz(reason);
+        public static final class Claim extends Reservation {
+            final String token;
+            final String entryKey;
+
+            public Claim(String token, String entryKey) {
+                this.token = java.util.Objects.requireNonNull(token);
+                this.entryKey = java.util.Objects.requireNonNull(entryKey);
+            }
         }
 
-        public boolean accepted() {
-            return status == Status.ADMITTED;
-        }
+        public static final class Denied extends Reservation {
+            final AiFailureReason reason;
 
-        public static Reservation admitted() {
-            return new Reservation(Status.ADMITTED, "");
-        }
-
-        public static Reservation rejected(Status status, String reason) {
-            return new Reservation(status, reason);
+            private Denied(AiFailureReason reason) {
+                this.reason = reason;
+            }
         }
     }
 

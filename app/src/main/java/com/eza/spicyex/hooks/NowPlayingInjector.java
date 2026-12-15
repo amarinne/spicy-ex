@@ -1,7 +1,6 @@
 package com.eza.spicyex.hooks;
 
 import static com.eza.spicyex.hooks.NativeLyricsUtils.dp;
-import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
 
 import android.app.Activity;
 import android.graphics.Rect;
@@ -18,7 +17,6 @@ import com.eza.spicyex.lyrics.render.ArtworkLyricsOverlayView;
 import com.eza.spicyex.lyrics.render.LiveLyricCardView;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -103,7 +101,7 @@ final class NowPlayingInjector {
                 if (controller != null) controller.start();
                 return true;
             }
-            View lyricsElement = findViewByResourceEntryName(content, "lyrics_element");
+            View lyricsElement = SpotifyViewTree.firstNamed(content, "lyrics_element");
             if (lyricsElement == null || !(lyricsElement.getParent() instanceof ViewGroup)) return false;
             ViewGroup parent = (ViewGroup) lyricsElement.getParent();
             if (parent.findViewWithTag(TAG_LIVE_CARD) != null) return true;
@@ -254,7 +252,7 @@ final class NowPlayingInjector {
     private View findCenteredMusicContainer(FrameLayout content) {
         View carousel = findVisibleTrackCarousel(content);
         if (carousel == null) return null;
-        List<View> roots = findViewsByResourceEntryName(carousel, "music_container");
+        List<View> roots = SpotifyViewTree.allNamed(carousel, "music_container");
         Rect contentRect = new Rect();
         if (!carousel.getGlobalVisibleRect(contentRect)) return null;
         float centerX = contentRect.exactCenterX();
@@ -279,7 +277,7 @@ final class NowPlayingInjector {
     }
 
     private View findVisibleTrackCarousel(FrameLayout content) {
-        List<View> carousels = findViewsByResourceEntryName(content, "track_carousel");
+        List<View> carousels = SpotifyViewTree.allNamed(content, "track_carousel");
         View best = null;
         int bestArea = 0;
         for (View carousel : carousels) {
@@ -302,17 +300,9 @@ final class NowPlayingInjector {
             List<ViewGroup> observedGroups
     ) {
         if (root == null || out == null) return;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            String entry = resourceEntryName(view);
-            String className = view.getClass().getName().toLowerCase(Locale.ROOT);
-            boolean video = "video_surface".equals(entry)
-                    || "surface_view".equals(entry)
-                    || view instanceof SurfaceView
-                    || view instanceof TextureView
-                    || className.contains("videosurface");
+        SpotifyViewTree.forEach(root, view -> {
+            String entry = SpotifyViewTree.resourceEntryName(view);
+            boolean video = isVideo(view, entry);
             if (video) potentialVideos.add(view);
             Rect visible = new Rect();
             if (view.getVisibility() == View.VISIBLE && view.getAlpha() > 0.01f
@@ -325,12 +315,8 @@ final class NowPlayingInjector {
                             false, visible.left, visible.top, visible.right, visible.bottom)));
                 }
             }
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                observedGroups.add(group);
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
+            if (view instanceof ViewGroup) observedGroups.add((ViewGroup) view);
+        });
     }
 
     private boolean sameBounds(
@@ -485,26 +471,20 @@ final class NowPlayingInjector {
     }
 
     private boolean hasActiveVideoInSubtree(View root) {
-        if (root == null) return false;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            String entry = resourceEntryName(view);
-            String className = view.getClass().getName().toLowerCase(Locale.ROOT);
-            boolean video = "video_surface".equals(entry) || "surface_view".equals(entry)
-                    || view instanceof SurfaceView || view instanceof TextureView
-                    || className.contains("videosurface");
+        return SpotifyViewTree.first(root, view -> {
+            if (!isVideo(view, SpotifyViewTree.resourceEntryName(view))
+                    || view.getVisibility() != View.VISIBLE || view.getAlpha() <= 0.01f
+                    || !view.isShown()) return false;
             Rect visible = new Rect();
-            if (video && view.getVisibility() == View.VISIBLE && view.getAlpha() > 0.01f
-                    && view.isShown() && view.getGlobalVisibleRect(visible)
-                    && visible.width() >= dp(80) && visible.height() >= dp(80)) return true;
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return false;
+            return view.getGlobalVisibleRect(visible)
+                    && visible.width() >= dp(80) && visible.height() >= dp(80);
+        }) != null;
+    }
+
+    private static boolean isVideo(View view, String entry) {
+        return "video_surface".equals(entry) || "surface_view".equals(entry)
+                || view instanceof SurfaceView || view instanceof TextureView
+                || view.getClass().getName().toLowerCase(Locale.ROOT).contains("videosurface");
     }
 
     private static final class ObservedGroup {
@@ -525,31 +505,6 @@ final class NowPlayingInjector {
         float ratio = visible.width() / (float) Math.max(1, visible.height());
         if (ratio < 0.80f || ratio > 1.20f) return false;
         return visible.width() >= view.getWidth() * 0.80f && visible.height() >= view.getHeight() * 0.80f;
-    }
-
-    private List<View> findViewsByResourceEntryName(View root, String entryName) {
-        List<View> matches = new ArrayList<>();
-        if (root == null || isBlank(entryName)) return matches;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            if (entryName.equals(resourceEntryName(view))) matches.add(view);
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return matches;
-    }
-
-    private String resourceEntryName(View view) {
-        if (view == null || view.getId() == View.NO_ID) return "";
-        try {
-            return view.getResources().getResourceEntryName(view.getId());
-        } catch (Throwable ignored) {
-            return "";
-        }
     }
 
     private void cancelRetry(Activity activity) {
@@ -643,7 +598,7 @@ final class NowPlayingInjector {
             if (card == null || card.getWidth() <= 0) return false;
             FrameLayout content = activity.findViewById(android.R.id.content);
             if (content == null) return false;
-            View reference = findViewByResourceEntryName(content, "position_text");
+            View reference = SpotifyViewTree.firstNamed(content, "position_text");
             if (reference == null || reference.getWidth() <= 0) return false;
             int[] cardLocation = new int[2];
             int[] referenceLocation = new int[2];
@@ -661,27 +616,5 @@ final class NowPlayingInjector {
         } catch (Throwable ignored) {
             return true;
         }
-    }
-
-    private View findViewByResourceEntryName(View root, String entryName) {
-        if (root == null || isBlank(entryName)) return null;
-        ArrayDeque<View> queue = new ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            View view = queue.removeFirst();
-            int id = view.getId();
-            if (id != View.NO_ID) {
-                try {
-                    String name = view.getResources().getResourceEntryName(id);
-                    if (entryName.equals(name)) return view;
-                } catch (Throwable ignored) {
-                }
-            }
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) queue.addLast(group.getChildAt(i));
-            }
-        }
-        return null;
     }
 }

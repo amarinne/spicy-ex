@@ -3,8 +3,10 @@ package com.eza.spicyex.lyrics.session;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.SpicyTextDetection;
 import com.eza.spicyex.lyrics.SyllableSegment;
 
 /**
@@ -28,6 +30,7 @@ public final class LegacyDocumentComposer {
     public static LyricsDocument compose(LyricsDocument canonicalDocument, LyricSession session) {
         LyricsDocument projected = LyricsDocument.copyOf(canonicalDocument);
         if (projected == null || session == null) return projected;
+        stripDisallowedProviderTransliteration(projected);
         applyLayer(projected, session, LayerKind.SOUND);
         applyLayer(projected, session, LayerKind.MEANING);
         // An artifact retained across a refresh is still on screen, so it still counts as included
@@ -73,6 +76,33 @@ public final class LegacyDocumentComposer {
             if (applyEntry(target.lines.get(index), state.artifact.entry(rowId), kind)) touched.add(index);
         }
         return touched;
+    }
+
+    private static void stripDisallowedProviderTransliteration(LyricsDocument document) {
+        if (document == null || document.lines == null) return;
+        for (LyricsLine line : document.lines) {
+            if (line == null) continue;
+            if (!SpicyTextDetection.allowsProviderTransliteration(line.text, line.romanizedText)) {
+                line.romanizedText = "";
+            }
+            if (SpicyTextDetection.hasRomanizableScript(line.text) && line.syllables != null) {
+                for (SyllableSegment segment : line.syllables) {
+                    if (segment != null) segment.romanizedText = "";
+                }
+            }
+            if (line.backgroundLines == null) continue;
+            for (BackgroundLine bg : line.backgroundLines) {
+                if (bg == null) continue;
+                if (!SpicyTextDetection.allowsProviderTransliteration(bg.text, bg.romanizedText)) {
+                    bg.romanizedText = "";
+                }
+                if (SpicyTextDetection.hasRomanizableScript(bg.text) && bg.syllables != null) {
+                    for (SyllableSegment segment : bg.syllables) {
+                        if (segment != null) segment.romanizedText = "";
+                    }
+                }
+            }
+        }
     }
 
     private static void applyLayer(LyricsDocument target, LyricSession session, LayerKind kind) {

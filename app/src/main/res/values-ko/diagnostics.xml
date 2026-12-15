@@ -27,8 +27,6 @@
     <string name="diagnostic_capture_failed">캡처를 시작할 수 없었습니다.</string>
     <string name="diagnostic_capture_cancelled">캡처가 취소되었습니다.</string>
     <string name="diagnostic_prepare_failed">보고서를 준비할 수 없었습니다.</string>
-    <string name="diagnostic_retention_notice">현재 곡, 가사 증거, 최근 AI 요청 페이로드를 포함한 보고서 데이터는 수동으로 삭제하거나 수정할 때까지 보관됩니다.</string>
-    <string name="diagnostic_accept_retention">보관 정책을 이해했고 이 보고서를 업로드하겠습니다.</string>
     <string name="diagnostic_data_policy">진단 데이터 정책 ↗</string>
     <string name="diagnostic_accept_policy">정책에 동의합니다.</string>
     <string name="diagnostic_included_json">포함된 JSON</string>
@@ -39,8 +37,6 @@
     <string name="diagnostic_report_id">보고서 ID</string>
     <string name="diagnostic_follow_up_notice">이 보고서 시스템에서는 개발자나 유지 관리자가 답변할 수 없습니다. 후속 연락이 필요하면 GitHub 또는 Telegram 그룹으로 직접 문의해 주세요.</string>
     <string name="diagnostic_clip_label">Spicy EX 보고서 ID</string>
-    <string name="diagnostic_retention_status">보관 기간</string>
-    <string name="diagnostic_retention_indefinite">무기한; 유지보수자가 삭제하거나 수정할 때까지</string>
     <string name="diagnostic_copy_id">ID 복사</string>
     <string name="diagnostic_open_issue">GitHub 이슈 열기</string>
     <string name="diagnostic_view_json">JSON 보기</string>

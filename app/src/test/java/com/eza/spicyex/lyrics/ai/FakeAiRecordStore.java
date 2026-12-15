@@ -20,7 +20,7 @@ public final class FakeAiRecordStore implements AiRecordStore {
     public int releases;
     /** When true, every write is rejected — the store-is-full path. */
     public boolean rejectWrites;
-    public Reservation.Status rejectedReservationStatus;
+    public Reservation.Denied rejection;
     /** Reject this reservation number; zero means never. */
     public int rejectReservationAt;
 
@@ -52,13 +52,11 @@ public final class FakeAiRecordStore implements AiRecordStore {
 
     @Override public Reservation reserve(AiRunConfig config, long maxRecordBytes) {
         reservations++;
-        if (rejectedReservationStatus != null
+        if (rejection != null
                 && (rejectReservationAt == 0 || reservations == rejectReservationAt)) {
-            return Reservation.rejected(rejectedReservationStatus,
-                    rejectedReservationStatus == Reservation.Status.FULL
-                            ? "store-full-bytes" : "storage-unavailable");
+            return rejection;
         }
-        return Reservation.admitted();
+        return new Reservation.Claim("test-token", "test-key");
     }
 
     @Override public void release(AiRunConfig config) {

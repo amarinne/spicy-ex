@@ -100,15 +100,6 @@ public final class PanelDialog {
         return this;
     }
 
-    /** Replaces the visible body while keeping the dialog and its scroll position. */
-    public void replaceBody(java.util.List<? extends View> views) {
-        int y = scroll.getScrollY();
-        body.removeAllViews();
-        for (View view : views) add(view);
-        scroll.post(() -> scroll.scrollTo(0, y));
-        if (isShowing()) applyCardSize();
-    }
-
     /** Disclosure copy for consent and other irreversible choices. */
     public PanelDialog paragraph(String value) {
         TextView view = text(value, 14f, COL_SUMMARY);
@@ -262,25 +253,6 @@ public final class PanelDialog {
         params.leftMargin = dp(4);
         int chevronIndex = Math.max(0, row.getChildCount() - 1);
         row.addView(button, chevronIndex, params);
-        return button;
-    }
-
-    /** End-aligned icon row for edit/save actions that should not become full-width text buttons. */
-    public LinearLayout iconActions() {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        add(row);
-        return row;
-    }
-
-    public View iconAction(LinearLayout row, ActionIconDrawable.Kind icon,
-                           String contentDescription, final Runnable action) {
-        ImageButton button = iconButton(icon, contentDescription, action);
-        button.setPadding(dp(12), dp(12), dp(12), dp(12));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(44), dp(44));
-        params.leftMargin = dp(6);
-        row.addView(button, params);
         return button;
     }
 
@@ -440,6 +412,12 @@ public final class PanelDialog {
 
         public View view() {
             return row;
+        }
+
+        /** Dims and locks the row, like an unavailable {@link OptionRow}. */
+        public void setEnabled(boolean enabled) {
+            row.setEnabled(enabled);
+            row.setAlpha(enabled ? 1f : 0.48f);
         }
 
         private void toggle() {
@@ -732,6 +710,23 @@ public final class PanelDialog {
         TextView button = button(label, false, action);
         root.addView(button, matchWrap(0));
         return button;
+    }
+
+    /** Two side-by-side secondary actions, returned in left-to-right order. */
+    public TextView[] secondaryPair(String leftLabel, final Runnable leftAction,
+                                    String rightLabel, final Runnable rightAction) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView left = button(leftLabel, false, leftAction);
+        TextView right = button(rightLabel, false, rightAction);
+        row.addView(left, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        View spacer = new View(context);
+        row.addView(spacer, new LinearLayout.LayoutParams(dp(8), 1));
+        row.addView(right, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row, matchWrap(0));
+        return new TextView[]{left, right};
     }
 
     public void show() {

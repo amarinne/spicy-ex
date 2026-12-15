@@ -203,7 +203,8 @@ public final class AiMeaningRun {
         args.store = records;
         args.rows = rows;
         args.signal = signal;
-        args.monitor = withPartials(monitor, onPartial, base, config, rows);
+        args.monitor = AiRunMonitor.withPartials(monitor, config, onPartial,
+                record -> artifactOf(base, config, record, rows, true));
         args.allowProviderRequest = canBuy;
         args.explicitRetry = explicitRetry;
         args.replay = replay;
@@ -265,43 +266,6 @@ public final class AiMeaningRun {
      */
     static boolean sameWords(String translation, String source) {
         return com.eza.spicyex.lyrics.SecondaryDisplayText.sameText(translation, source);
-    }
-
-    /**
-     * Wraps {@code monitor} so streamed rows become a provisional artifact. Rows accumulate across
-     * the run's chunks; each delivery carries everything shown so far, so the screen never loses
-     * an earlier line when a later chunk starts.
-     */
-    private static AiRunMonitor withPartials(final AiRunMonitor monitor,
-                                             final java.util.function.Consumer<MeaningArtifact> onPartial,
-                                             final CanonicalBase base, final AiRunConfig config,
-                                             final List<AiLine> rows) {
-        if (monitor == null || onPartial == null) return monitor;
-        final Map<String, String> shown = new LinkedHashMap<>();
-        return new AiRunMonitor() {
-            @Override public void onAttempt(String chunkId, int attempt, String wirePayload) {
-                monitor.onAttempt(chunkId, attempt, wirePayload);
-            }
-
-            @Override public void onReasoning(String chunkId, int attempt, String reasoning) {
-                monitor.onReasoning(chunkId, attempt, reasoning);
-            }
-
-            @Override public void onStreamProgress(String chunkId, int receivedRows, int totalRows) {
-                monitor.onStreamProgress(chunkId, receivedRows, totalRows);
-            }
-
-            @Override public void onPartialRows(String chunkId, List<AiResponseItem> partial) {
-                monitor.onPartialRows(chunkId, partial);
-                for (AiResponseItem item : partial) shown.put(item.id, item.text);
-                AiPaidRecord provisional = AiPaidRecord.begin(config, System.currentTimeMillis());
-                for (Map.Entry<String, String> row : shown.entrySet()) {
-                    provisional.putItem(row.getKey(), row.getValue());
-                }
-                MeaningArtifact artifact = artifactOf(base, config, provisional, rows, true);
-                if (artifact != null) onPartial.accept(artifact);
-            }
-        };
     }
 
     private static String configIdFor(AiSettings settings, String providerVersion,
