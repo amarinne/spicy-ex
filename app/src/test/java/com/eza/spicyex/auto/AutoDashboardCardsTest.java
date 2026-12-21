@@ -22,4 +22,12 @@ public class AutoDashboardCardsTest {
         assertEquals(1, result.size());
         assertSame(other, result.get(0));
     }
+
+    @Test public void onlyListsOfDashboardCardsCountAsCardLists() {
+        assertTrue(AutoDashboardCards.isCardList(Arrays.asList("media", "weather"), String.class));
+        assertFalse(AutoDashboardCards.isCardList(Arrays.asList("media", 7), String.class));
+        assertFalse(AutoDashboardCards.isCardList(Arrays.asList(1, 2), String.class));
+        assertFalse(AutoDashboardCards.isCardList(Collections.emptyList(), String.class));
+        assertFalse(AutoDashboardCards.isCardList(Arrays.asList("media"), null));
+    }
 }

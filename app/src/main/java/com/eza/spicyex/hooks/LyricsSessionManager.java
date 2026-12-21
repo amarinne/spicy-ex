@@ -179,7 +179,7 @@ final class LyricsSessionManager {
     private long automaticAttemptId;
     private boolean replanning;
     /** Spotify native was already asked by this visit's primary fallback walk. */
-    private boolean localTried;
+    private volatile boolean localTried;
     private final java.util.Set<CatalogSource.SourceId> attemptedSources =
             java.util.EnumSet.noneOf(CatalogSource.SourceId.class);
     private int autoAttempts;
@@ -317,8 +317,11 @@ final class LyricsSessionManager {
         }
         adoptTrack(requestedTrack);
         if (document != null) {
-            callback.onSuccess(publishedProjection(document));
-            return () -> {};
+            LyricsDocument projection = publishedProjection(document);
+            if (projection != null) {
+                callback.onSuccess(projection);
+                return () -> {};
+            }
         }
         if ("no_lyrics".equals(status) && canonicalLoadingUri.isEmpty()
                 && !policy.trackUri().equals(loadingUri)
@@ -350,8 +353,8 @@ final class LyricsSessionManager {
                     adoptTrack(current);
                     boolean playing = hook.isPlayerActuallyPlaying();
                     long position = hook.readBestMeasuredProgressMs(current, playing);
-                    notifyState(new Snapshot(current, policy.trackUri(), policy.generation(), status, playing,
-                            position, SystemClock.elapsedRealtime(), hook.readEffectivePlaybackRate(playing)));
+                    notifyState(pollSnapshot(current, playing, position,
+                            hook.readEffectivePlaybackRate(playing)));
                     maybeFetch();
                     if (prefetchDemand != null && playbackState == References.playerStateStrong) {
                         updateUpcoming(playbackState, playing);
@@ -817,17 +820,13 @@ final class LyricsSessionManager {
                     foreground == null, automaticResult(requestedTrack, requestedUri, requestedGeneration, attemptId));
             return;
         }
-        java.util.concurrent.atomic.AtomicInteger remaining =
-                new java.util.concurrent.atomic.AtomicInteger(scope.sources.size());
-        java.util.concurrent.atomic.AtomicBoolean delivered =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
-        NativeSpicyLyricsHook.LyricsResultCallback result =
-                new NativeSpicyLyricsHook.LyricsResultCallback() {
-                    @Override public void onSuccess(LyricsDocument document) {
-                        delivered.set(true);
+        dispatchParallelAutomaticSources(scope.sources,
+                (source, callback) -> fetchCoordinator.fetchCatalogSource(context, requestedTrack,
+                        requestedGeneration, source, false, foreground == null, callback),
+                new ParallelAutomaticSink() {
+                    @Override public void onDocument(LyricsDocument doc) {
                         acceptProviderResult(requestedTrack, requestedUri, requestedGeneration,
-                                document, null, attemptId);
-                        remaining.decrementAndGet();
+                                doc, null, attemptId);
                     }
 
                     @Override public void onStage(String sourceName) {
@@ -835,16 +834,66 @@ final class LyricsSessionManager {
                                 attemptId, sourceName));
                     }
 
-                    @Override public void onError(String error) {
-                        if (remaining.decrementAndGet() == 0 && !delivered.get()) {
-                            handler.post(() -> acceptError(requestedTrack, requestedUri,
-                                    requestedGeneration, error, attemptId));
-                        }
+                    @Override public void onAllFailed(String error) {
+                        handler.post(() -> acceptError(requestedTrack, requestedUri,
+                                requestedGeneration, error, attemptId));
                     }
-                };
-        for (CatalogSource.SourceId source : scope.sources) {
-            fetchCoordinator.fetchCatalogSource(context, requestedTrack, requestedGeneration,
-                    source, false, foreground == null, result);
+                });
+    }
+
+    interface ParallelSourceLauncher {
+        void launch(CatalogSource.SourceId source, NativeSpicyLyricsHook.LyricsResultCallback callback);
+    }
+
+    interface ParallelAutomaticSink {
+        void onDocument(LyricsDocument document);
+        void onStage(String sourceName);
+        void onAllFailed(String error);
+    }
+
+    static void dispatchParallelAutomaticSources(
+            java.util.Collection<CatalogSource.SourceId> sources,
+            ParallelSourceLauncher launcher,
+            ParallelAutomaticSink sink
+    ) {
+        if (sources == null || sources.isEmpty()) {
+            sink.onAllFailed("no sources");
+            return;
+        }
+        java.util.concurrent.atomic.AtomicInteger remaining =
+                new java.util.concurrent.atomic.AtomicInteger(sources.size());
+        java.util.concurrent.atomic.AtomicBoolean delivered =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        for (CatalogSource.SourceId source : sources) {
+            java.util.concurrent.atomic.AtomicBoolean settled =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            NativeSpicyLyricsHook.LyricsResultCallback callback =
+                    new NativeSpicyLyricsHook.LyricsResultCallback() {
+                        @Override public void onSuccess(LyricsDocument document) {
+                            if (document == null || document.lines.isEmpty()) {
+                                onError("empty result");
+                                return;
+                            }
+                            delivered.set(true);
+                            sink.onDocument(document);
+                            if (settled.compareAndSet(false, true)) {
+                                remaining.decrementAndGet();
+                            }
+                        }
+
+                        @Override public void onStage(String sourceName) {
+                            sink.onStage(sourceName);
+                        }
+
+                        @Override public void onError(String error) {
+                            if (settled.compareAndSet(false, true)
+                                    && remaining.decrementAndGet() == 0
+                                    && !delivered.get()) {
+                                sink.onAllFailed(error);
+                            }
+                        }
+                    };
+            launcher.launch(source, callback);
         }
     }
 
@@ -2139,12 +2188,17 @@ final class LyricsSessionManager {
         notifyDocument(snapshot(), processed);
     }
 
+    Snapshot pollSnapshot(SpotifyTrack current, boolean playing, long position, double playbackRate) {
+        return new Snapshot(current, policy.trackUri(), policy.generation(), status, loadingStage,
+                playing, position, snapshotClock.getAsLong(), playbackRate);
+    }
+
     private Snapshot snapshot() {
-        boolean playing = foreground == null && track != null && hook.isPlayerActuallyPlaying();
-        long position = track == null || foreground != null
+        boolean playing = foreground == null && track != null && hook != null && hook.isPlayerActuallyPlaying();
+        long position = track == null || foreground != null || hook == null
                 ? 0L : hook.readBestMeasuredProgressMs(track, playing);
         return new Snapshot(track, policy.trackUri(), policy.generation(), status, loadingStage,
-                playing, position, snapshotClock.getAsLong(), track == null || foreground != null
+                playing, position, snapshotClock.getAsLong(), track == null || foreground != null || hook == null
                         ? 0d : hook.readEffectivePlaybackRate(playing));
     }
 

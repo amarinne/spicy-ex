@@ -1666,7 +1666,10 @@ final class NativeSpicyShellView extends FrameLayout {
     private float pipFrameAccumSec;
 
     private final VsyncFrameScheduler frameScheduler = new VsyncFrameScheduler(deltaTimeSeconds -> {
-        if (!running) return;
+        if (!running) {
+            this.frameScheduler.stop();
+            return;
+        }
         // The share sheet is up: the lyrics hold still under it (see onShareSheet).
         if (lyricsFrozen) return;
         // A PiP window is small and cannot be touched: half the frame rate is not visible there
@@ -1753,7 +1756,7 @@ final class NativeSpicyShellView extends FrameLayout {
         this.settingsDialogController = new LyricsSettingsDialogController(
                 activity, frameScheduler, ambientController, host, this::onSettingsClosed,
                 mode -> enterLayoutEditMode(mode == com.eza.spicyex.settings.panel.SettingsPanel.EDITOR_CARD),
-                this::resyncLyricsTiming, TAG);
+                this::resyncLyricsTiming, () -> running, TAG);
         this.emptyStateController = new LyricsShellEmptyStateController(activity, config, textFactory);
         this.shellLifecycle = new LyricsShellLifecycle(activity, () -> {
             if (consumeShareSheetBack() || consumeLayoutEditorBack()) return;
@@ -1916,10 +1919,6 @@ final class NativeSpicyShellView extends FrameLayout {
         lyricsScroll.setFadingEdgeLength(0);
         lyricsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         lyricsScroll.setVerticalScrollBarEnabled(false);
-        lyricsScroll.getViewTreeObserver().addOnPreDrawListener(() -> {
-            holdScrollAnchor();
-            return true;
-        });
         LyricsTapSeekHandler tapSeekHandler = new LyricsTapSeekHandler(
                 activity,
                 config,
@@ -2139,6 +2138,7 @@ final class NativeSpicyShellView extends FrameLayout {
         applyStatusBarPreference();
         com.eza.spicyex.lyrics.language.LanguageModelPack.setReadyListener(languageModelReadyListener);
         if (!pipPresentation) watchContentScreenTop(true);
+        scrollAnchorPreDraw.register(scrollAnchorListener);
         ambientController.start();
         revealChrome();
         documentGate.start();
@@ -2175,6 +2175,8 @@ final class NativeSpicyShellView extends FrameLayout {
     void stop() {
         dbgEnter("NativeSpicyShellView.stop");
         running = false;
+        settingsDialogController.dismissImmediately();
+        unregisterPreDrawListeners();
         watchContentScreenTop(false);
         setKeepScreenOn(false);
         cancelLoadEntranceAnimation();
@@ -2191,10 +2193,13 @@ final class NativeSpicyShellView extends FrameLayout {
                     layoutEditorHandle.selectedName(),
                     SystemClock.elapsedRealtime());
         }
+        if (layoutEditorHandle != null) {
+            layoutEditorHandle.detachForStop();
+            layoutEditorHandle = null;
+        }
         if (staleLayoutEditor != null && staleLayoutEditor.getParent() instanceof ViewGroup) {
             ((ViewGroup) staleLayoutEditor.getParent()).removeView(staleLayoutEditor);
         }
-        layoutEditorHandle = null;
         // Hand the status bar back only if this screen took it; Spotify's window is otherwise
         // left as it found it.
         if (statusBarHiddenByUs) {
@@ -3610,21 +3615,22 @@ final class NativeSpicyShellView extends FrameLayout {
             clearRowCascade();
             return;
         }
-        lyricsScroll.getViewTreeObserver().addOnPreDrawListener(
-                new android.view.ViewTreeObserver.OnPreDrawListener() {
-                    @Override
-                    public boolean onPreDraw() {
-                        android.view.ViewTreeObserver observer = lyricsScroll.getViewTreeObserver();
-                        if (observer.isAlive()) observer.removeOnPreDrawListener(this);
-                        reflowPending = false;
-                        if (document == before) {
-                            int anchored = anchorScrollToFocus(anchor, focusTopBefore);
-                            applyReflow(origins, shown, focus, anchored);
-                            startReflowTracking(anchor);
-                        }
-                        return true;
-                    }
-                });
+        pendingReflowPreDraw.register(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                pendingReflowPreDraw.unregister();
+                reflowPending = false;
+                if (running && document == before) {
+                    int anchored = anchorScrollToFocus(anchor, focusTopBefore);
+                    applyReflow(origins, shown, focus, anchored);
+                    startReflowTracking(anchor);
+                }
+                return true;
+            }
+        });
+        if (!pendingReflowPreDraw.isRegistered()) {
+            reflowPending = false;
+        }
     }
 
     /**
@@ -3736,17 +3742,150 @@ final class NativeSpicyShellView extends FrameLayout {
                 }
             }
         }
-        if (reflowLayoutListener == null) {
-            reflowLayoutListener = () -> {
-                followReflowLayout();
-                return true;
-            };
-            lyricsScroll.getViewTreeObserver().addOnPreDrawListener(reflowLayoutListener);
+        if (running) {
+            if (reflowLayoutListener == null) {
+                reflowLayoutListener = () -> {
+                    if (!running) {
+                        reflowPreDraw.unregister();
+                        return true;
+                    }
+                    followReflowLayout();
+                    return true;
+                };
+            }
+            reflowPreDraw.register(reflowLayoutListener);
         }
         frameScheduler.requestFrame();
     }
 
     private android.view.ViewTreeObserver.OnPreDrawListener reflowLayoutListener;
+
+    private final PreDrawRegistration scrollAnchorPreDraw =
+            new PreDrawRegistration(this::lyricsScrollObserver);
+    private final PreDrawRegistration pendingReflowPreDraw =
+            new PreDrawRegistration(this::lyricsScrollObserver);
+    private final PreDrawRegistration reflowPreDraw =
+            new PreDrawRegistration(this::lyricsScrollObserver);
+
+    private final android.view.ViewTreeObserver.OnPreDrawListener scrollAnchorListener = () -> {
+        if (!running) {
+            scrollAnchorPreDraw.unregister();
+            return true;
+        }
+        holdScrollAnchor();
+        return true;
+    };
+
+    private PreDrawRegistration.ObserverOps lyricsScrollObserver() {
+        if (lyricsScroll == null) return null;
+        android.view.ViewTreeObserver observer = lyricsScroll.getViewTreeObserver();
+        return observer == null ? null : new LiveViewTreeObserverOps(observer);
+    }
+
+    private void refreshAttachedPreDrawObservers() {
+        if (running && !scrollAnchorPreDraw.isRegistered()) {
+            scrollAnchorPreDraw.register(scrollAnchorListener);
+        } else {
+            scrollAnchorPreDraw.refreshAttachedObserver();
+        }
+        pendingReflowPreDraw.refreshAttachedObserver();
+        reflowPreDraw.refreshAttachedObserver();
+    }
+
+    private void unregisterPreDrawListeners() {
+        scrollAnchorPreDraw.unregister();
+        pendingReflowPreDraw.unregister();
+        reflowPending = false;
+        reflowPreDraw.unregister();
+    }
+
+    private static final class LiveViewTreeObserverOps implements PreDrawRegistration.ObserverOps {
+        private final android.view.ViewTreeObserver observer;
+
+        LiveViewTreeObserverOps(android.view.ViewTreeObserver observer) {
+            this.observer = observer;
+        }
+
+        @Override public boolean isAlive() {
+            return observer.isAlive();
+        }
+
+        @Override public void add(android.view.ViewTreeObserver.OnPreDrawListener listener) {
+            observer.addOnPreDrawListener(listener);
+        }
+
+        @Override public void remove(android.view.ViewTreeObserver.OnPreDrawListener listener) {
+            observer.removeOnPreDrawListener(listener);
+        }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof LiveViewTreeObserverOps
+                    && ((LiveViewTreeObserverOps) other).observer == observer;
+        }
+
+        @Override public int hashCode() {
+            return System.identityHashCode(observer);
+        }
+    }
+
+    /** Tracks one ViewTreeObserver.OnPreDrawListener across floating/window observer merges. */
+    static final class PreDrawRegistration {
+        interface ObserverOps {
+            boolean isAlive();
+            void add(android.view.ViewTreeObserver.OnPreDrawListener listener);
+            void remove(android.view.ViewTreeObserver.OnPreDrawListener listener);
+        }
+
+        private final java.util.function.Supplier<ObserverOps> currentObserver;
+        private android.view.ViewTreeObserver.OnPreDrawListener listener;
+        private ObserverOps registeredObserver;
+
+        PreDrawRegistration(java.util.function.Supplier<ObserverOps> currentObserver) {
+            this.currentObserver = currentObserver;
+        }
+
+        void register(android.view.ViewTreeObserver.OnPreDrawListener newListener) {
+            if (newListener == null) return;
+            if (listener == newListener) {
+                refreshAttachedObserver();
+                return;
+            }
+            unregister();
+            ObserverOps observer = currentObserver.get();
+            if (observer != null && observer.isAlive()) {
+                observer.add(newListener);
+                listener = newListener;
+                registeredObserver = observer;
+            }
+        }
+
+        void refreshAttachedObserver() {
+            if (listener == null) return;
+            ObserverOps live = currentObserver.get();
+            if (live != null && live.isAlive()) {
+                registeredObserver = live;
+            }
+        }
+
+        void unregister() {
+            android.view.ViewTreeObserver.OnPreDrawListener active = listener;
+            ObserverOps saved = registeredObserver;
+            listener = null;
+            registeredObserver = null;
+            if (active == null) return;
+            if (saved != null && saved.isAlive()) {
+                saved.remove(active);
+            }
+            ObserverOps live = currentObserver.get();
+            if (live != null && !live.equals(saved) && live.isAlive()) {
+                live.remove(active);
+            }
+        }
+
+        boolean isRegistered() {
+            return listener != null;
+        }
+    }
 
     /**
      * A rebuilt row rarely lands in one layout pass: spacer heights, wrapping and secondary text
@@ -5151,6 +5290,7 @@ final class NativeSpicyShellView extends FrameLayout {
     // Re-read renderer settings immediately after the in-Spotify panel closes (the periodic poll
     // would also catch them, but this resumes the paused background without delay).
     private void onSettingsClosed() {
+        if (!running) return;
         try {
             applyRenderConfigChanges("settings closed", true);
             ambientController.applySettings(renderConfig.backgroundStyle, renderConfig.darkening);
@@ -5338,7 +5478,7 @@ final class NativeSpicyShellView extends FrameLayout {
             if (!output.isEmpty()) review.paragraph(output);
             appendAttemptMonitor(review, monitor.previousFailure,
                     uiText("lyrics_ai_previous_failed_attempt", "Previous failed attempt"));
-            review.primary(uiText("lyrics_ai_refine_again", "Refine again…"),
+            review.primary(uiText("lyrics_ai_refine_again", "Refine again"),
                     () -> openAiComposer(layer));
             review.secondary(restoreBaselineLabel(layer),
                     () -> host.restoreLyricsLayer(layer));
@@ -5886,7 +6026,14 @@ final class NativeSpicyShellView extends FrameLayout {
     }
 
     @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        refreshAttachedPreDrawObservers();
+    }
+
+    @Override
     protected void onDetachedFromWindow() {
+        unregisterPreDrawListeners();
         toggleSpinnerController.reset();
         super.onDetachedFromWindow();
     }

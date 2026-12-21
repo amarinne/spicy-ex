@@ -109,4 +109,12 @@ public class AutoPrototypePolicyTest {
         assertFalse(AutoPrototypePolicy.sameSession(4, "", 4, ""));
         assertFalse(AutoPrototypePolicy.sameSession(4, null, 4, null));
     }
+
+    @Test public void weatherCardAbsenceTrustsTheDashboardListOverOtherDispatches() {
+        assertFalse(AutoPrototypePolicy.weatherCardAbsent(true, true, false, true));
+        assertFalse(AutoPrototypePolicy.weatherCardAbsent(false, true, true, true));
+        assertTrue(AutoPrototypePolicy.weatherCardAbsent(false, true, false, false));
+        assertTrue(AutoPrototypePolicy.weatherCardAbsent(false, false, false, true));
+        assertFalse(AutoPrototypePolicy.weatherCardAbsent(false, false, false, false));
+    }
 }

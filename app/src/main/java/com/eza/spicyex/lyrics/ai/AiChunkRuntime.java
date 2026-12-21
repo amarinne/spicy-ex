@@ -196,6 +196,14 @@ public final class AiChunkRuntime {
 
                 if (!stillFailed.isEmpty()) {
                     if (record.attempts < AiContract.MAX_ATTEMPTS) {
+                        if (args.signal != null && args.signal.isAborted()) {
+                            AiResponseValidator.RowFailure first = stillFailed.get(0);
+                            record.status = AiChunkRecord.Status.FAILED;
+                            record.failure = new AiChunkFailure(AiFailureReason.PROTOCOL_INVALID, 0,
+                                    first.token + ":" + first.rowId);
+                            return AiChunkExecution.cancelled(record.failure, record,
+                                    accountedTokens, args.signal.reason());
+                        }
                         record.repairs++;
                         TargetedReAsk reAsk = targetedReAsk(args, stillFailed, maxOutputTokens,
                                 accountedTokens, record, acceptedRows, effectiveAddress);
@@ -395,6 +403,15 @@ public final class AiChunkRuntime {
             return new TargetedReAsk(acceptedRows, failed, accountedTokens);
         }
 
+        if (!retry.ok) {
+            // A pre-generation refusal (429/401/402/400/503) bills zero tokens.
+            if (!declinedBeforeGeneration(retry.failure)) {
+                accountedTokens += reservation;
+                estimateUsage(record, estimatedCallInput, maxOutputTokens);
+            }
+            return new TargetedReAsk(acceptedRows, failed, accountedTokens);
+        }
+
         int input = retry.usage.input == null ? estimatedCallInput
                 : retry.usage.input;
         int output = retry.usage.output == null ? maxOutputTokens : retry.usage.output;
@@ -403,8 +420,8 @@ public final class AiChunkRuntime {
         record.outputTokens += output;
         record.usageEstimated |= !retry.usage.isComplete();
 
-        if (!retry.ok || retry.finish != AiFinishReason.STOP) {
-            // The provider refused, truncated, or rate-limited the re-ask. The original rows stay;
+        if (retry.finish != AiFinishReason.STOP) {
+            // The provider refused or truncated the re-ask. The original rows stay;
             // the failed ones fall back rather than turning into a chunk failure now that money
             // has been spent on an answer half-held.
             return new TargetedReAsk(acceptedRows, failed, accountedTokens);

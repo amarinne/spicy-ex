@@ -46,21 +46,34 @@ public final class AIPaidArtifactCache {
     }
 
     private static volatile AIPaidArtifactDatabase database;
+    private static boolean startupReservationsCleared;
 
     private AIPaidArtifactCache() {
     }
 
-    /** Runs the one-time B515 transition without reading a record or starting provider work. */
+    /** Runs the one-time B515 transition and drops dead-process reservations before lanes start. */
     public static boolean prepare(Context context) {
         if (context == null) return false;
         try {
             synchronized (LOCK) {
-                return database(context).ensureV515Migration();
+                AIPaidArtifactDatabase db = database(context);
+                return prepare(db::ensureV515Migration, () -> {
+                    if (!startupReservationsCleared) {
+                        db.clearOrphanedReservations();
+                        startupReservationsCleared = true;
+                    }
+                });
             }
         } catch (Throwable failure) {
             Diagnostics.warn("AIPaidArtifactCache", "prepare", failure);
             return false;
         }
+    }
+
+    static boolean prepare(java.util.function.BooleanSupplier migration, Runnable clearOrphans) {
+        if (!migration.getAsBoolean()) return false;
+        clearOrphans.run();
+        return true;
     }
 
     /** Outcome of a paid write. {@code reason} is identity-safe and never contains lyric text. */

@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Registers renderer-owned mounted views for one syllable/word segment. */
@@ -64,7 +65,7 @@ public final class LyricsSyllableViewState {
         if (segment == null) return;
         SyllableRenderState state = state(segment);
         state.motionView = motionView;
-        state.followerMotionViews = new ArrayList<>();
+        state.followerMotionViews = Collections.emptyList();
         state.containerView = containerView;
         state.motionOwner = motionOwner;
         state.scaleSpring = null;
@@ -228,6 +229,23 @@ public final class LyricsSyllableViewState {
         return params;
     }
 
+    private static final LyricsLineViewState.SpringSpec SPEC_WORD_SCALE_APPLE =
+            new LyricsLineViewState.SpringSpec(0.88f, 0.64f);
+    private static final LyricsLineViewState.SpringSpec SPEC_WORD_DEFAULT =
+            new LyricsLineViewState.SpringSpec(3.5f, 0.65f);
+    private static final LyricsLineViewState.SpringSpec SPEC_WORD_Y_APPLE =
+            new LyricsLineViewState.SpringSpec(1.3f, 0.7f);
+    private static final LyricsLineViewState.SpringSpec SPEC_WORD_GLOW_APPLE =
+            new LyricsLineViewState.SpringSpec(2.4f, 0.65f);
+    private static final LyricsLineViewState.SpringSpec SPEC_WORD_GLOW_DEFAULT =
+            new LyricsLineViewState.SpringSpec(1.18f, 0.56f);
+    private static final LyricsLineViewState.SpringSpec SPEC_LOCAL_SCALE_APPLE =
+            new LyricsLineViewState.SpringSpec(1.15f, 0.8f);
+    private static final LyricsLineViewState.SpringSpec SPEC_LETTER_SCALE_APPLE =
+            new LyricsLineViewState.SpringSpec(0.6f, 0.7f);
+    private static final LyricsLineViewState.SpringSpec SPEC_LETTER_GLOW_DEFAULT =
+            new LyricsLineViewState.SpringSpec(1.0f, 0.5f);
+
     public static float stepWordScale(SyllableSegment segment, float targetScale, float deltaSeconds) {
         return stepWordScale(segment, targetScale, deltaSeconds, false);
     }
@@ -236,9 +254,19 @@ public final class LyricsSyllableViewState {
                                       boolean direct) {
         if (segment == null) return targetScale;
         if (direct) return targetScale;
-        ensureWordScaleSpring(segment, targetScale);
-        state(segment).scaleSpring.setGoal(targetScale);
-        return state(segment).scaleSpring.step(frameDelta(deltaSeconds));
+        SyllableRenderState st = state(segment);
+        Spring spring = st.scaleSpring;
+        if (spring == null) {
+            LyricsLineViewState.FastSpring created = new LyricsLineViewState.FastSpring(targetScale,
+                    st.appleMotion ? SPEC_WORD_SCALE_APPLE : SPEC_WORD_DEFAULT);
+            st.scaleSpring = created;
+            return created.stepTo(targetScale, frameDelta(deltaSeconds));
+        }
+        if (spring instanceof LyricsLineViewState.FastSpring) {
+            return ((LyricsLineViewState.FastSpring) spring).stepTo(targetScale, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetScale);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     public static float directWordScale(float targetScale) {
@@ -257,16 +285,36 @@ public final class LyricsSyllableViewState {
                                   boolean direct) {
         if (segment == null) return targetY;
         if (direct) return targetY;
-        ensureWordYSpring(segment, targetY);
-        state(segment).ySpring.setGoal(targetY);
-        return state(segment).ySpring.step(frameDelta(deltaSeconds));
+        SyllableRenderState st = state(segment);
+        Spring spring = st.ySpring;
+        if (spring == null) {
+            LyricsLineViewState.FastSpring created = new LyricsLineViewState.FastSpring(targetY,
+                    st.appleMotion ? SPEC_WORD_Y_APPLE : SPEC_WORD_DEFAULT);
+            st.ySpring = created;
+            return created.stepTo(targetY, frameDelta(deltaSeconds));
+        }
+        if (spring instanceof LyricsLineViewState.FastSpring) {
+            return ((LyricsLineViewState.FastSpring) spring).stepTo(targetY, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetY);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     public static float stepWordGlow(SyllableSegment segment, float targetGlow, float deltaSeconds) {
         if (segment == null) return targetGlow;
-        ensureWordGlowSpring(segment);
-        state(segment).glowSpring.setGoal(targetGlow);
-        return state(segment).glowSpring.step(frameDelta(deltaSeconds));
+        SyllableRenderState st = state(segment);
+        Spring spring = st.glowSpring;
+        if (spring == null) {
+            LyricsLineViewState.FastSpring created = new LyricsLineViewState.FastSpring(0f,
+                    st.appleMotion ? SPEC_WORD_GLOW_APPLE : SPEC_WORD_GLOW_DEFAULT);
+            st.glowSpring = created;
+            return created.stepTo(targetGlow, frameDelta(deltaSeconds));
+        }
+        if (spring instanceof LyricsLineViewState.FastSpring) {
+            return ((LyricsLineViewState.FastSpring) spring).stepTo(targetGlow, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetGlow);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     public static float stepLocalWordScale(SyllableSegment segment, float targetScale,
@@ -278,9 +326,19 @@ public final class LyricsSyllableViewState {
                                            float deltaSeconds, boolean direct) {
         if (segment == null) return targetScale;
         if (direct) return targetScale;
-        ensureLocalWordScaleSpring(segment, targetScale);
-        state(segment).localScaleSpring.setGoal(targetScale);
-        return state(segment).localScaleSpring.step(frameDelta(deltaSeconds));
+        SyllableRenderState st = state(segment);
+        Spring spring = st.localScaleSpring;
+        if (spring == null) {
+            LyricsLineViewState.FastSpring created = new LyricsLineViewState.FastSpring(targetScale,
+                    st.appleMotion ? SPEC_LOCAL_SCALE_APPLE : SPEC_WORD_DEFAULT);
+            st.localScaleSpring = created;
+            return created.stepTo(targetScale, frameDelta(deltaSeconds));
+        }
+        if (spring instanceof LyricsLineViewState.FastSpring) {
+            return ((LyricsLineViewState.FastSpring) spring).stepTo(targetScale, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetScale);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     public static float stepLocalWordY(SyllableSegment segment, float targetY, float deltaSeconds) {
@@ -291,9 +349,19 @@ public final class LyricsSyllableViewState {
                                        boolean direct) {
         if (segment == null) return targetY;
         if (direct) return targetY;
-        ensureLocalWordYSpring(segment, targetY);
-        state(segment).localYSpring.setGoal(targetY);
-        return state(segment).localYSpring.step(frameDelta(deltaSeconds));
+        SyllableRenderState st = state(segment);
+        Spring spring = st.localYSpring;
+        if (spring == null) {
+            LyricsLineViewState.FastSpring created = new LyricsLineViewState.FastSpring(targetY,
+                    st.appleMotion ? SPEC_WORD_Y_APPLE : SPEC_WORD_DEFAULT);
+            st.localYSpring = created;
+            return created.stepTo(targetY, frameDelta(deltaSeconds));
+        }
+        if (spring instanceof LyricsLineViewState.FastSpring) {
+            return ((LyricsLineViewState.FastSpring) spring).stepTo(targetY, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetY);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     public static void updateTextPivot(SyllableSegment segment, SyllableSegment focusSegment) {
@@ -500,12 +568,14 @@ public final class LyricsSyllableViewState {
     }
 
     public static int letterCount(SyllableSegment segment) {
-        return segment == null || state(segment).letters == null ? 0 : state(segment).letters.size();
+        SyllableRenderState st = existingState(segment);
+        return st == null || st.letters == null ? 0 : st.letters.size();
     }
 
     public static AnimatedLetterState letterAt(SyllableSegment segment, int index) {
-        if (segment == null || state(segment).letters == null || index < 0 || index >= state(segment).letters.size()) return null;
-        return state(segment).letters.get(index);
+        SyllableRenderState st = existingState(segment);
+        if (st == null || st.letters == null || index < 0 || index >= st.letters.size()) return null;
+        return st.letters.get(index);
     }
 
     public static void applyLetterFrame(AnimatedLetterState letter, LyricsAnimationApplier.StyleSink sink,
@@ -571,28 +641,34 @@ public final class LyricsSyllableViewState {
                                          boolean motionEnabled,
                                          boolean liftMotion,
                                          boolean individualWordMotion) {
-        View motion = motionView(segment);
         if (segment == null || sink == null) return;
-        boolean grouped = hasGroupedMotion(segment);
-        float[] scales = resetScales(motionEnabled, liftMotion, individualWordMotion,
-                grouped, letterCount(segment));
-        float wrapperScale = scales[0];
-        float letterScale = scales[2];
+        SyllableRenderState st = existingState(segment);
+        if (st == null) return;
+        View motion = st.motionView == null ? st.view : st.motionView;
+        boolean grouped = st.view != null && st.motionView != null && st.motionView != st.view;
+        int lettersCount = st.letters.size();
+        float inactiveScale = LyricsAnimationApplier.inactiveWordScale(motionEnabled, liftMotion);
+        boolean letterUnits = LyricsAnimationApplier.usesLetterUnitMotion(
+                individualWordMotion, grouped, lettersCount);
+        boolean localGrouped = grouped && individualWordMotion;
+        float wrapperScale = motionEnabled && !localGrouped && !letterUnits ? inactiveScale : 1f;
+        float localScale = motionEnabled && localGrouped ? inactiveScale : 1f;
+        float letterScale = motionEnabled && letterUnits ? inactiveScale : 1f;
         snapWordSprings(segment, wrapperScale, 0f, 0f);
-        snapLocalWordSprings(segment, scales[1], 0f);
-        if (state(segment).motionOwner && motion != null) {
+        snapLocalWordSprings(segment, localScale, 0f);
+        if (st.motionOwner && motion != null) {
             sink.applyScale(motion, wrapperScale, wrapperScale);
             sink.applyTranslationY(motion, 0f);
             sink.applyAlpha(motion, 1.0f);
         }
-        if (grouped && state(segment).view != null) {
-            recordGroupedScaleX(segment, state(segment).view, scales[1]);
-            sink.applyScale(state(segment).view, scales[1], scales[1]);
-            sink.applyTranslationY(state(segment).view, 0f);
-            sink.applyAlpha(state(segment).view, 1f);
+        if (grouped && st.view != null) {
+            recordGroupedScaleX(segment, st.view, localScale);
+            sink.applyScale(st.view, localScale, localScale);
+            sink.applyTranslationY(st.view, 0f);
+            sink.applyAlpha(st.view, 1f);
         }
         applyWordGradient(segment, LyricAnimations.GRADIENT_UNSUNG, 0f);
-        for (AnimatedLetterState letter : state(segment).letters) {
+        for (AnimatedLetterState letter : st.letters) {
             if (letter == null || letter.view == null) continue;
             snapLetterSprings(letter, letterScale, 0f, 0f);
             sink.applyScale(letter.view, letterScale, letterScale);
@@ -641,8 +717,8 @@ public final class LyricsSyllableViewState {
     }
 
     public static boolean isSettled(SyllableSegment segment) {
-        if (segment == null) return true;
-        SyllableRenderState state = state(segment);
+        SyllableRenderState state = existingState(segment);
+        if (state == null) return true;
         if (!springAtRest(state.scaleSpring) || !springAtRest(state.ySpring)
                 || !springAtRest(state.glowSpring) || !springAtRest(state.localScaleSpring)
                 || !springAtRest(state.localYSpring)) return false;
@@ -673,60 +749,29 @@ public final class LyricsSyllableViewState {
         }
     }
 
-    private static void ensureWordScaleSpring(SyllableSegment segment, float initialScale) {
-        if (state(segment).scaleSpring != null) return;
-        state(segment).scaleSpring = state(segment).appleMotion
-                ? new Spring(initialScale, 0.88f, 0.64f)
-                : new Spring(initialScale, 3.5f, 0.65f);
-    }
-
-    private static void ensureWordYSpring(SyllableSegment segment, float initialY) {
-        if (state(segment).ySpring != null) return;
-        state(segment).ySpring = state(segment).appleMotion
-                ? new Spring(initialY, 1.3f, 0.7f)
-                : new Spring(initialY, 3.5f, 0.65f);
-    }
-
-    private static void ensureWordGlowSpring(SyllableSegment segment) {
-        if (state(segment).glowSpring != null) return;
-        state(segment).glowSpring = state(segment).appleMotion
-                ? new Spring(0f, 2.4f, 0.65f)
-                : new Spring(0f, 1.18f, 0.56f);
-    }
-
-    private static void ensureLocalWordScaleSpring(SyllableSegment segment, float initialScale) {
-        if (state(segment).localScaleSpring != null) return;
-        state(segment).localScaleSpring = state(segment).appleMotion
-                ? new Spring(initialScale, 1.15f, 0.8f)
-                : new Spring(initialScale, 3.5f, 0.65f);
-    }
-
-    private static void ensureLocalWordYSpring(SyllableSegment segment, float initialY) {
-        if (state(segment).localYSpring != null) return;
-        state(segment).localYSpring = state(segment).appleMotion
-                ? new Spring(initialY, 1.3f, 0.7f)
-                : new Spring(initialY, 3.5f, 0.65f);
-    }
-
     private static void snapWordSprings(SyllableSegment segment, float scale, float y, float glow) {
-        SyllableRenderState state = state(segment);
-        snapWordMotionSprings(segment, scale, y);
+        SyllableRenderState state = existingState(segment);
+        if (state == null) return;
+        if (state.scaleSpring != null) state.scaleSpring.snap(scale);
+        if (state.ySpring != null) state.ySpring.snap(y);
         if (state.glowSpring != null) state.glowSpring.snap(glow);
     }
 
     private static void snapWordMotionSprings(SyllableSegment segment, float scale, float y) {
-        SyllableRenderState state = state(segment);
+        SyllableRenderState state = existingState(segment);
+        if (state == null) return;
         if (state.scaleSpring != null) state.scaleSpring.snap(scale);
         if (state.ySpring != null) state.ySpring.snap(y);
     }
 
     private static void snapLocalWordSprings(SyllableSegment segment, float scale, float y) {
-        SyllableRenderState state = state(segment);
+        SyllableRenderState state = existingState(segment);
+        if (state == null) return;
         if (state.localScaleSpring != null) state.localScaleSpring.snap(scale);
         if (state.localYSpring != null) state.localYSpring.snap(y);
     }
 
-    private static SyllableRenderState existingState(SyllableSegment segment) {
+    static SyllableRenderState existingState(SyllableSegment segment) {
         if (segment == null) return null;
         Object raw = segment.renderState;
         return raw instanceof SyllableRenderState ? (SyllableRenderState) raw : null;
@@ -741,15 +786,14 @@ public final class LyricsSyllableViewState {
     }
 
     private static View motionView(SyllableSegment segment) {
-        if (segment == null) return null;
-        SyllableRenderState state = state(segment);
+        SyllableRenderState state = existingState(segment);
+        if (state == null) return null;
         return state.motionView == null ? state.view : state.motionView;
     }
 
     private static boolean hasGroupedMotion(SyllableSegment segment) {
-        if (segment == null) return false;
-        SyllableRenderState state = state(segment);
-        return state.view != null && state.motionView != null && state.motionView != state.view;
+        SyllableRenderState state = existingState(segment);
+        return state != null && state.view != null && state.motionView != null && state.motionView != state.view;
     }
 
     private static void resetTransform(View view) {
@@ -761,23 +805,20 @@ public final class LyricsSyllableViewState {
 
     private static void ensureLetterScaleSpring(AnimatedLetterState letter, float initialScale) {
         if (letter.scaleSpring != null) return;
-        letter.scaleSpring = letter.appleMotion
-                ? new Spring(initialScale, 0.6f, 0.7f)
-                : new Spring(initialScale, 3.5f, 0.65f);
+        letter.scaleSpring = new LyricsLineViewState.FastSpring(initialScale,
+                letter.appleMotion ? SPEC_LETTER_SCALE_APPLE : SPEC_WORD_DEFAULT);
     }
 
     private static void ensureLetterYSpring(AnimatedLetterState letter, float initialY) {
         if (letter.ySpring != null) return;
-        letter.ySpring = letter.appleMotion
-                ? new Spring(initialY, 1.3f, 0.7f)
-                : new Spring(initialY, 3.5f, 0.65f);
+        letter.ySpring = new LyricsLineViewState.FastSpring(initialY,
+                letter.appleMotion ? SPEC_WORD_Y_APPLE : SPEC_WORD_DEFAULT);
     }
 
     private static void ensureLetterGlowSpring(AnimatedLetterState letter) {
         if (letter.glowSpring != null) return;
-        letter.glowSpring = letter.appleMotion
-                ? new Spring(0f, 2.4f, 0.65f)
-                : new Spring(0f, 1f, 0.5f);
+        letter.glowSpring = new LyricsLineViewState.FastSpring(0f,
+                letter.appleMotion ? SPEC_WORD_GLOW_APPLE : SPEC_LETTER_GLOW_DEFAULT);
     }
 
     private static void snapLetterSprings(AnimatedLetterState letter,

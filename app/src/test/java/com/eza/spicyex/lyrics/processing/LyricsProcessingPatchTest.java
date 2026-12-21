@@ -2,12 +2,17 @@ package com.eza.spicyex.lyrics.processing;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.SyllableSegment;
+import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+import java.util.Collections;
 
 public class LyricsProcessingPatchTest {
 
@@ -77,6 +82,37 @@ public class LyricsProcessingPatchTest {
         patch.applyTo(doc);
 
         assertEquals("old", doc.lines.get(0).romanizedText);
+    }
+
+    @Test
+    public void soundLineClearsExistingRenderPlanWhenClearedAndMarksLocalLineFallbackAsLocal() {
+        LyricsLine existing = line("안녕하세요", "", "");
+        existing.readingRenderPlan = ReadingPlanFactory.lineFallback(existing, "annyeonghaseyo", "local");
+        existing.japaneseReading = new JapaneseReading("안녕하세요", "annyeonghaseyo", Collections.emptyList());
+        LyricsDocument doc = document(existing);
+
+        LyricsLine cleared = line("안녕하세요", "", "");
+        cleared.readingRenderPlan = null;
+        cleared.japaneseReading = null;
+        LyricsProcessingPatch clearPatch = new LyricsProcessingPatch();
+        clearPatch.addLinePatch(LyricsProcessingPatch.soundLine(0, cleared));
+        clearPatch.applyTo(doc);
+
+        assertNull("cleared soundLine must clear stale readingRenderPlan",
+                doc.lines.get(0).readingRenderPlan);
+        assertNull("cleared soundLine must clear stale japaneseReading",
+                doc.lines.get(0).japaneseReading);
+        assertEquals("", doc.lines.get(0).romanizedText);
+
+        LyricsLine localLine = line("привет", "privet", "");
+        LyricsProcessingPatch localPatch = new LyricsProcessingPatch();
+        localPatch.addLinePatch(LyricsProcessingPatch.soundLine(0, localLine));
+        localPatch.applyTo(doc);
+
+        assertNotNull(doc.lines.get(0).readingRenderPlan);
+        assertEquals("local fallback plan must carry local-line-fallback provenance, not line-fallback",
+                "local-line-fallback",
+                doc.lines.get(0).readingRenderPlan.readingUnits.get(0).logicalGroupId);
     }
 
     private static LyricsDocument document(LyricsLine... lines) {

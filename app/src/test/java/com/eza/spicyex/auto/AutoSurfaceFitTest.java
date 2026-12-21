@@ -58,7 +58,80 @@ public class AutoSurfaceFitTest {
         assertEquals(70, AutoSurfaceFit.largestSize(24, 128, size -> size * 2 + 60 <= 200));
         assertEquals(128, AutoSurfaceFit.largestSize(24, 128, size -> true));
         assertEquals(-1, AutoSurfaceFit.largestSize(24, 128, size -> false));
+        // Recovers from a 1sp non-monotonic hinting dip at mid-range.
+        assertEquals(52, AutoSurfaceFit.largestSize(24, 80, size -> size <= 50 || size == 52));
         assertTrue(AutoSurfaceFit.pages("text", (start, end) -> false).isEmpty());
+    }
+
+    @Test public void geometryAwareBudgetExpandsTallAndSquareCardsWithoutTouchingWeatherOrMeta() {
+        // Tall compact card (screenshot proportions ~496x690 @1x): 5 lines solo, 3 duet, maxSp 72, soft fill 86%, secondary allowed.
+        AutoSurfaceFit.FitBudget tallSolo = AutoSurfaceFit.budget("player", false, 496, 690, 1f, 1f, 544f, false);
+        assertEquals(32, tallSolo.minimumSp);
+        assertEquals(72, tallSolo.maximumSp);
+        assertEquals(5, tallSolo.maxMainLines);
+        assertEquals(Math.round(690 * 0.86f), tallSolo.fitHeightPx);
+        assertEquals(690, tallSolo.hardHeightPx);
+        assertTrue(tallSolo.secondaryAllowed);
+        assertEquals(2, tallSolo.secondaryLineCap);
+        assertEquals(36, tallSolo.secondaryMinMainSp);
+        assertEquals(16, tallSolo.duetGapPx);
+
+        AutoSurfaceFit.FitBudget tallDuet = AutoSurfaceFit.budget("player", false, 496, 690, 1f, 1f, 544f, true);
+        assertEquals(3, tallDuet.maxMainLines);
+        assertFalse(AutoSurfaceFit.duetKeepsSecondary("player"));
+
+        // Square compact card (341x316 @1x): 4 lines solo (avoids premature paging), 32..56sp, no secondary, full height.
+        AutoSurfaceFit.FitBudget square = AutoSurfaceFit.budget("player", false, 341, 316, 1f, 1f, 365f, false);
+        assertEquals(32, square.minimumSp);
+        assertEquals(56, square.maximumSp);
+        assertEquals(4, square.maxMainLines);
+        assertEquals(316, square.fitHeightPx);
+        assertFalse(square.secondaryAllowed);
+
+        // Wide full player (756x396 @1x): 4 lines solo, 3 duet, 24..80sp, secondary allowed.
+        AutoSurfaceFit.FitBudget fullSolo = AutoSurfaceFit.budget("player-full", false, 756, 396, 1f, 1f, 780f, false);
+        assertEquals(24, fullSolo.minimumSp);
+        assertEquals(80, fullSolo.maximumSp);
+        assertEquals(4, fullSolo.maxMainLines);
+        assertTrue(fullSolo.secondaryAllowed);
+        assertTrue(AutoSurfaceFit.duetKeepsSecondary("player-full"));
+        AutoSurfaceFit.FitBudget fullDuet = AutoSurfaceFit.budget("player-full", false, 756, 396, 1f, 1f, 780f, true);
+        assertEquals(3, fullDuet.maxMainLines);
+
+        // Compact metadata strip & frozen Coolwalk weather card keep their exact caps.
+        AutoSurfaceFit.FitBudget meta = AutoSurfaceFit.budget(AutoSurfaceFit.TARGET_PLAYER_META, false, 420, 72, 1f, 1f, 600f, false);
+        assertEquals(24, meta.minimumSp);
+        assertEquals(32, meta.maximumSp);
+        assertEquals(1, meta.maxMainLines);
+        assertEquals(4, meta.duetGapPx);
+        assertTrue(meta.secondaryAllowed);
+
+        AutoSurfaceFit.FitBudget weather = AutoSurfaceFit.budget("weather", false, 320, 480, 1f, 1f, 320f, false);
+        assertEquals(24, weather.minimumSp);
+        assertEquals(28, weather.maximumSp);
+        assertEquals(3, weather.maxMainLines);
+        assertFalse(weather.secondaryAllowed);
+    }
+
+    @Test public void smoothWidthAndSecondaryScalingStayMonotonic() {
+        int prevMax = 0;
+        float prevPlayerSec = 0f, prevFullSec = 0f;
+        for (int w = 200; w <= 800; w += 20) {
+            int max = AutoSurfaceFit.smoothWidthMaximum(w, 1f);
+            assertTrue("smoothWidthMaximum regressed at " + w, max >= prevMax);
+            prevMax = max;
+        }
+        assertEquals(56, AutoSurfaceFit.smoothWidthMaximum(420, 1f));
+        assertEquals(68, AutoSurfaceFit.smoothWidthMaximum(510, 1f));
+        assertEquals(80, AutoSurfaceFit.smoothWidthMaximum(600, 1f));
+        for (int sp = 24; sp <= 80; sp++) {
+            float pSec = AutoSurfaceFit.secondaryTextSp("player", sp);
+            float fSec = AutoSurfaceFit.secondaryTextSp("player-full", sp);
+            assertTrue(pSec >= prevPlayerSec && pSec >= 18f && pSec <= 28f);
+            assertTrue(fSec >= prevFullSec && fSec >= 20f && fSec <= 32f);
+            prevPlayerSec = pSec;
+            prevFullSec = fSec;
+        }
     }
     @Test public void pagesCoverTextWithoutSplittingSurrogateOrCombiningMark() {
         String text = "alpha 🎵 e\u0301 beta 界かな";
@@ -193,12 +266,19 @@ public class AutoSurfaceFitTest {
             else if (types[i] == com.eza.spicyex.lyrics.ai.TranslationConfig.class) {
                 values[i] = com.eza.spicyex.lyrics.ai.TranslationConfig.read(null);
             }
+            else if (types[i] == com.eza.spicyex.lyrics.render.LyricsInk.class) {
+                values[i] = null;
+            }
             else if (types[i].isEnum()) values[i] = enumValue(types[i]);
             else values[i] = "Word lift";
         }
         com.eza.spicyex.lyrics.render.LyricsRenderConfig original =
                 (com.eza.spicyex.lyrics.render.LyricsRenderConfig) constructor.newInstance(values);
         com.eza.spicyex.lyrics.render.LyricsRenderConfig auto = original.forAndroidAuto();
+        assertNull(original.ink);
+        assertEquals(com.eza.spicyex.lyrics.render.LyricsInk.DARK, auto.ink);
+        assertEquals(com.eza.spicyex.lyrics.render.LyricsInk.LIGHT,
+                auto.withInk(com.eza.spicyex.lyrics.render.LyricsInk.LIGHT).ink);
         assertFalse(auto.wordBounceEnabled); assertFalse(auto.appleLift); assertFalse(auto.appleStyle);
         assertFalse(auto.glowBlurEnabled); assertFalse(auto.lineBlurEnabled);
         assertTrue(auto.lineGradientEnabled); assertFalse(auto.lineSyncFillTopDown());

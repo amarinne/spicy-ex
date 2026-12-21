@@ -100,8 +100,7 @@ final class LyricsFetchCoordinator {
         Subscriber subscriber = subscribe(operationKey,
                 CatalogRequestIdentity.upgradeExpected(authorized != null, appleEnabled),
                 foreground, callback);
-        if (subscriber.replay != null) notifySuccess(callback, subscriber.replay);
-        else if (subscriber.replayStage != null) notifyStage(callback, subscriber.replayStage);
+        subscriber.deliverReplay();
         if (subscriber.joined) return;
         InFlightFetch operation = subscriber.operation;
         LyricsRepository repository = repository(operation);
@@ -110,7 +109,7 @@ final class LyricsFetchCoordinator {
         final String requestAccessToken = accessToken;
         int tokenGeneration = authorized == null ? TOKEN_GENERATION_NONE : authorized.generation();
         LyricsRepository.AuthRecovery authRecovery = authRecovery();
-        operation.fetchFuture = NativeRuntime.LYRICS_IO.submit(() -> repository.fetchLyrics(
+        attachFetchFuture(operation, NativeRuntime.LYRICS_IO.submit(() -> repository.fetchLyrics(
                 context,
                 track,
                 generation,
@@ -119,7 +118,7 @@ final class LyricsFetchCoordinator {
                 tokenGeneration,
                 authRecovery,
                 scope,
-                delivery(operation)));
+                delivery(operation))));
     }
 
     /** One strict provider request shared by every picker/surface caller for this track. */
@@ -155,19 +154,18 @@ final class LyricsFetchCoordinator {
             return;
         }
         Subscriber subscriber = subscribe(key, false, foreground, callback);
-        if (subscriber.replay != null) notifySuccess(callback, subscriber.replay);
-        else if (subscriber.replayStage != null) notifyStage(callback, subscriber.replayStage);
+        subscriber.deliverReplay();
         if (subscriber.joined) return;
         final InFlightFetch started = subscriber.operation;
         LyricsRepository repository = repository(started);
         LyricsRepository.ResultCallback resultCallback = delivery(started);
-        started.fetchFuture = NativeRuntime.LYRICS_IO.submit(() -> {
+        attachFetchFuture(started, NativeRuntime.LYRICS_IO.submit(() -> {
                 if (explicitAccessCheck && repositorySource
                         == com.eza.spicyex.lyrics.catalog.LyricsSourcePreferences.Source.SPICY)
                     repository.fetchSpicyOrgAccessCheck(context, track, resultCallback);
                 else repository.fetchSource(context, track, generation, repositorySource,
                         karaokeOriginalLyrics, resultCallback);
-        });
+        }));
     }
 
     private LyricsRepository repository(InFlightFetch operation) {
@@ -191,20 +189,40 @@ final class LyricsFetchCoordinator {
         };
     }
 
+    private void attachFetchFuture(InFlightFetch operation, java.util.concurrent.Future<?> future) {
+        boolean cancelNow;
+        synchronized (inFlightLock) {
+            if (inFlight.get(operation.key) != operation) {
+                cancelNow = true;
+            } else {
+                operation.fetchFuture = future;
+                cancelNow = false;
+            }
+        }
+        if (cancelNow && future != null) {
+            future.cancel(false);
+        }
+    }
+
     /** Registers a subscriber, replaying the last result when the operation already finished. */
-    private Subscriber subscribe(String key, boolean upgradeExpected, boolean foreground,
-                                 NativeSpicyLyricsHook.LyricsResultCallback callback) {
+    Subscriber subscribe(String key, boolean upgradeExpected, boolean foreground,
+                         NativeSpicyLyricsHook.LyricsResultCallback callback) {
         InFlightFetch operation;
-        LyricsDocument replay = null;
-        String replayStage = null;
+        OrderedSubscriber orderedReplay = null;
         boolean joined = false;
         synchronized (inFlightLock) {
             operation = inFlight.get(key);
             if (operation != null) {
                 joined = true;
-                operation.callbacks.add(callback);
-                if (operation.latest != null) replay = LyricsDocument.copyOf(operation.latest);
-                else replayStage = operation.latestStage;
+                LyricsDocument replay = operation.latest != null
+                        ? LyricsDocument.copyOf(operation.latest) : null;
+                String replayStage = replay == null ? operation.latestStage : null;
+                if (replay != null || replayStage != null) {
+                    orderedReplay = new OrderedSubscriber(callback, replay, replayStage);
+                    operation.callbacks.add(orderedReplay);
+                } else {
+                    operation.callbacks.add(callback);
+                }
             } else {
                 operation = new InFlightFetch(key, upgradeExpected);
                 operation.callbacks.add(callback);
@@ -212,20 +230,150 @@ final class LyricsFetchCoordinator {
             }
             if (foreground) operation.reportDiagnostics = true;
         }
-        return new Subscriber(operation, replay, replayStage, joined);
+        return new Subscriber(operation, orderedReplay, joined);
     }
 
-    private static final class Subscriber {
+    static final class Subscriber {
         final InFlightFetch operation;
-        final LyricsDocument replay;
-        final String replayStage;
+        final OrderedSubscriber orderedReplay;
         final boolean joined;
 
-        Subscriber(InFlightFetch operation, LyricsDocument replay, String replayStage, boolean joined) {
+        Subscriber(InFlightFetch operation, OrderedSubscriber orderedReplay, boolean joined) {
             this.operation = operation;
-            this.replay = replay;
-            this.replayStage = replayStage;
+            this.orderedReplay = orderedReplay;
             this.joined = joined;
+        }
+
+        void deliverReplay() {
+            if (orderedReplay != null) {
+                orderedReplay.drain();
+            }
+        }
+    }
+
+    /**
+     * Serializes a joined subscriber's initial replay against live events from LYRICS_IO so a
+     * stale cache preview or stage can never be delivered after an upgraded document or error.
+     */
+    static final class OrderedSubscriber implements NativeSpicyLyricsHook.LyricsResultCallback {
+        private enum EventKind {
+            REPLAY_SUCCESS,
+            REPLAY_STAGE,
+            LIVE_SUCCESS,
+            LIVE_STAGE,
+            LIVE_ERROR
+        }
+
+        private static final class Event {
+            final EventKind kind;
+            final LyricsDocument document;
+            final String text;
+
+            Event(EventKind kind, LyricsDocument document, String text) {
+                this.kind = kind;
+                this.document = document;
+                this.text = text;
+            }
+        }
+
+        private final NativeSpicyLyricsHook.LyricsResultCallback delegate;
+        private final java.util.ArrayDeque<Event> queue = new java.util.ArrayDeque<>();
+        private boolean delivering;
+        private boolean terminalDelivered;
+
+        OrderedSubscriber(NativeSpicyLyricsHook.LyricsResultCallback delegate,
+                          LyricsDocument replay, String replayStage) {
+            this.delegate = delegate;
+            if (replay != null) {
+                queue.addLast(new Event(EventKind.REPLAY_SUCCESS, replay, null));
+            } else if (replayStage != null) {
+                queue.addLast(new Event(EventKind.REPLAY_STAGE, null, replayStage));
+            }
+        }
+
+        @Override public void onSuccess(LyricsDocument document) {
+            synchronized (queue) {
+                if (terminalDelivered) return;
+                dropUndeliveredReplays();
+                queue.addLast(new Event(EventKind.LIVE_SUCCESS, document, null));
+            }
+            drain();
+        }
+
+        @Override public void onStage(String sourceName) {
+            synchronized (queue) {
+                if (terminalDelivered) return;
+                dropUndeliveredReplayStages();
+                queue.addLast(new Event(EventKind.LIVE_STAGE, null, sourceName));
+            }
+            drain();
+        }
+
+        @Override public void onError(String error) {
+            synchronized (queue) {
+                if (terminalDelivered) return;
+                dropUndeliveredReplays();
+                queue.addLast(new Event(EventKind.LIVE_ERROR, null, error));
+            }
+            drain();
+        }
+
+        private void dropUndeliveredReplays() {
+            queue.removeIf(event -> event.kind == EventKind.REPLAY_SUCCESS
+                    || event.kind == EventKind.REPLAY_STAGE);
+        }
+
+        private void dropUndeliveredReplayStages() {
+            queue.removeIf(event -> event.kind == EventKind.REPLAY_STAGE);
+        }
+
+        void drain() {
+            synchronized (queue) {
+                if (delivering) return;
+                delivering = true;
+            }
+            boolean finishedCleanly = false;
+            try {
+                while (true) {
+                    Event next;
+                    synchronized (queue) {
+                        if (terminalDelivered) {
+                            queue.clear();
+                            delivering = false;
+                            finishedCleanly = true;
+                            return;
+                        }
+                        next = queue.pollFirst();
+                        if (next == null) {
+                            delivering = false;
+                            finishedCleanly = true;
+                            return;
+                        }
+                        if (next.kind == EventKind.LIVE_ERROR) {
+                            terminalDelivered = true;
+                        }
+                    }
+                    switch (next.kind) {
+                        case REPLAY_SUCCESS:
+                        case LIVE_SUCCESS:
+                            notifySuccess(delegate, next.document);
+                            break;
+                        case REPLAY_STAGE:
+                        case LIVE_STAGE:
+                            notifyStage(delegate, next.text);
+                            break;
+                        case LIVE_ERROR:
+                            notifyError(delegate, next.text);
+                            break;
+                    }
+                }
+            } finally {
+                if (!finishedCleanly) {
+                    synchronized (queue) {
+                        delivering = false;
+                    }
+                }
+            }
         }
     }
 
@@ -416,7 +564,7 @@ final class LyricsFetchCoordinator {
         String latestStage;
         boolean latestWasBaseline;
         ScheduledFuture<?> expiry;
-        java.util.concurrent.Future<?> fetchFuture;
+        volatile java.util.concurrent.Future<?> fetchFuture;
 
         InFlightFetch(String key, boolean networkUpgradeExpected) {
             this.key = key;

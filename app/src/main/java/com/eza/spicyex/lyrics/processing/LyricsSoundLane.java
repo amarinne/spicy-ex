@@ -122,7 +122,9 @@ public final class LyricsSoundLane {
         List<Integer> localWork = new ArrayList<>();
         List<Integer> networkWork = new ArrayList<>();
         if (wanted) {
-            for (int i = 0; i < workerSnapshot.lines.size(); i++) {
+            String chineseMode = opts.chineseMode
+                    + (opts.chineseOutputStyle == com.eza.spicyex.lyrics.language.ChineseOutputStyle.EZA ? "-eza" : "");
+            for (int i = 0, n = workerSnapshot.lines.size(); i < n; i++) {
                 LyricsLine line = workerSnapshot.lines.get(i);
                 if (line == null || isBlank(line.text) || line.interlude) continue;
                 // An Off row is withheld from every Sound tier: the local engine would
@@ -131,18 +133,12 @@ public final class LyricsSoundLane {
                 if (SoundWithholdPolicy.withholdRow(opts, line.text, line.detection,
                         workerSnapshot.language)) continue;
                 if (LyricsLocalRomanizer.shouldLocalRomanize(
-                        showRomanization, opts.chineseMode
-                                + (opts.chineseOutputStyle == com.eza.spicyex.lyrics.language.ChineseOutputStyle.EZA ? "-eza" : ""),
-                        workerSnapshot, line, fullText)) {
+                        showRomanization, chineseMode, workerSnapshot, line, fullText)) {
                     localWork.add(i);
                 }
-            }
-            for (int i = 0; i < workerSnapshot.lines.size(); i++) {
-                LyricsLine line = workerSnapshot.lines.get(i);
-                if (line == null || isBlank(line.text) || line.interlude) continue;
-                if (SoundWithholdPolicy.withholdRow(opts, line.text, line.detection,
-                        workerSnapshot.language)) continue;
-                if (LyricsLocalRomanizer.shouldGoogleRomanize(showRomanization, line)) networkWork.add(i);
+                if (LyricsLocalRomanizer.shouldGoogleRomanize(showRomanization, line)) {
+                    networkWork.add(i);
+                }
             }
         }
 
@@ -410,6 +406,7 @@ public final class LyricsSoundLane {
                         LyricsSecondaryProcessor.Callback callback, List<SoundEntry> entries,
                         int changed, long startedAtMs, boolean explicitAiRequest,
                         Set<String> requiredRowIds, RomanizationOptions opts) {
+        if (!run.isNewest()) return;
         LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.SOUND_PROCESSED);
         LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.SOUND_PROCESSING,
                 clock.getAsLong() - startedAtMs);
@@ -449,6 +446,7 @@ public final class LyricsSoundLane {
                                 final LyricsSecondaryProcessor.CurrentGuard currentGuard,
                                 final LyricsSecondaryProcessor.Callback callback,
                                 final Set<String> requiredRowIds, final RomanizationOptions opts) {
+        if (!run.isNewest()) return;
         final String orthography = AiContract.ORTHOGRAPHY_LATIN;
         // Use the same coverage policy before creating a paid-attempt state or scheduling AI.
         if (!AiRows.hasWork(AiRows.forSound(run.base, snapshot, baseline, orthography,
@@ -460,11 +458,16 @@ public final class LyricsSoundLane {
         }
         final DerivedLaneRuntime.AiAttempt attempt =
                 runtime.beginAiAttempt(run, settings.providerId(), allowProviderRequest);
-        aiExecutor.execute(() -> {
-            AiSoundRun.Result result;
-            LayerFailure aiFailure = LayerFailure.NONE;
-            try {
-                if (!run.accepts(currentGuard, id, generation, snapshot)) return;
+        if (attempt.signal.isAborted()) return;
+        try {
+            aiExecutor.execute(() -> {
+                AiSoundRun.Result result;
+                LayerFailure aiFailure = LayerFailure.NONE;
+                try {
+                    if (!run.accepts(currentGuard, id, generation, snapshot)) {
+                        runtime.cancelAiLiveState(run);
+                        return;
+                    }
                 result = AiSoundRun.run(context, settings, run.base, snapshot, baseline,
                         orthography, settings.soundUsesBaseline(), allowProviderRequest, attempt.signal,
                         attempt.monitor, opts, explicitAiRequest,
@@ -506,7 +509,11 @@ public final class LyricsSoundLane {
             runtime.post(run, id, generation, snapshot, currentGuard,
                     () -> callback.complete(LayerKind.SOUND, composed, LayerFailure.NONE,
                             "AI read " + filled + " lines", filled));
-        });
+            });
+        } catch (RuntimeException notDispatched) {
+            runtime.cancelAiLiveState(run);
+            throw notDispatched;
+        }
     }
 
     private static List<SoundEntry> entriesOf(SoundArtifact artifact) {
@@ -543,6 +550,7 @@ public final class LyricsSoundLane {
             LyricsProcessingPatch patch = new LyricsProcessingPatch();
             try {
                 if (showRomanization) {
+                    LyricsLocalRomanizer.RunCache runCache = new LyricsLocalRomanizer.RunCache();
                     for (int index = 0; index < workerSnapshot.lines.size(); index++) {
                         LyricsLine source = workerSnapshot.lines.get(index);
                         if (source == null || isBlank(source.text) || source.interlude
@@ -552,12 +560,19 @@ public final class LyricsSoundLane {
                                 ? safe(line.readingRenderPlan.joinedDisplayText)
                                 : safe(line.romanizedText);
                         LyricsLocalRomanizer.clearSegmentRomanization(line);
-                        String local = LyricsLocalRomanizer.romanizeLine(opts, workerSnapshot, line, fullText);
-                        if (!isBlank(local) && !local.equals(line.text)
-                                && !SpicyTextDetection.hasRomanizableScript(local)) {
-                            line.romanizedText = line.readingRenderPlan == null ? local : "";
+                        if (SoundWithholdPolicy.withholdRow(opts, line.text, line.detection,
+                                workerSnapshot.language)) {
+                            line.readingRenderPlan = null;
+                            line.romanizedText = "";
+                            line.chineseMode = "";
+                        } else {
+                            String local = LyricsLocalRomanizer.romanizeLine(opts, workerSnapshot, line, fullText, runCache);
+                            if (!isBlank(local) && !local.equals(line.text)
+                                    && !SpicyTextDetection.hasRomanizableScript(local)) {
+                                line.romanizedText = line.readingRenderPlan == null ? local : "";
+                            }
+                            LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, workerSnapshot, line, fullText, runCache);
                         }
-                        LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, workerSnapshot, line, fullText);
                         String after = line.readingRenderPlan != null
                                 ? safe(line.readingRenderPlan.joinedDisplayText)
                                 : safe(line.romanizedText);

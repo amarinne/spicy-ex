@@ -14,4 +14,11 @@ final class AutoDashboardCards {
         for (Object card : cards) if (card != suggestion) filtered.add(card);
         return filtered;
     }
+
+    /** True for a non-empty list whose every element is a dashboard card. */
+    static boolean isCardList(List<?> cards, Class<?> cardType) {
+        if (cards == null || cards.isEmpty() || cardType == null) return false;
+        for (Object card : cards) if (!cardType.isInstance(card)) return false;
+        return true;
+    }
 }

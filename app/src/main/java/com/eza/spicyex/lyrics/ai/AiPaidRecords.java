@@ -15,6 +15,9 @@ public final class AiPaidRecords implements AiRecordStore {
                 Reservation.Claim claim, AIPaidArtifactCache.Read read);
         void release(Reservation.Claim claim);
         void remove(PaidArtifactIdentity identity);
+        default String replay(String layer, String configId, String digest, boolean baseline) {
+            return null;
+        }
     }
 
     private final Storage storage;
@@ -48,6 +51,9 @@ public final class AiPaidRecords implements AiRecordStore {
             public void remove(PaidArtifactIdentity identity) {
                 AIPaidArtifactCache.remove(context, identity);
             }
+            public String replay(String layer, String configId, String digest, boolean baseline) {
+                return AIPaidArtifactCache.replay(context, layer, configId, digest, baseline);
+            }
         });
     }
 
@@ -61,12 +67,25 @@ public final class AiPaidRecords implements AiRecordStore {
     }
 
     @Override public AiPaidRecord readReplay(AiRunConfig config, AiReplayIdentity replay) {
+        if (config == null || replay == null) return null;
         try {
-            return AiPaidRecordCodec.decode(AIPaidArtifactCache.replay(context, config.layer.name(),
+            return AiPaidRecordCodec.decode(storage.replay(config.layer.name(),
                     config.configId, replay.digest, replay.baseline));
         } catch (Throwable failure) {
             storageReadFailed = true;
             Diagnostics.warn("AiPaidRecords", "replay_read", failure);
+            return null;
+        }
+    }
+
+    @Override public AiPaidRecord readLegacyReplay(AiRunConfig legacyConfig,
+                                                   AiReplayIdentity replay) {
+        if (legacyConfig == null || replay == null) return null;
+        try {
+            return AiPaidRecordCodec.decode(storage.replay(legacyConfig.layer.name(),
+                    legacyConfig.configId, replay.digest, replay.baseline));
+        } catch (Throwable failure) {
+            Diagnostics.warn("AiPaidRecords", "legacy_replay_read", failure);
             return null;
         }
     }

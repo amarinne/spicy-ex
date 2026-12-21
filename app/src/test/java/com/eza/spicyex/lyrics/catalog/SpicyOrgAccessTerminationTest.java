@@ -147,4 +147,26 @@ public class SpicyOrgAccessTerminationTest {
             SpicyOrgAccessState.removeListener(broken);
         }
     }
+
+    @Test public void snapshotAndCatalogPolicyReadConsistentOrgAccessState() {
+        FakeAndroidContext context = new FakeAndroidContext();
+        rotate(context);
+        SpicyOrgAccessState.RequestTicket initial = SpicyOrgAccessState.beginRequest(context, false);
+        assertTrue(SpicyOrgAccessState.terminate(context, initial, "key_revoked"));
+
+        SpicyOrgAccessState.Snapshot snap = SpicyOrgAccessState.snapshot(context);
+        assertTrue(snap.terminated);
+        assertFalse(snap.canAcquire);
+        CatalogPolicy policy = CatalogPolicy.read(context);
+        assertEquals(snap.keyEpoch, policy.spicyOrgKeyEpoch);
+        assertEquals(snap.terminated, policy.spicyOrgTerminated);
+        assertEquals(snap.revision, policy.spicyOrgAccessRevision);
+        assertTrue(policy.hasCurrentOrgAccess(context));
+
+        rotate(context);
+        assertFalse(policy.hasCurrentOrgAccess(context));
+        SpicyOrgAccessState.Snapshot rotated = SpicyOrgAccessState.snapshot(context);
+        assertTrue(rotated.terminated);
+        assertTrue(rotated.canAcquire);
+    }
 }

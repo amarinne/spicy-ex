@@ -94,6 +94,45 @@ public class MandarinReaderTest {
         assertFalse(raws(reader.read("\u90A3\u4E2A")).contains("nei"));
     }
 
+    @Test
+    public void sandhiMatchesAtNonZeroLineOffsetsAfterPunctuationAndLatin() {
+        // 3-syllable third-tone sandhi (展览馆 -> 2 2 3) must not shift after punctuation or Latin.
+        MandarinReadingLine base3 = reader.read("展览馆");
+        MandarinReadingLine punct3 = reader.read("，展览馆");
+        MandarinReadingLine latin3 = reader.read("Oh 展览馆");
+        String base3Eza = MandarinEza.render(base3, true);
+        assertEquals(MandarinSandhi.surface(base3).get(0), MandarinSandhi.surface(punct3).get(1));
+        assertEquals(MandarinSandhi.surface(base3).get(0), MandarinSandhi.surface(latin3).get(2));
+        assertEquals("，" + base3Eza, MandarinEza.render(punct3, true));
+        assertEquals("Oh " + base3Eza, MandarinEza.render(latin3, true));
+
+        // 一 verb-measure sandhi (买一个 -> 3 0 4, 走一趟 -> 3 0 4) must not break after prefix tokens.
+        MandarinReadingLine baseYi = reader.read("买一个");
+        MandarinReadingLine punctYi = reader.read("，买一个");
+        MandarinReadingLine latinYi = reader.read("Oh 走一趟");
+        MandarinReadingLine baseWalk = reader.read("走一趟");
+        assertEquals(MandarinSandhi.surface(baseYi).get(1), MandarinSandhi.surface(punctYi).get(2));
+        assertEquals("，" + MandarinEza.render(baseYi, true), MandarinEza.render(punctYi, true));
+        assertEquals("Oh " + MandarinEza.render(baseWalk, true), MandarinEza.render(latinYi, true));
+    }
+
+    @Test
+    public void alwaysNeutralRequiresEveryCharacterCandidateToBeToneFive() {
+        // 们 has candidates [men5, men2] and 了 has [le5, liao3, liao4]: neither is alwaysNeutral.
+        MandarinSyllable men = reader.read("\u4EEC").tokens().get(0).syllables().get(0);
+        assertTrue(men.neutral());
+        assertFalse(men.alwaysNeutral());
+
+        MandarinSyllable le = reader.read("\u4E86").tokens().get(0).syllables().get(0);
+        assertTrue(le.neutral());
+        assertFalse(le.alwaysNeutral());
+
+        // 亪 only has tone-5 candidate [ye5], so it is alwaysNeutral.
+        MandarinSyllable yeOnly = reader.read("\u4EAA").tokens().get(0).syllables().get(0);
+        assertTrue(yeOnly.neutral());
+        assertTrue(yeOnly.alwaysNeutral());
+    }
+
     private static String raws(MandarinReadingLine line) {
         StringBuilder out = new StringBuilder();
         for (MandarinToken token : line.tokens()) {

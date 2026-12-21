@@ -52,6 +52,9 @@ public final class AndroidAutoResolver {
         public Method dashboardLayout, dashboardCardsRead;
         public Object navigationSuggestionCard;
         Field navigationSuggestionCardField;
+        public Object weatherCard;
+        Field weatherCardField;
+        public Field dashboardCardPayloadField;
         public Method mediaComposeEntry;
         public Method mediaArtwork;
         public Method mediaArtworkContent, mediaArtworkModifier, graphicsLayer;
@@ -92,6 +95,12 @@ public final class AndroidAutoResolver {
         public Class<?> mediaBadgeTextScope;
         public Method fullBadgePainter, fullBadgeDrawable, carIconRead, iconResourceId, iconResourcePackage;
         public Field fullBadgeIcon;
+        // Optional Compose theme readers (isolated: misses never invalidate working AA hooks).
+        public Method coolwalkSchemeReader, coolwalkIsDark;
+        public Method coolwalkSurface, coolwalkOnSurface, coolwalkTextPrimary, coolwalkTextSecondary;
+        public Method templateSchemeReader, templateIsDark;
+        public Method templateSurface, templateOnSurface, templateTextPrimary, templateTextSecondary;
+        public Method colorToArgb;
         /** No field is exposed until its temperature semantics are proven. */
         public final Field temperatureObservable = null;
         public final Map<String, String> diagnostics = new LinkedHashMap<>();
@@ -133,6 +142,7 @@ public final class AndroidAutoResolver {
         family(run, r, "fullBadge", r.fullBadgePainter);
         family(run, r, "explicitBadgeProducer", r.explicitBadgeProducer);
         family(run, r, "expandedMedia", r.metadataApply);
+        family(run, r, "theme", r.coolwalkSchemeReader != null ? r.coolwalkSchemeReader : r.templateSchemeReader);
         return r;
     }
 
@@ -201,6 +211,8 @@ public final class AndroidAutoResolver {
                 catch (Throwable error) { result.diagnostics.put("mediaBadgesUnresolved", error.toString()); }
                 try { expanded(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("expandedMediaUnresolved", error.toString()); }
+                try { theme(dex, loader, result); }
+                catch (Throwable error) { result.diagnostics.put("themeUnresolved", error.toString()); }
             }
         } catch (Throwable error) {
             result.diagnostics.put("resolverUnresolved", error.toString());
@@ -227,7 +239,7 @@ public final class AndroidAutoResolver {
     }
 
     static int mediaContentSlotComposerIndex(int paramCount) {
-        if (paramCount != 21 && paramCount != 22)
+        if (paramCount != 21 && paramCount != 22 && paramCount != 24)
             throw new IllegalArgumentException("Unsupported mediaContentSlot arity: " + paramCount);
         return paramCount - 4;
     }
@@ -244,16 +256,44 @@ public final class AndroidAutoResolver {
 
     static boolean mediaContentSlotHasHorizontalAlignment(int paramCount) {
         mediaContentSlotComposerIndex(paramCount);
-        return paramCount == 22;
+        return paramCount >= 22;
     }
 
     static int mediaTextContainerDefaultMask(Object horizontalAlignment) {
-        return horizontalAlignment != null ? 128 : (128 | 256);
+        return mediaTextContainerDefaultMask(15, horizontalAlignment);
+    }
+
+    static int mediaTextContainerDefaultMask(int paramCount, Object horizontalAlignment) {
+        if (paramCount != 15 && paramCount != 16)
+            throw new IllegalArgumentException("Unsupported mediaTextContainer arity: " + paramCount);
+        int mask = horizontalAlignment != null ? 128 : (128 | 256);
+        return paramCount == 16 ? (mask | 2048) : mask;
+    }
+
+    static Object[] mediaTextContainerArgs(int paramCount, Object textSlot, Object emptySlot,
+            Object interaction, float width, Object fillModifier, Object zeroPadding,
+            Object horizontalAlignment, Object textAlignment, Object composer) {
+        int defaultMask = mediaTextContainerDefaultMask(paramCount, horizontalAlignment);
+        if (paramCount == 15) {
+            return new Object[]{textSlot, emptySlot, interaction, width, fillModifier, true,
+                    zeroPadding, null, horizontalAlignment, false, textAlignment, composer,
+                    0, 0, defaultMask};
+        }
+        if (paramCount == 16) {
+            return new Object[]{textSlot, emptySlot, interaction, width, fillModifier, true,
+                    zeroPadding, null, horizontalAlignment, false, textAlignment, 0f, composer,
+                    0, 0, defaultMask};
+        }
+        throw new IllegalArgumentException("Unsupported mediaTextContainer arity: " + paramCount);
     }
 
     static boolean matchesMediaContentSlotSignature(List<String> types, String entryComposerType) {
-        if (types == null || (types.size() != 21 && types.size() != 22) || entryComposerType == null) return false;
+        if (types == null || (types.size() != 21 && types.size() != 22 && types.size() != 24)
+                || entryComposerType == null) return false;
         int composerIndex = mediaContentSlotComposerIndex(types.size());
+        if (types.size() == 24 && (!"boolean".equals(types.get(18)) || !isReferenceType(types.get(19)))) {
+            return false;
+        }
         return types.get(0).equals(types.get(1)) && types.get(1).equals(types.get(2))
                 && "long".equals(types.get(4)) && "float".equals(types.get(5))
                 && "boolean".equals(types.get(6)) && "boolean".equals(types.get(7))
@@ -373,15 +413,23 @@ public final class AndroidAutoResolver {
     }
 
     static boolean matchesFullMediaArtworkSignature(int modifiers, List<String> params, String returnType,
-                                                    String modelType, String composerType) {
+                                                    String modelType, String modifierType, String composerType) {
         if (!Modifier.isStatic(modifiers) || !"void".equals(returnType)
-                || params == null || modelType == null || composerType == null) {
+                || params == null || modelType == null || modifierType == null || composerType == null
+                || params.size() < 3 || params.size() > 5) {
             return false;
         }
-        boolean arityOk = params.size() == 3 || (params.size() == 4 && "boolean".equals(params.get(1)));
-        return arityOk && isReferenceType(params.get(0)) && !modelType.equals(params.get(0))
-                && composerType.equals(params.get(params.size() - 2))
-                && "int".equals(params.get(params.size() - 1));
+        String artModel = params.get(0);
+        if (!isReferenceType(artModel) || modelType.equals(artModel) || modifierType.equals(artModel)
+                || !composerType.equals(params.get(params.size() - 2))
+                || !"int".equals(params.get(params.size() - 1))) {
+            return false;
+        }
+        int cursor = 1;
+        int end = params.size() - 2;
+        if (cursor < end && "boolean".equals(params.get(cursor))) cursor++;
+        if (cursor < end && modifierType.equals(params.get(cursor))) cursor++;
+        return cursor == end;
     }
 
     static boolean matchesFullMediaProgressSignature(int modifiers, List<String> params, String returnType,
@@ -451,11 +499,13 @@ public final class AndroidAutoResolver {
     private static List<MethodData> findMediaTextContainers(MethodData slot) {
         Map<String, MethodData> containers = new LinkedHashMap<>();
         for (MethodData call : slot.getInvokes()) {
-            if (call.getClassName().equals(slot.getClassName()) && call.getParamCount() == 15
+            int count = call.getParamCount();
+            if (call.getClassName().equals(slot.getClassName()) && (count == 15 || count == 16)
                     && "void".equals(call.getReturnTypeName())
                     && call.getParamTypeNames().get(0).equals(slot.getParamTypeNames().get(0))
                     && call.getParamTypeNames().get(1).equals(slot.getParamTypeNames().get(1))
-                    && call.getParamTypeNames().get(2).equals(slot.getParamTypeNames().get(3))) {
+                    && call.getParamTypeNames().get(2).equals(slot.getParamTypeNames().get(3))
+                    && (count == 15 || "float".equals(call.getParamTypeNames().get(11)))) {
                 containers.put(call.getDescriptor(), call);
             }
         }
@@ -608,6 +658,7 @@ public final class AndroidAutoResolver {
         }
         if (!semanticRenderer) throw new IllegalStateException("Navigation renderer is not a dashboard card");
         List<FieldData> candidates = new ArrayList<>();
+        List<FieldData> weatherCandidates = new ArrayList<>();
         for (UsingFieldData use : dispatcher.getUsingFields()) {
             FieldData field = use.getField();
             if (!use.getUsingType().isRead() || !field.getClassName().equals(field.getTypeName())
@@ -622,18 +673,28 @@ public final class AndroidAutoResolver {
                     if (!shared.getUsingType().isRead() || other.equals(field)
                             || !other.getClassName().equals(other.getTypeName())) continue;
                     for (MethodData otherReader : other.getReaders())
-                        if (otherReader.getDescriptor().equals(dispatcher.getDescriptor()) && !candidates.contains(field)) candidates.add(field);
+                        if (otherReader.getDescriptor().equals(dispatcher.getDescriptor())) {
+                            if (!candidates.contains(field)) candidates.add(field);
+                            if (!weatherCandidates.contains(other)) weatherCandidates.add(other);
+                        }
                 }
             }
         }
         if (candidates.size() != 1) throw new IllegalStateException("Navigation singleton ambiguous: " + candidates.size());
         Map<String, MethodData> listReads = new LinkedHashMap<>();
-        for (MethodData call : layoutBody.getInvokes()) {
-            if (!Modifier.isStatic(call.getModifiers()) || call.getParamCount() != 1
-                    || !"java.util.List".equals(call.getReturnTypeName()) || call.getInvokes().size() != 1) continue;
-            MethodData getter = call.getInvokes().get(0);
-            if (getter.getParamCount() == 0 && "java.lang.Object".equals(getter.getReturnTypeName()))
-                listReads.put(call.getDescriptor(), call);
+        collectDashboardCardsReads(layoutBody, listReads);
+        if (listReads.isEmpty()) {
+            // Gearhead 18.3 reads the card list inside a derivedStateOf lambda built by layoutBody.
+            for (MethodData call : layoutBody.getInvokes()) {
+                if (!call.isConstructor()) continue;
+                ClassData owner = call.getDeclaredClass();
+                if (owner == null) continue;
+                for (MethodData method : owner.getMethods()) {
+                    if ("invoke".equals(method.getMethodName())) {
+                        collectDashboardCardsReads(method, listReads);
+                    }
+                }
+            }
         }
         MethodData read = one("dashboardCardsRead", new ArrayList<>(listReads.values()));
         Field singleton = candidates.get(0).getFieldInstance(loader);
@@ -642,16 +703,56 @@ public final class AndroidAutoResolver {
         singleton.setAccessible(true);
         Object card = singleton.get(null);
         boolean cardPayload = false;
+        Field payloadField = null;
         for (Field field : result.dashboardDispatcher.getParameterTypes()[0].getDeclaredFields())
-            if (!Modifier.isStatic(field.getModifiers()) && card != null && field.getType().isInstance(card)) cardPayload = true;
+            if (!Modifier.isStatic(field.getModifiers()) && card != null && field.getType().isInstance(card)) {
+                cardPayload = true;
+                payloadField = field;
+            }
         if (!cardPayload) throw new IllegalStateException("Navigation singleton is not a dispatcher payload");
         result.dashboardLayout = reflective(layout, loader);
         result.dashboardCardsRead = reflective(read, loader);
         result.navigationSuggestionCardField = singleton;
         result.navigationSuggestionCard = card;
+        if (!weatherCandidates.isEmpty() && payloadField != null) {
+            List<Field> matchedWeatherFields = new ArrayList<>();
+            List<Object> matchedWeatherCards = new ArrayList<>();
+            List<FieldData> matchedWeatherData = new ArrayList<>();
+            for (FieldData candidate : weatherCandidates) {
+                try {
+                    Field wField = candidate.getFieldInstance(loader);
+                    if (!Modifier.isStatic(wField.getModifiers()) || !Modifier.isFinal(wField.getModifiers())) continue;
+                    wField.setAccessible(true);
+                    Object wCard = wField.get(null);
+                    if (wCard != null && payloadField.getType().isInstance(wCard)) {
+                        matchedWeatherFields.add(wField);
+                        matchedWeatherCards.add(wCard);
+                        matchedWeatherData.add(candidate);
+                    }
+                } catch (Throwable ignored) { }
+            }
+            if (matchedWeatherFields.size() == 1) {
+                payloadField.setAccessible(true);
+                result.weatherCardField = matchedWeatherFields.get(0);
+                result.weatherCard = matchedWeatherCards.get(0);
+                result.dashboardCardPayloadField = payloadField;
+                result.diagnostics.put("weatherCard", matchedWeatherData.get(0).getDescriptor());
+            }
+        }
         result.diagnostics.put("dashboardLayout", layout.getDescriptor());
         result.diagnostics.put("dashboardCardsRead", read.getDescriptor());
         result.diagnostics.put("navigationSuggestionCard", candidates.get(0).getDescriptor());
+    }
+
+    private static void collectDashboardCardsReads(MethodData source, Map<String, MethodData> out) {
+        for (MethodData call : source.getInvokes()) {
+            if (!Modifier.isStatic(call.getModifiers()) || call.getParamCount() != 1
+                    || !"java.util.List".equals(call.getReturnTypeName()) || call.getInvokes().size() != 1) continue;
+            MethodData getter = call.getInvokes().get(0);
+            if (getter.getParamCount() == 0 && "java.lang.Object".equals(getter.getReturnTypeName())) {
+                out.put(call.getDescriptor(), call);
+            }
+        }
     }
 
     private static int distinctReaders(FieldData field) {
@@ -1071,7 +1172,7 @@ public final class AndroidAutoResolver {
             }
         }
         List<MethodData> contentMethods = resolveFullMediaContent(dex, ownerClasses, model, modifier, composer);
-        List<MethodData> artworkMethods = resolveFullMediaArtwork(dex, ownerClasses, placeholders, model, composer);
+        List<MethodData> artworkMethods = resolveFullMediaArtwork(dex, ownerClasses, placeholders, model, modifier, composer);
         List<Method> content = new ArrayList<>(), artwork = new ArrayList<>();
         for (MethodData method : contentMethods) content.add(reflective(method, loader));
         for (MethodData method : artworkMethods) artwork.add(reflective(method, loader));
@@ -1116,13 +1217,14 @@ public final class AndroidAutoResolver {
     }
 
     private static List<MethodData> resolveFullMediaArtwork(DexKitBridge dex, Map<String, ClassData> ownerClasses,
-                                                            HashSet<String> placeholders, String model, String composer) {
+                                                            HashSet<String> placeholders, String model,
+                                                            String modifier, String composer) {
         Map<String, MethodData> structural = new LinkedHashMap<>();
         if (!placeholders.isEmpty()) {
             for (ClassData owner : ownerClasses.values()) {
                 for (MethodData method : owner.getMethods()) {
                     if (!matchesFullMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
-                            method.getReturnTypeName(), model, composer)) continue;
+                            method.getReturnTypeName(), model, modifier, composer)) continue;
                     for (MethodData call : method.getInvokes()) {
                         if (placeholders.contains(call.getDescriptor())) {
                             structural.put(method.getDescriptor(), method);
@@ -1145,7 +1247,7 @@ public final class AndroidAutoResolver {
             MethodData method = one("fullArtwork" + key, find(dex, MethodMatcher.create().usingNumbers(key)));
             if (!ownerClasses.containsKey(method.getClassName())
                     || !matchesFullMediaArtworkSignature(method.getModifiers(), method.getParamTypeNames(),
-                            method.getReturnTypeName(), model, composer))
+                            method.getReturnTypeName(), model, modifier, composer))
                 throw new IllegalStateException("Full artwork shape changed");
             legacy.add(method);
         }
@@ -1387,5 +1489,127 @@ public final class AndroidAutoResolver {
         result.mediaPlaybackUpdate = playback;
         result.diagnostics.put("mediaPlaybackUpdate", update.getDescriptor());
         result.diagnostics.put("expandedActivationUnresolved", "Legacy native component not verified on current template");
+    }
+
+    private static void theme(DexKitBridge dex, ClassLoader loader, Results result) {
+        if (result.mediaContentSlot == null) return;
+        String composerType = mediaContentSlotComposerType(result.mediaContentSlot);
+        String colorClass = null;
+        try {
+            MethodData cwToString = one("coolwalkColorScheme", find(dex, MethodMatcher.create()
+                    .usingStrings("CoolwalkColorScheme(primary=").name("toString").paramCount(0)));
+            String cwClass = cwToString.getClassName();
+            MethodData cwIsDark = one("coolwalkIsDark", findInstanceBooleanGetters(cwToString.getDeclaredClass()));
+            List<MethodData> cwReaders = new ArrayList<>();
+            for (MethodData candidate : find(dex, MethodMatcher.create()
+                    .paramTypes(composerType).returnType(cwClass))) {
+                if (Modifier.isStatic(candidate.getModifiers())
+                        && invokesCompositionLocalConsume(candidate, composerType)) {
+                    cwReaders.add(candidate);
+                }
+            }
+            MethodData cwReader = one("coolwalkSchemeReader", cwReaders);
+            result.coolwalkSchemeReader = reflective(cwReader, loader);
+            result.coolwalkIsDark = reflective(cwIsDark, loader);
+            result.diagnostics.put("coolwalkSchemeReader", cwReader.getDescriptor());
+            List<MethodData> getters = longGettersInvokedBy(cwToString, cwClass);
+            if (getters.size() > 30) {
+                result.coolwalkSurface = reflective(getters.get(14), loader);
+                result.coolwalkOnSurface = reflective(getters.get(17), loader);
+                result.coolwalkTextPrimary = reflective(getters.get(29), loader);
+                result.coolwalkTextSecondary = reflective(getters.get(30), loader);
+            }
+            colorClass = findComposeColorClass(cwToString);
+        } catch (Throwable error) {
+            result.diagnostics.put("coolwalkThemeUnresolved", error.toString());
+        }
+        try {
+            MethodData tplToString = one("templateColorScheme", find(dex, MethodMatcher.create()
+                    .usingStrings("TemplateColorScheme(primary=").name("toString").paramCount(0)));
+            String tplClass = tplToString.getClassName();
+            MethodData tplIsDark = one("templateIsDark", findInstanceBooleanGetters(tplToString.getDeclaredClass()));
+            List<MethodData> tplReaders = new ArrayList<>();
+            for (MethodData candidate : find(dex, MethodMatcher.create()
+                    .paramTypes(composerType).returnType(tplClass))) {
+                if (Modifier.isStatic(candidate.getModifiers())
+                        && invokesCompositionLocalConsume(candidate, composerType)) {
+                    tplReaders.add(candidate);
+                }
+            }
+            MethodData tplReader = one("templateSchemeReader", tplReaders);
+            result.templateSchemeReader = reflective(tplReader, loader);
+            result.templateIsDark = reflective(tplIsDark, loader);
+            result.diagnostics.put("templateSchemeReader", tplReader.getDescriptor());
+            List<MethodData> getters = longGettersInvokedBy(tplToString, tplClass);
+            if (getters.size() > 30) {
+                result.templateSurface = reflective(getters.get(14), loader);
+                result.templateOnSurface = reflective(getters.get(17), loader);
+                result.templateTextPrimary = reflective(getters.get(29), loader);
+                result.templateTextSecondary = reflective(getters.get(30), loader);
+            }
+            if (colorClass == null) colorClass = findComposeColorClass(tplToString);
+        } catch (Throwable error) {
+            result.diagnostics.put("templateThemeUnresolved", error.toString());
+        }
+        if (colorClass != null) {
+            try {
+                List<MethodData> converters = new ArrayList<>();
+                for (MethodData candidate : find(dex, MethodMatcher.create()
+                        .paramTypes("long").returnType("int"))) {
+                    if (Modifier.isStatic(candidate.getModifiers()) && invokesOwner(candidate, colorClass)) {
+                        converters.add(candidate);
+                    }
+                }
+                MethodData converter = one("colorToArgb", converters);
+                result.colorToArgb = reflective(converter, loader);
+                result.diagnostics.put("colorToArgb", converter.getDescriptor());
+            } catch (Throwable error) {
+                result.diagnostics.put("colorToArgbUnresolved", error.toString());
+            }
+        }
+    }
+
+    private static List<MethodData> findInstanceBooleanGetters(ClassData owner) {
+        List<MethodData> out = new ArrayList<>();
+        if (owner == null) return out;
+        for (MethodData method : owner.getMethods()) {
+            if (!Modifier.isStatic(method.getModifiers()) && method.getParamCount() == 0
+                    && "boolean".equals(method.getReturnTypeName())) {
+                out.add(method);
+            }
+        }
+        return out;
+    }
+
+    private static boolean invokesCompositionLocalConsume(MethodData method, String composerType) {
+        for (MethodData call : method.getInvokes()) {
+            if (composerType.equals(call.getClassName()) && call.getParamCount() == 1
+                    && "java.lang.Object".equals(call.getReturnTypeName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<MethodData> longGettersInvokedBy(MethodData toStringMethod, String ownerClass) {
+        List<MethodData> out = new ArrayList<>();
+        for (MethodData call : toStringMethod.getInvokes()) {
+            if (ownerClass.equals(call.getClassName()) && !Modifier.isStatic(call.getModifiers())
+                    && call.getParamCount() == 0 && "long".equals(call.getReturnTypeName())) {
+                out.add(call);
+            }
+        }
+        return out;
+    }
+
+    private static String findComposeColorClass(MethodData toStringMethod) {
+        for (MethodData call : toStringMethod.getInvokes()) {
+            if (Modifier.isStatic(call.getModifiers()) && call.getParamCount() == 1
+                    && "long".equals(call.getParamTypeNames().get(0))
+                    && "java.lang.String".equals(call.getReturnTypeName())) {
+                return call.getClassName();
+            }
+        }
+        return null;
     }
 }

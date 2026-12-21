@@ -239,10 +239,12 @@ public final class DiagnosticReportingDialog {
                 text(strings, R.string.diagnostic_cancel_capture, "Cancel capture"), null);
         finishButton.setOnClickListener(v -> {
             try {
-                DiagnosticCaptureStore.FinishedCapture capture = DiagnosticCaptureStore.finish(context);
+                DiagnosticCaptureStore.FinishedCapture capture =
+                        DiagnosticCaptureStore.peekFinished(context);
                 SpicyDiagnosticReportFactory.Draft draft =
                         SpicyDiagnosticReportFactory.createCaptured(context, settings, capture);
                 if (!DiagnosticDraftStore.save(context, draft)) throw new IllegalStateException();
+                DiagnosticCaptureStore.cancel(context);
                 dialog.dismissThen(() -> showPreview(context, settings, strings, draft));
             } catch (Throwable ignoredError) {
                 toast(context, text(strings, R.string.diagnostic_prepare_failed,
@@ -299,12 +301,14 @@ public final class DiagnosticReportingDialog {
         TextView[] secondary = dialog.secondaryPair(
                 text(strings, R.string.diagnostic_close, "Close"), null,
                 text(strings, R.string.diagnostic_discard, "Discard"), () -> DiagnosticDraftStore.clear(context));
-        setButtonEnabled(uploadButton, false);
-        accept.setOnChangeListener(() -> setButtonEnabled(uploadButton, accept.isChecked()));
+        UploadButtonGate uploadGate = new UploadButtonGate();
+        setButtonEnabled(uploadButton, uploadGate.isUploadEnabled());
+        accept.setOnChangeListener(() ->
+                setButtonEnabled(uploadButton, uploadGate.onConsentChanged(accept.isChecked())));
         consent.setOnClickListener(v -> accept.setChecked(!accept.isChecked(), true));
         uploadButton.setOnClickListener(v -> {
-            if (!accept.isChecked()) return;
-            setButtonEnabled(uploadButton, false);
+            if (!uploadGate.tryStartUpload()) return;
+            setButtonEnabled(uploadButton, uploadGate.isUploadEnabled());
             new DiagnosticUploader().upload(BuildConfig.DIAGNOSTIC_INTAKE_URL, draft, result ->
                     MAIN.post(() -> {
                         if (result instanceof DiagnosticUploader.Receipt) {
@@ -312,7 +316,7 @@ public final class DiagnosticReportingDialog {
                             dialog.dismissThen(() -> showReceipt(context, strings, draft,
                                     (DiagnosticUploader.Receipt) result));
                         } else {
-                            setButtonEnabled(uploadButton, true);
+                            setButtonEnabled(uploadButton, uploadGate.onUploadFinished());
                             toast(context, uploadFailure(strings, ((DiagnosticUploader.Failure) result).kind));
                         }
                     }));
@@ -409,8 +413,42 @@ public final class DiagnosticReportingDialog {
                         context, "lsposedModuleLines", preview.lsposedModuleLines),
                 matchWrapWithBottom(context, 10));
         box.addView(diagnosticJsonBlock(
-                context, "runtimeSettings", preview.runtimeSettingsJson), matchWrap());
+                context, "runtimeSettings", preview.runtimeSettingsJson),
+                preview.aiJson.isEmpty() ? matchWrap() : matchWrapWithBottom(context, 10));
+        if (!preview.aiJson.isEmpty()) {
+            box.addView(diagnosticJsonBlock(context, "ai", preview.aiJson), matchWrap());
+        }
         return box;
+    }
+
+    /** Prevents duplicate concurrent uploads and honors current consent when an upload fails. */
+    static final class UploadButtonGate {
+        private boolean accepted;
+        private boolean uploading;
+
+        boolean onConsentChanged(boolean accepted) {
+            this.accepted = accepted;
+            return isUploadEnabled();
+        }
+
+        boolean tryStartUpload() {
+            if (uploading || !accepted) return false;
+            uploading = true;
+            return true;
+        }
+
+        boolean onUploadFinished() {
+            uploading = false;
+            return isUploadEnabled();
+        }
+
+        boolean isUploadEnabled() {
+            return accepted && !uploading;
+        }
+
+        boolean isUploading() {
+            return uploading;
+        }
     }
 
     private static View diagnosticJsonBlock(Context context, String label, String value) {

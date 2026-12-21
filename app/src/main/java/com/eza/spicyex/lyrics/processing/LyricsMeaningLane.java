@@ -237,47 +237,54 @@ public final class LyricsMeaningLane {
         }
 
         final long startedAtMs = clock.getAsLong();
-        laneExecutor.execute(() -> {
-            AtomicInteger changed = new AtomicInteger();
-            Set<Integer> translated = new HashSet<>();
-            GoogleRunStats googleStats = new GoogleRunStats(work == null ? 0 : work.size(), clock.getAsLong());
-            // Collected as the lane works rather than read back off the document. Provider-supplied
-            // translations are deliberately absent: they are canonical source data carried by the
-            // base, not something this layer produced.
-            List<MeaningEntry> entries = new ArrayList<>();
-            try {
-                if (!run.accepts(currentGuard, id, generation, snapshot)) return;
-                List<Integer> retry = translateBatchPass(id, effectiveSourceLang, targetLang,
-                        workerSnapshot, work, entries, translated, changed, true, run.tag, run,
-                        googleStats);
-                if (!retry.isEmpty() && run.accepts(currentGuard, id, generation, snapshot)) {
-                    runtime.post(run, id, generation, snapshot, currentGuard,
-                            () -> callback.progress("Retrying echoed translations... " + retry.size()));
-                    translateBatchPass(id, effectiveSourceLang, targetLang, workerSnapshot, retry,
-                            entries, translated, changed, false, run.tag, run, googleStats);
+        try {
+            laneExecutor.execute(() -> {
+                AtomicInteger changed = new AtomicInteger();
+                Set<Integer> translated = new HashSet<>();
+                GoogleRunStats googleStats = new GoogleRunStats(work == null ? 0 : work.size(), clock.getAsLong());
+                // Collected as the lane works rather than read back off the document. Provider-supplied
+                // translations are deliberately absent: they are canonical source data carried by the
+                // base, not something this layer produced.
+                List<MeaningEntry> entries = new ArrayList<>();
+                try {
+                    if (!run.accepts(currentGuard, id, generation, snapshot)) return;
+                    List<Integer> retry = translateBatchPass(id, effectiveSourceLang, targetLang,
+                            workerSnapshot, work, entries, translated, changed, true, run.tag, run,
+                            googleStats);
+                    if (!retry.isEmpty() && run.accepts(currentGuard, id, generation, snapshot)) {
+                        runtime.post(run, id, generation, snapshot, currentGuard,
+                                () -> callback.progress("Retrying echoed translations... " + retry.size()));
+                        translateBatchPass(id, effectiveSourceLang, targetLang, workerSnapshot, retry,
+                                entries, translated, changed, false, run.tag, run, googleStats);
+                    }
+                    retryMissingRows(id, effectiveSourceLang, targetLang, workerSnapshot, work,
+                            entries, translated, changed, run, googleStats,
+                            () -> run.accepts(currentGuard, id, generation, snapshot));
+                } catch (Throwable t) {
+                    XpLog.log(TAG + " translation pass failed: " + t.getClass().getSimpleName());
+                } finally {
+                    // Release before publishing so a deferred surface re-runs against the fresh cache.
+                    COALESCER.finish(runIdentity);
                 }
-                retryMissingRows(id, effectiveSourceLang, targetLang, workerSnapshot, work,
-                        entries, translated, changed, run, googleStats,
-                        () -> run.accepts(currentGuard, id, generation, snapshot));
-            } catch (Throwable t) {
-                XpLog.log(TAG + " translation pass failed: " + t.getClass().getSimpleName());
-            } finally {
-                // Release before publishing so a deferred surface re-runs against the fresh cache.
-                COALESCER.finish(runIdentity);
-            }
 
-            boolean complete = translated.containsAll(work);
-            logGoogleSettlement(googleStats, translated.size(), complete,
-                    clock.getAsLong() - startedAtMs);
-            int finalChanged = changed.get();
-            LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
-            LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
-                    clock.getAsLong() - startedAtMs);
-            runtime.post(run, id, generation, snapshot, currentGuard,
-                    () -> callback.complete(LayerKind.MEANING, artifactOf(run, entries, complete),
-                            googleStats.failure(),
-                            googleStats.message(finalChanged), finalChanged));
-        });
+                boolean complete = translated.containsAll(work);
+                logGoogleSettlement(googleStats, translated.size(), complete,
+                        clock.getAsLong() - startedAtMs);
+                int finalChanged = changed.get();
+                LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.MEANING_PROCESSED);
+                LyricPipelineMetrics.record(LyricPipelineMetrics.Timing.MEANING_PROCESSING,
+                        clock.getAsLong() - startedAtMs);
+                runtime.post(run, id, generation, snapshot, currentGuard,
+                        () -> callback.complete(LayerKind.MEANING, artifactOf(run, entries, complete),
+                                googleStats.failure(),
+                                googleStats.message(finalChanged), finalChanged));
+            });
+        } catch (RuntimeException notDispatched) {
+            COALESCER.finish(runIdentity);
+            XpLog.log(TAG + " translation not dispatched: "
+                    + notDispatched.getClass().getSimpleName());
+            return false;
+        }
         return true;
     }
 
@@ -339,7 +346,10 @@ public final class LyricsMeaningLane {
                 MeaningArtifact googleBaseline = null;
                 boolean refineGoogle = false;
                 try {
-                    if (!run.accepts(currentGuard, id, generation, snapshot)) return;
+                    if (!run.accepts(currentGuard, id, generation, snapshot)) {
+                        runtime.cancelAiLiveState(run);
+                        return;
+                    }
                     AiSettings settings = runtime.readSettings();
                     // Only Google draft refines. AI-only runs raw by contract; the preview flow
                     // never enters this path.

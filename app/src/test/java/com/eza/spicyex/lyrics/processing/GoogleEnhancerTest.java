@@ -107,6 +107,36 @@ public class GoogleEnhancerTest {
         assertEquals("default", GoogleEnhancer.laneOf(null));
     }
 
+    @Test
+    public void cachedGoogleEnhancementsHitAutoSourceKeyAndSanitizeResults() {
+        com.eza.spicyex.lyrics.LyricsDocument doc = new com.eza.spicyex.lyrics.LyricsDocument();
+        doc.trackId = "track-ja-1";
+        doc.language = "ja";
+        com.eza.spicyex.lyrics.LyricsLine goodLine = new com.eza.spicyex.lyrics.LyricsLine();
+        goodLine.text = "こんにちは";
+        com.eza.spicyex.lyrics.LyricsLine markerLine = new com.eza.spicyex.lyrics.LyricsLine();
+        markerLine.text = "さようなら";
+        doc.lines.add(goodLine);
+        doc.lines.add(markerLine);
+
+        com.eza.spicyex.lyrics.ai.TranslationConfig translation =
+                com.eza.spicyex.lyrics.ai.TranslationConfig.read(null);
+        String sourceLang = doc.language;
+        SpicyProcessing.ProcessingFlags flags = SpicyProcessing.flagsFor(
+                LyricsDocumentProcessor.collectText(doc), sourceLang, translation.target);
+
+        Map<String, String> cache = new java.util.HashMap<>();
+        cache.put(com.eza.spicyex.lyrics.cache.LyricCaches.translationKey(
+                doc.trackId, "auto", translation.target, goodLine.text), "Hello");
+        cache.put(com.eza.spicyex.lyrics.cache.LyricCaches.translationKey(
+                doc.trackId, "auto", translation.target, markerLine.text), "[[SPX_001]] Goodbye");
+
+        LyricsDocumentProcessor.applyCachedGoogleEnhancements(doc, translation, sourceLang, flags, cache::get);
+
+        assertEquals("Hello", goodLine.translatedText);
+        assertTrue("marker residue must be rejected", markerLine.translatedText == null || markerLine.translatedText.isEmpty());
+    }
+
     private static okhttp3.Request tagged(String tag) {
         okhttp3.Request.Builder builder = new okhttp3.Request.Builder().url("https://example.invalid/").get();
         if (tag != null) builder.tag(String.class, tag);

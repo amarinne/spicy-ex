@@ -30,7 +30,7 @@ import java.util.Properties;
  */
 final class AutoSymbolCache {
     // Bump when AndroidAutoResolver matchers or persisted field semantics change.
-    static final int RESOLVER_REVISION = 3;
+    static final int RESOLVER_REVISION = 5;
     private static final String SCHEMA_VERSION = "1";
     private static final String FILE_NAME = "spicy-auto-symbols.properties";
     private static final long MAX_CACHE_BYTES = 256 * 1024;
@@ -126,7 +126,9 @@ final class AutoSymbolCache {
             return false;
         }
         int slotParams = r.mediaContentSlot.getParameterCount();
-        if (slotParams != 21 && slotParams != 22) return false;
+        if (slotParams != 21 && slotParams != 22 && slotParams != 24) return false;
+        int containerParams = r.mediaTextContainer.getParameterCount();
+        if (containerParams != 15 && containerParams != 16) return false;
         if (AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(slotParams)
                 && (r.mediaHorizontalAlignmentField == null || r.mediaHorizontalAlignment == null)) {
             return false;
@@ -147,6 +149,13 @@ final class AutoSymbolCache {
             return false;
         }
         if (!allOrNone(r.metadataApply, r.mediaPlaybackUpdate, r.mediaIdentityWriter, r.mediaIdentity)) return false;
+        // Optional theme and weather-presence groups are independently isolated:
+        // absence never blocks caching, and partial groups are never persisted.
+        if (!allOrNone(r.weatherCardField, r.weatherCard, r.dashboardCardPayloadField)) return false;
+        if (!allOrNone(r.coolwalkSchemeReader, r.coolwalkIsDark)) return false;
+        if (!allOrNone(r.coolwalkSurface, r.coolwalkOnSurface, r.coolwalkTextPrimary, r.coolwalkTextSecondary)) return false;
+        if (!allOrNone(r.templateSchemeReader, r.templateIsDark)) return false;
+        if (!allOrNone(r.templateSurface, r.templateOnSurface, r.templateTextPrimary, r.templateTextSecondary)) return false;
         return true;
     }
 
@@ -176,6 +185,8 @@ final class AutoSymbolCache {
         putMethod(props, "dashboardLayout", r.dashboardLayout);
         putMethod(props, "dashboardCardsRead", r.dashboardCardsRead);
         putField(props, "navigationSuggestionCardField", r.navigationSuggestionCardField);
+        putField(props, "weatherCardField", r.weatherCardField);
+        putField(props, "dashboardCardPayloadField", r.dashboardCardPayloadField);
 
         putMethod(props, "mediaComposeEntry", r.mediaComposeEntry);
         putMethod(props, "mediaArtwork", r.mediaArtwork);
@@ -236,6 +247,20 @@ final class AutoSymbolCache {
         putMethod(props, "iconResourcePackage", r.iconResourcePackage);
         putField(props, "fullBadgeIcon", r.fullBadgeIcon);
 
+        putMethod(props, "coolwalkSchemeReader", r.coolwalkSchemeReader);
+        putMethod(props, "coolwalkIsDark", r.coolwalkIsDark);
+        putMethod(props, "coolwalkSurface", r.coolwalkSurface);
+        putMethod(props, "coolwalkOnSurface", r.coolwalkOnSurface);
+        putMethod(props, "coolwalkTextPrimary", r.coolwalkTextPrimary);
+        putMethod(props, "coolwalkTextSecondary", r.coolwalkTextSecondary);
+        putMethod(props, "templateSchemeReader", r.templateSchemeReader);
+        putMethod(props, "templateIsDark", r.templateIsDark);
+        putMethod(props, "templateSurface", r.templateSurface);
+        putMethod(props, "templateOnSurface", r.templateOnSurface);
+        putMethod(props, "templateTextPrimary", r.templateTextPrimary);
+        putMethod(props, "templateTextSecondary", r.templateTextSecondary);
+        putMethod(props, "colorToArgb", r.colorToArgb);
+
         File temporary = null;
         try {
             File parent = file.getParentFile();
@@ -292,6 +317,24 @@ final class AutoSymbolCache {
                 throw new IllegalStateException("Cached navigation card is not static final");
             }
             r.navigationSuggestionCard = requireNonNull(r.navigationSuggestionCardField.get(null), "navigationSuggestionCard");
+            try {
+                Field wField = readField(props, "weatherCardField", loader, false);
+                Field payloadField = readField(props, "dashboardCardPayloadField", loader, false);
+                if (wField != null && payloadField != null
+                        && Modifier.isStatic(wField.getModifiers())
+                        && Modifier.isFinal(wField.getModifiers())) {
+                    Object wCard = wField.get(null);
+                    if (wCard != null) {
+                        r.weatherCardField = wField;
+                        r.weatherCard = wCard;
+                        r.dashboardCardPayloadField = payloadField;
+                    }
+                }
+            } catch (Throwable ignored) {
+                r.weatherCardField = null;
+                r.weatherCard = null;
+                r.dashboardCardPayloadField = null;
+            }
 
             r.mediaComposeEntry = readMethod(props, "mediaComposeEntry", loader, true);
             r.mediaArtwork = readMethod(props, "mediaArtwork", loader, true);
@@ -361,6 +404,58 @@ final class AutoSymbolCache {
             r.iconResourceId = readMethod(props, "iconResourceId", loader, false);
             r.iconResourcePackage = readMethod(props, "iconResourcePackage", loader, false);
             r.fullBadgeIcon = readField(props, "fullBadgeIcon", loader, false);
+
+            // Optional theme groups fail independently so a drift in theme discovery never
+            // invalidates working Android Auto hooks.
+            try {
+                Method cwReader = readMethod(props, "coolwalkSchemeReader", loader, false);
+                Method cwDark = readMethod(props, "coolwalkIsDark", loader, false);
+                if (cwReader != null && cwDark != null) {
+                    r.coolwalkSchemeReader = cwReader;
+                    r.coolwalkIsDark = cwDark;
+                    Method s = readMethod(props, "coolwalkSurface", loader, false);
+                    Method os = readMethod(props, "coolwalkOnSurface", loader, false);
+                    Method tp = readMethod(props, "coolwalkTextPrimary", loader, false);
+                    Method ts = readMethod(props, "coolwalkTextSecondary", loader, false);
+                    if (s != null && os != null && tp != null && ts != null) {
+                        r.coolwalkSurface = s;
+                        r.coolwalkOnSurface = os;
+                        r.coolwalkTextPrimary = tp;
+                        r.coolwalkTextSecondary = ts;
+                    }
+                }
+            } catch (Throwable ignored) {
+                r.coolwalkSchemeReader = null; r.coolwalkIsDark = null;
+                r.coolwalkSurface = null; r.coolwalkOnSurface = null;
+                r.coolwalkTextPrimary = null; r.coolwalkTextSecondary = null;
+            }
+            try {
+                Method tplReader = readMethod(props, "templateSchemeReader", loader, false);
+                Method tplDark = readMethod(props, "templateIsDark", loader, false);
+                if (tplReader != null && tplDark != null) {
+                    r.templateSchemeReader = tplReader;
+                    r.templateIsDark = tplDark;
+                    Method s = readMethod(props, "templateSurface", loader, false);
+                    Method os = readMethod(props, "templateOnSurface", loader, false);
+                    Method tp = readMethod(props, "templateTextPrimary", loader, false);
+                    Method ts = readMethod(props, "templateTextSecondary", loader, false);
+                    if (s != null && os != null && tp != null && ts != null) {
+                        r.templateSurface = s;
+                        r.templateOnSurface = os;
+                        r.templateTextPrimary = tp;
+                        r.templateTextSecondary = ts;
+                    }
+                }
+            } catch (Throwable ignored) {
+                r.templateSchemeReader = null; r.templateIsDark = null;
+                r.templateSurface = null; r.templateOnSurface = null;
+                r.templateTextPrimary = null; r.templateTextSecondary = null;
+            }
+            try {
+                r.colorToArgb = readMethod(props, "colorToArgb", loader, false);
+            } catch (Throwable ignored) {
+                r.colorToArgb = null;
+            }
 
             if (!isCacheable(r)) throw new IllegalStateException("Cached results failed integrity check");
             r.diagnostics.put("symbolCache", "hit");

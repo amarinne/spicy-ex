@@ -242,6 +242,7 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
             if (isRevoked(db, key, layer, read)) {
                 return AIPaidArtifactCache.Write.rejected("run-revoked");
             }
+            reapStaleReservations(db, System.currentTimeMillis());
             long reserved = matchingReservationBytes(db, key, claim);
             long target = Math.max(value.length, reserved);
             long other = footprintExcluding(db, key);
@@ -267,8 +268,7 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
                 return Reservation.UNAVAILABLE;
             }
             long now = System.currentTimeMillis();
-            db.delete(TABLE_RESERVATIONS, "touched_at_ms < ?",
-                    new String[]{String.valueOf(now - STALE_RESERVATION_MS)});
+            reapStaleReservations(db, now);
             ReservationRow held = reservationForKey(db, key);
             if (held != null && (current == null || !held.token.equals(current.token))) {
                 return Reservation.UNAVAILABLE;
@@ -310,6 +310,31 @@ final class AIPaidArtifactDatabase extends SQLiteOpenHelper {
         } catch (Throwable failure) {
             Diagnostics.warn("AIPaidArtifactDatabase", "release", failure);
         }
+    }
+
+    /** Drops reservations left behind by a dead process before any AI lane starts. */
+    void clearOrphanedReservations() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            int cleared = db.delete(TABLE_RESERVATIONS, null, null);
+            db.setTransactionSuccessful();
+            if (cleared > 0) {
+                Diagnostics.event("AIPaidArtifactDatabase", "cleared_orphaned_reservations",
+                        Diagnostics.context("count", String.valueOf(cleared)));
+            }
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private static void reapStaleReservations(SQLiteDatabase db, long nowMs) {
+        db.delete(TABLE_RESERVATIONS, "touched_at_ms < ?",
+                new String[]{String.valueOf(staleReservationCutoffMs(nowMs))});
+    }
+
+    static long staleReservationCutoffMs(long nowMs) {
+        return nowMs - STALE_RESERVATION_MS;
     }
 
     boolean remove(String key) {

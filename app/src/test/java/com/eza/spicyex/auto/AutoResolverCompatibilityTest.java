@@ -19,25 +19,69 @@ public class AutoResolverCompatibilityTest {
             "com.google.android.apps.auto.components.graphics.icon.GhIcon", "nre", "cjb",
             "float", "boolean", "boolean", "cit", "cio", "bxk", "int", "int", "int");
 
-    @Test public void mediaContentSlotSignatureMatchesPre181And181() {
+    private static final List<String> GEARHEAD_18_3_SLOT = Arrays.asList(
+            "agsp", "agsp", "agsp", "ayb", "long", "float",
+            "boolean", "boolean", "boolean", "boolean",
+            "com.google.android.apps.auto.components.graphics.icon.GhIcon", "otz", "crb",
+            "float", "boolean", "boolean", "cqt", "cqo", "boolean", "dyp", "cfh", "int", "int", "int");
+
+    @Test public void mediaContentSlotSignatureMatchesPre181And181And183() {
         assertTrue(AndroidAutoResolver.matchesMediaContentSlotSignature(PRE_18_1_SLOT, "bxk"));
         assertTrue(AndroidAutoResolver.matchesMediaContentSlotSignature(GEARHEAD_18_1_SLOT, "bxk"));
+        assertTrue(AndroidAutoResolver.matchesMediaContentSlotSignature(GEARHEAD_18_3_SLOT, "cfh"));
         assertFalse(AndroidAutoResolver.matchesMediaContentSlotSignature(GEARHEAD_18_1_SLOT, "other"));
+        assertFalse(AndroidAutoResolver.matchesMediaContentSlotSignature(GEARHEAD_18_3_SLOT, "other"));
         assertFalse(AndroidAutoResolver.matchesMediaContentSlotSignature(GEARHEAD_18_1_SLOT.subList(0, 15), "bxk"));
+        List<String> bad183 = Arrays.asList(
+                "agsp", "agsp", "agsp", "ayb", "long", "float",
+                "boolean", "boolean", "boolean", "boolean",
+                "com.google.android.apps.auto.components.graphics.icon.GhIcon", "otz", "crb",
+                "float", "boolean", "boolean", "cqt", "cqo", "int", "dyp", "cfh", "int", "int", "int");
+        assertFalse(AndroidAutoResolver.matchesMediaContentSlotSignature(bad183, "cfh"));
     }
 
     @Test public void mediaContentSlotComposerIndexAndHorizontalAlignmentTrackArity() {
         assertEquals(17, AndroidAutoResolver.mediaContentSlotComposerIndex(21));
         assertEquals(18, AndroidAutoResolver.mediaContentSlotComposerIndex(22));
+        assertEquals(20, AndroidAutoResolver.mediaContentSlotComposerIndex(24));
         assertFalse(AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(21));
         assertTrue(AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(22));
+        assertTrue(AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(24));
         assertEquals(128 | 256, AndroidAutoResolver.mediaTextContainerDefaultMask(null));
         assertEquals(128, AndroidAutoResolver.mediaTextContainerDefaultMask(new Object()));
+        assertEquals(128 | 256 | 2048, AndroidAutoResolver.mediaTextContainerDefaultMask(16, null));
+        assertEquals(128 | 2048, AndroidAutoResolver.mediaTextContainerDefaultMask(16, new Object()));
+
+        Object textSlot = new Object(), emptySlot = new Object(), interaction = new Object();
+        Object fill = new Object(), padding = new Object(), hAlign = new Object();
+        Object tAlign = new Object(), composer = new Object();
+
+        Object[] args15 = AndroidAutoResolver.mediaTextContainerArgs(
+                15, textSlot, emptySlot, interaction, 320f, fill, padding, hAlign, tAlign, composer);
+        assertEquals(15, args15.length);
+        assertSame(tAlign, args15[10]);
+        assertSame(composer, args15[11]);
+        assertEquals(128, args15[14]);
+
+        Object[] args16 = AndroidAutoResolver.mediaTextContainerArgs(
+                16, textSlot, emptySlot, interaction, 320f, fill, padding, hAlign, tAlign, composer);
+        assertEquals(16, args16.length);
+        assertSame(tAlign, args16[10]);
+        assertEquals(0f, args16[11]);
+        assertSame(composer, args16[12]);
+        assertEquals(0, args16[13]);
+        assertEquals(0, args16[14]);
+        assertEquals(128 | 2048, args16[15]);
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void unsupportedMediaContentSlotArityFailsFast() {
         AndroidAutoResolver.mediaContentSlotComposerIndex(20);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void unsupportedMediaTextContainerArityFailsFast() {
+        AndroidAutoResolver.mediaTextContainerDefaultMask(14, new Object());
     }
 
     @Test public void graphicsLayerSignatureAndArgsSupportPrunedAndFullArities() {
@@ -139,15 +183,24 @@ public class AutoResolverCompatibilityTest {
         assertTrue(AndroidAutoResolver.matchesFullMediaPlaceholderSignature(Modifier.STATIC,
                 Arrays.asList("cjb", "bxk", "int"), "void", "cjb", "bxk"));
 
-        // 3-param (gql.c) and 4-param (gql.g / gqy.e) artwork leaves match; 4-param model layouts do not.
+        // Pre-18.3 (3-param, 4-param with boolean) and 18.3 (4-param with Modifier, 5-param with boolean+Modifier)
+        // artwork leaves match; model layouts and non-Modifier extras do not.
         assertTrue(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
-                Arrays.asList("gem", "bxk", "int"), "void", "gwn", "bxk"));
+                Arrays.asList("gem", "bxk", "int"), "void", "gwn", "cjb", "bxk"));
         assertTrue(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
-                Arrays.asList("gem", "boolean", "bxk", "int"), "void", "gwn", "bxk"));
+                Arrays.asList("gem", "boolean", "bxk", "int"), "void", "gwn", "cjb", "bxk"));
+        assertTrue(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
+                Arrays.asList("gpq", "crb", "cfh", "int"), "void", "hkm", "crb", "cfh"));
+        assertTrue(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
+                Arrays.asList("gpq", "boolean", "crb", "cfh", "int"), "void", "hkm", "crb", "cfh"));
         assertFalse(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
-                Arrays.asList("gwn", "cjb", "bxk", "int"), "void", "gwn", "bxk"));
+                Arrays.asList("gwn", "cjb", "bxk", "int"), "void", "gwn", "cjb", "bxk"));
         assertFalse(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
-                Arrays.asList("gvt", "cjb", "bxk", "int"), "void", "gwn", "bxk"));
+                Arrays.asList("cjb", "cjb", "bxk", "int"), "void", "gwn", "cjb", "bxk"));
+        assertFalse(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
+                Arrays.asList("gvt", "otherRef", "bxk", "int"), "void", "gwn", "cjb", "bxk"));
+        assertFalse(AndroidAutoResolver.matchesFullMediaArtworkSignature(Modifier.STATIC,
+                Arrays.asList("gpq", "crb", "boolean", "cfh", "int"), "void", "hkm", "crb", "cfh"));
     }
 
     @Test public void fullProgressAndFullBadgeSignaturesRejectMismatches() {

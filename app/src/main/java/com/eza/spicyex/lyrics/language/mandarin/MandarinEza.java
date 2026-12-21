@@ -18,37 +18,52 @@ public final class MandarinEza {
 
     /** Layers 2-4 over the line. Call this from a whole-line renderer: layer 3 needs adjacency. */
     public static String render(MandarinReadingLine line, boolean tones) {
-        return render(line, MandarinSandhi.surfaceAndRealize(line), tones);
+        return MandarinSandhi.renderEza(line, tones);
     }
 
     /** Layer 4 only, over an already realized surface. */
     public static String render(MandarinReadingLine line, List<List<String>> surface, boolean tones) {
-        StringBuilder out = new StringBuilder();
+        int tokenCount = line.tokens().size();
+        StringBuilder out = new StringBuilder(Math.max(16, line.text().length() * 4));
         boolean previous = false;
-        for (int index = 0; index < line.tokens().size(); index++) {
+        boolean needNfcCheck = false;
+        for (int index = 0; index < tokenCount; index++) {
             MandarinToken token = line.tokens().get(index);
             if (!"han".equals(token.kind())) {
-                out.append(token.text());
+                String txt = token.text();
+                out.append(txt);
+                if (!needNfcCheck && hasNonAscii(txt)) needNfcCheck = true;
                 previous = false;
                 continue;
             }
             if (previous) out.append(' ');
             previous = true;
             List<String> spoken = surface == null ? null : surface.get(index);
-            for (int at = 0; at < token.syllables().size(); at++) {
+            List<MandarinSyllable> syls = token.syllables();
+            for (int at = 0, sn = syls.size(); at < sn; at++) {
                 if (at > 0) out.append(' ');
-                MandarinSyllable syllable = token.syllables().get(at);
+                MandarinSyllable syllable = syls.get(at);
                 if (syllable.isUnavailable()) {
                     out.append('?');
                     continue;
                 }
-                String canonical = spoken != null && at < spoken.size()
-                        ? spoken.get(at) : syllable.letters() + syllable.digit();
-                out.append(MandarinSpelling.spell(canonical, tones));
+                if (spoken != null && at < spoken.size()) {
+                    out.append(MandarinSpelling.spell(spoken.get(at), tones));
+                } else {
+                    out.append(MandarinSpelling.spell(syllable.letters(), syllable.digit(), tones));
+                }
             }
         }
         String result = out.toString();
+        if (!needNfcCheck) return result;
         return Normalizer.isNormalized(result, Normalizer.Form.NFC)
                 ? result : Normalizer.normalize(result, Normalizer.Form.NFC);
+    }
+
+    static boolean hasNonAscii(String s) {
+        for (int i = 0, n = s.length(); i < n; i++) {
+            if (s.charAt(i) >= 0x80) return true;
+        }
+        return false;
     }
 }

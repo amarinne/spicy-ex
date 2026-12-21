@@ -44,6 +44,29 @@ public class AppliedLine {
     /** Renderer-owned state slots stored directly to avoid WeakHashMap lookups every frame. */
     public transient Object renderState;
     public transient Object animationState;
+    /** Immutable per-line grouping cache rebuilt automatically when inputs change. */
+    public transient volatile Object groupingCache;
+
+    /** Primitive timing-metrics cache stored directly on the line (zero per-line wrapper alloc). */
+    public transient volatile int cachedTimingWordCount = -1;
+    public transient long cachedTimingLineStartMs;
+    public transient long cachedTimingFillEndMs;
+    public transient SyllableSegment cachedTimingFirstWord;
+    public transient SyllableSegment cachedTimingLastWord;
+    public transient long cachedTimingFirstStartMs;
+    public transient long cachedTimingLastEndMs;
+    public transient String cachedTimingLastText;
+    public transient int cachedLastNonBlankWordIndex;
+    public transient long cachedAvgWordDurationMs;
+    public transient boolean cachedDegenerateWordTiming;
+
+    /** Timeline index metadata stamped on row 0 by {@code LyricTimeline.applySyncedRows}. */
+    public transient List<AppliedLine> timelineOwner;
+    public transient int timelineSize;
+    public transient boolean timelineNonOverlapping;
+    public transient boolean timelineSortedByStart;
+    public transient long timelineMaxDurationMs;
+    public transient int timelineLastHit;
 
     /** Memo for {@link #isShortText(int)}: the exact {@code text} instance it was measured from,
      *  so a line whose text is replaced during secondary processing re-measures itself. */

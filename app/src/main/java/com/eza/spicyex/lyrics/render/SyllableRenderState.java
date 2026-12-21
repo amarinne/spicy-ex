@@ -3,6 +3,7 @@ package com.eza.spicyex.lyrics.render;
 import android.view.View;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Renderer-owned mount and animation state for one applied syllable/word. */
@@ -11,7 +12,7 @@ public final class SyllableRenderState {
     public View motionView;
     /** Further views that move with {@link #motionView}: the other line-break units of a
      *  segment that flows across lines. */
-    public List<View> followerMotionViews = new ArrayList<>();
+    public List<View> followerMotionViews = Collections.emptyList();
     public View containerView;
     public boolean motionOwner;
     public SpicyAnimatedTextView textView;
@@ -38,7 +39,7 @@ public final class SyllableRenderState {
     public void clear() {
         view = null;
         motionView = null;
-        followerMotionViews = new ArrayList<>();
+        followerMotionViews = Collections.emptyList();
         containerView = null;
         motionOwner = false;
         textView = null;

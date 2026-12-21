@@ -293,7 +293,7 @@
     <string name="lyrics_ai_retry_warning_title">重试 AI 请求？</string>
     <string name="lyrics_ai_retry_warning">请求失败。仍然重试吗？</string>
     <string name="lyrics_ai_cancel">取消</string>
-    <string name="lyrics_ai_refine_again">再次优化…</string>
+    <string name="lyrics_ai_refine_again">再次优化</string>
     <string name="lyrics_ai_restore_baseline">恢复基线</string>
     <string name="lyrics_ai_restore_google">恢复 Google 翻译</string>
     <string name="lyrics_ai_refined_google">AI 已优化 Google 翻译版本。</string>

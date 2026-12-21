@@ -18,6 +18,13 @@ public class CyrillicRomanizerTest {
     }
 
     @Test
+    public void yePositionalRuleResetsAcrossPunctuationAndHyphens() {
+        assertEquals("net,yesli", SpicyRomanizer.romanizeCyrillic("нет,если"));
+        assertEquals("on(yesli)", SpicyRomanizer.romanizeCyrillic("он(если)"));
+        assertEquals("kak-yeshchyo", SpicyRomanizer.romanizeCyrillic("как-ещё"));
+    }
+
+    @Test
     public void yoAndHardSoftSigns() {
         assertEquals("yo", SpicyRomanizer.romanizeCyrillic("ё"));
         assertEquals("obyekt", SpicyRomanizer.romanizeCyrillic("объект"));

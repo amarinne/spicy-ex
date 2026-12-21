@@ -66,4 +66,36 @@ public class AutoSurfaceReadinessTest {
         assertTrue(surfaces.measured("weather", 408, 300));
         assertTrue(surfaces.allows("weather", "credit"));
     }
+
+    @Test public void geometryLayoutCardAndConnectionChangesRecoverRejectedCompactBox() {
+        AutoSurfaceReadiness surfaces = new AutoSurfaceReadiness();
+        surfaces.geometryChanged("player-meta", "METADATA_SLOT", 101, 420, 196, 1);
+        surfaces.reject("player-meta", "row-a", 420, 56);
+        assertFalse(surfaces.allows("player-meta", "row-a"));
+        assertFalse(surfaces.allows("player-meta", "row-b"));
+
+        // Identical geometry does not loop recovery.
+        assertFalse(surfaces.geometryChanged("player-meta", "METADATA_SLOT", 101, 420, 196, 1));
+        assertFalse(surfaces.allows("player-meta", "row-a"));
+
+        // Expanding the shade (height/width change) recovers immediately.
+        assertTrue(surfaces.geometryChanged("player-meta", "METADATA_SLOT", 101, 600, 196, 1));
+        assertTrue(surfaces.allows("player-meta", "row-a"));
+
+        // Reject again, then swap card identity -> recovers.
+        surfaces.reject("player-meta", "row-a", 600, 56);
+        assertFalse(surfaces.allows("player-meta", "row-a"));
+        assertTrue(surfaces.geometryChanged("player-meta", "METADATA_SLOT", 202, 600, 196, 1));
+        assertTrue(surfaces.allows("player-meta", "row-a"));
+
+        // Reject again, then switch layout slot mode -> recovers.
+        surfaces.reject("player-meta", "row-a", 600, 56);
+        assertTrue(surfaces.geometryChanged("player-meta", "ARTWORK_SLOT", 202, 600, 196, 1));
+        assertTrue(surfaces.allows("player-meta", "row-a"));
+
+        // Reject again, then reconnect (new connection generation) -> recovers.
+        surfaces.reject("player-meta", "row-a", 600, 56);
+        surfaces.connectionChanged(2);
+        assertTrue(surfaces.allows("player-meta", "row-a"));
+    }
 }

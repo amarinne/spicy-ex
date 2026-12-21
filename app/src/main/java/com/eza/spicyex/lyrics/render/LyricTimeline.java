@@ -62,6 +62,9 @@ public final class LyricTimeline {
         if (doc == null) return;
         doc.appliedLines.clear();
         if (doc.lines == null || doc.lines.isEmpty()) return;
+        if (doc.appliedLines instanceof java.util.ArrayList) {
+            ((java.util.ArrayList<AppliedLine>) doc.appliedLines).ensureCapacity(doc.lines.size() + 4);
+        }
 
         if (LyricsSourcePolicy.isSynced(doc.type)) {
             applyTimedRows(doc);
@@ -74,6 +77,40 @@ public final class LyricTimeline {
                 }
             }
         }
+        indexAppliedTimeline(doc.appliedLines);
+    }
+
+    private static void indexAppliedTimeline(List<AppliedLine> rows) {
+        int n = rows.size();
+        if (n == 0) return;
+        AppliedLine first = rows.get(0);
+        if (first == null) return;
+        boolean sortedByStart = true;
+        boolean nonOverlapping = true;
+        long prevStart = first.startMs;
+        long prevEnd = first.endMs;
+        long maxDur = Math.max(0L, prevEnd - prevStart);
+        if (prevEnd <= prevStart) nonOverlapping = false;
+        for (int i = 1; i < n; i++) {
+            AppliedLine r = rows.get(i);
+            if (r == null) {
+                sortedByStart = false;
+                nonOverlapping = false;
+                break;
+            }
+            if (r.startMs < prevStart) sortedByStart = false;
+            if (r.startMs < prevEnd || r.endMs <= r.startMs) nonOverlapping = false;
+            long dur = r.endMs - r.startMs;
+            if (dur > maxDur) maxDur = dur;
+            prevStart = r.startMs;
+            prevEnd = r.endMs;
+        }
+        first.timelineOwner = rows;
+        first.timelineSize = n;
+        first.timelineNonOverlapping = nonOverlapping;
+        first.timelineSortedByStart = sortedByStart;
+        first.timelineMaxDurationMs = maxDur;
+        first.timelineLastHit = 0;
     }
 
     private static void applyTimedRows(LyricsDocument doc) {
@@ -161,21 +198,107 @@ public final class LyricTimeline {
      * {@link #isRowActiveAt} holds, otherwise concurrent background vocals never fill.
      */
     public static int findPrimaryActiveRow(List<AppliedLine> rows, long positionMs) {
-        if (rows == null || rows.isEmpty() || positionMs < 0) return -1;
-        int bestLead = -1;
-        int bestBackground = -1;
-        int bestDot = -1;
-        for (int i = 0; i < rows.size(); i++) {
-            AppliedLine row = rows.get(i);
-            if (!isRowActiveAt(row, positionMs)) continue;
-            if (!row.bgLine && !row.dotLine) {
-                if (bestLead < 0 || row.startMs >= rows.get(bestLead).startMs) bestLead = i;
-            } else if (!row.dotLine) {
-                if (bestBackground < 0 || row.startMs >= rows.get(bestBackground).startMs) {
-                    bestBackground = i;
+        if (rows == null || positionMs < 0) return -1;
+        int n = rows.size();
+        if (n == 0) return -1;
+        AppliedLine first = rows.get(0);
+        if (first != null && first.timelineOwner == rows && first.timelineSize == n) {
+            if (first.timelineNonOverlapping) {
+                int hint = first.timelineLastHit;
+                if (hint >= 0 && hint < n) {
+                    AppliedLine hRow = rows.get(hint);
+                    if (positionMs >= hRow.startMs && positionMs < hRow.endMs) {
+                        return hint;
+                    }
+                    int next = hint + 1;
+                    if (next < n) {
+                        AppliedLine nRow = rows.get(next);
+                        if (positionMs >= nRow.startMs && positionMs < nRow.endMs) {
+                            first.timelineLastHit = next;
+                            return next;
+                        }
+                    }
                 }
-            } else if (bestDot < 0 || row.startMs >= rows.get(bestDot).startMs) {
+                int lo = 0;
+                int hi = n - 1;
+                while (lo <= hi) {
+                    int mid = (lo + hi) >>> 1;
+                    AppliedLine mRow = rows.get(mid);
+                    if (positionMs < mRow.startMs) {
+                        hi = mid - 1;
+                    } else if (positionMs >= mRow.endMs) {
+                        lo = mid + 1;
+                    } else {
+                        first.timelineLastHit = mid;
+                        return mid;
+                    }
+                }
+                return -1;
+            }
+            if (first.timelineSortedByStart) {
+                // Binary search for the rightmost row with startMs <= positionMs.
+                int lo = 0;
+                int hi = n;
+                while (lo < hi) {
+                    int mid = (lo + hi) >>> 1;
+                    if (rows.get(mid).startMs <= positionMs) lo = mid + 1;
+                    else hi = mid;
+                }
+                int upper = lo - 1;
+                if (upper < 0) return -1;
+                long minStart = positionMs - first.timelineMaxDurationMs;
+                int bestLead = -1;
+                long bestLeadStart = Long.MIN_VALUE;
+                int bestBackground = -1;
+                long bestBackgroundStart = Long.MIN_VALUE;
+                int bestDot = -1;
+                long bestDotStart = Long.MIN_VALUE;
+                for (int i = upper; i >= 0; i--) {
+                    AppliedLine row = rows.get(i);
+                    long start = row.startMs;
+                    if (start < minStart) break;
+                    if (positionMs >= row.endMs) continue;
+                    if (!row.bgLine && !row.dotLine) {
+                        if (bestLead < 0 || start > bestLeadStart) {
+                            bestLead = i;
+                            bestLeadStart = start;
+                        }
+                    } else if (!row.dotLine) {
+                        if (bestBackground < 0 || start > bestBackgroundStart) {
+                            bestBackground = i;
+                            bestBackgroundStart = start;
+                        }
+                    } else if (bestDot < 0 || start > bestDotStart) {
+                        bestDot = i;
+                        bestDotStart = start;
+                    }
+                }
+                return bestLead >= 0 ? bestLead : bestBackground >= 0 ? bestBackground : bestDot;
+            }
+        }
+        int bestLead = -1;
+        long bestLeadStart = Long.MIN_VALUE;
+        int bestBackground = -1;
+        long bestBackgroundStart = Long.MIN_VALUE;
+        int bestDot = -1;
+        long bestDotStart = Long.MIN_VALUE;
+        for (int i = 0; i < n; i++) {
+            AppliedLine row = rows.get(i);
+            if (row == null || positionMs < row.startMs || positionMs >= row.endMs) continue;
+            long start = row.startMs;
+            if (!row.bgLine && !row.dotLine) {
+                if (bestLead < 0 || start >= bestLeadStart) {
+                    bestLead = i;
+                    bestLeadStart = start;
+                }
+            } else if (!row.dotLine) {
+                if (bestBackground < 0 || start >= bestBackgroundStart) {
+                    bestBackground = i;
+                    bestBackgroundStart = start;
+                }
+            } else if (bestDot < 0 || start >= bestDotStart) {
                 bestDot = i;
+                bestDotStart = start;
             }
         }
         return bestLead >= 0 ? bestLead : bestBackground >= 0 ? bestBackground : bestDot;
@@ -282,10 +405,13 @@ public final class LyricTimeline {
         row.totalMs = row.endMs - row.startMs;
         row.oppositeAligned = source.oppositeAligned;
         row.bgLine = false;
-        if (source.syllables != null) {
-            for (SyllableSegment seg : source.syllables) {
-                SyllableSegment copied = copySegment(seg, false);
-                row.words.add(copied);
+        if (source.syllables != null && !source.syllables.isEmpty()) {
+            int n = source.syllables.size();
+            if (row.words instanceof java.util.ArrayList) {
+                ((java.util.ArrayList<SyllableSegment>) row.words).ensureCapacity(n);
+            }
+            for (int i = 0; i < n; i++) {
+                row.words.add(copySegment(source.syllables.get(i), false));
             }
         }
         projectChineseCharacters(doc, row, source.text);

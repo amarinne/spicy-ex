@@ -51,12 +51,40 @@ public final class SpicyDiagnosticReportFactory {
     public static Draft createCaptured(Context context, SettingsStore settings,
                                        DiagnosticCaptureStore.FinishedCapture capture) {
         if (capture == null) throw new IllegalArgumentException("capture required");
-        return create(context, settings, capture.reportId, capture.category, capture.description, capture);
+        return create(context, settings, capture.reportId, capture.category,
+                resolvedCapturedDescription(capture), capture);
+    }
+
+    static String resolvedCapturedDescription(DiagnosticCaptureStore.FinishedCapture capture) {
+        if (capture == null) return "";
+        if (capture.interrupted && !DiagnosticReportContract.validDescription(capture.description)) {
+            return DiagnosticCaptureStore.INTERRUPTED_MISSING_DESCRIPTION;
+        }
+        return capture.description;
     }
 
     private static Draft create(Context context, SettingsStore settings, String reportId,
                                 String category, String description,
                                 DiagnosticCaptureStore.FinishedCapture capture) {
+        if (!DiagnosticReportContract.validReportId(reportId)
+                || !DiagnosticReportContract.validCategory(category)
+                || !DiagnosticReportContract.validDescription(description)) {
+            throw new IllegalArgumentException("invalid diagnostic report");
+        }
+        SpicySetupCheckPolicy.Result setupChecks =
+                SpicySetupCheckCollector.collect(context, settings);
+        JsonObject common = commonMetadata(context);
+        JsonObject product = productMetadata(settings, capture != null && capture.interrupted,
+                setupChecks);
+        JsonObject ai = aiDiagnostics(context, settings);
+        return assembleDraft(settings, reportId, category, description, capture,
+                common, setupChecks, product, ai);
+    }
+
+    static Draft assembleDraft(SettingsStore settings, String reportId, String category,
+                               String description, DiagnosticCaptureStore.FinishedCapture capture,
+                               JsonObject common, SpicySetupCheckPolicy.Result setupChecks,
+                               JsonObject product, JsonObject ai) {
         if (!DiagnosticReportContract.validReportId(reportId)
                 || !DiagnosticReportContract.validCategory(category)
                 || !DiagnosticReportContract.validDescription(description)) {
@@ -72,14 +100,9 @@ public final class SpicyDiagnosticReportFactory {
         root.addProperty("createdAtUtc", Instant.ofEpochMilli(createdAt).toString());
         root.addProperty("category", category);
         root.addProperty("description", description);
-        root.add("commonMetadata", commonMetadata(context));
-        SpicySetupCheckPolicy.Result setupChecks =
-                SpicySetupCheckCollector.collect(context, settings);
-        JsonObject product = productMetadata(settings, capture != null && capture.interrupted,
-                setupChecks);
+        root.add("commonMetadata", common);
         root.add("productMetadata", product);
         root.add("capture", captureMetadata(capture, createdAt));
-        JsonObject ai = aiDiagnostics(context, settings);
         root.add("rawDiagnostics", rawDiagnostics(settings, capture, ai));
         String json = GSON.toJson(root);
         if (containsForbiddenFields(root)
@@ -405,13 +428,19 @@ public final class SpicyDiagnosticReportFactory {
         raw.addProperty("lsposedModuleLines", "");
         JsonObject runtime = new JsonObject();
         runtime.addProperty("lyricsProvider", "automatic");
-        runtime.addProperty("translationEnabled", String.valueOf(settings.get(Settings.TRANSLATION_ENABLED)));
-        runtime.addProperty("translationLanguage", bounded(settings.get(Settings.TRANSLATION_TARGET), 256));
-        runtime.addProperty("transliterationEnabled", String.valueOf(settings.get(Settings.TRANSLITERATION_ENABLED)));
-        runtime.addProperty("romanizationMode", bounded(settings.get(Settings.JAPANESE_READING_MODE), 256));
-        runtime.addProperty("fullscreenEnabled", String.valueOf(settings.get(Settings.NATIVE_SPICY_ENABLED)));
+        runtime.addProperty("translationEnabled", String.valueOf(
+                settings == null ? Settings.TRANSLATION_ENABLED.defaultValue : settings.get(Settings.TRANSLATION_ENABLED)));
+        runtime.addProperty("translationLanguage", bounded(
+                settings == null ? Settings.TRANSLATION_TARGET.defaultValue : settings.get(Settings.TRANSLATION_TARGET), 256));
+        runtime.addProperty("transliterationEnabled", String.valueOf(
+                settings == null ? Settings.TRANSLITERATION_ENABLED.defaultValue : settings.get(Settings.TRANSLITERATION_ENABLED)));
+        runtime.addProperty("romanizationMode", bounded(
+                settings == null ? Settings.JAPANESE_READING_MODE.defaultValue : settings.get(Settings.JAPANESE_READING_MODE), 256));
+        runtime.addProperty("fullscreenEnabled", String.valueOf(
+                settings == null ? Settings.NATIVE_SPICY_ENABLED.defaultValue : settings.get(Settings.NATIVE_SPICY_ENABLED)));
         runtime.addProperty("nowPlayingCardEnabled", "true");
-        runtime.addProperty("hyperGlowBridgeEnabled", String.valueOf(settings.get(Settings.HYPERGLOW_ENABLED)));
+        runtime.addProperty("hyperGlowBridgeEnabled", String.valueOf(
+                settings == null ? Settings.HYPERGLOW_ENABLED.defaultValue : settings.get(Settings.HYPERGLOW_ENABLED)));
         raw.add("runtimeSettings", runtime);
         raw.add("ai", ai);
         return raw;

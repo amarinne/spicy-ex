@@ -54,21 +54,21 @@ public final class CatalogPolicy {
     }
 
     public static CatalogPolicy read(Context context) {
+        SpicyOrgAccessState.Snapshot orgAccess = SpicyOrgAccessState.snapshot(context);
         List<SourceId> order = new ArrayList<>();
         for (LyricsSourcePreferences.Source source
                 : LyricsSourcePreferences.enabledSourceOrder(context)) {
             SourceId mapped = sourceId(source);
-            if (mapped == SourceId.SPICY_ORG
-                    && !com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.canAcquire(context)) continue;
+            if (mapped == SourceId.SPICY_ORG && !orgAccess.canAcquire) continue;
             if (mapped != null && !order.contains(mapped)) order.add(mapped);
         }
         return new CatalogPolicy(order, LyricsSourcePreferences.rankingMode(context)
                 == LyricsSourcePreferences.RankingMode.SOURCE_ORDER,
                 context != null && SpotifyPlusConfig.from(context)
                         .get(Settings.KARAOKE_ORIGINAL_LYRICS),
-                com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context),
-                com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.isTerminated(context),
-                com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context));
+                orgAccess.keyEpoch,
+                orgAccess.terminated,
+                orgAccess.revision);
     }
 
     public boolean enabled(SourceId source) {
@@ -89,11 +89,10 @@ public final class CatalogPolicy {
     }
 
     public boolean hasCurrentOrgAccess(Context context) {
-        synchronized (com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.class) {
-            return spicyOrgKeyEpoch == com.eza.spicyex.lyrics.catalog.SpicyOrgKeyStore.epoch(context)
-                    && spicyOrgAccessRevision == com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.revision(context)
-                    && spicyOrgTerminated == com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.isTerminated(context);
-        }
+        SpicyOrgAccessState.Snapshot current = SpicyOrgAccessState.snapshot(context);
+        return spicyOrgKeyEpoch == current.keyEpoch
+                && spicyOrgAccessRevision == current.revision
+                && spicyOrgTerminated == current.terminated;
     }
 
     /** Auto keeps the router and direct primary stack before user-ordered fallbacks. */

@@ -139,6 +139,66 @@ public class LyricsSoundLaneOffModesTest {
         assertCoveredLocally(document("zh", "zh", "你好"), "zh");
     }
 
+    @Test public void reprocessLocalHonorsCyrillicOffWithholdAndClearsOldPlan() throws Exception {
+        LyricsDocument document = document("ru", null, "Моя любовь");
+        LyricsLine line = document.lines.get(0);
+        line.romanizedText = "Moya lyubov";
+        line.readingRenderPlan = com.eza.spicyex.lyrics.language.ReadingPlanFactory.lineFallback(
+                line, "Moya lyubov", "local");
+
+        RomanizationOptions off = new RomanizationOptions(
+                RomanizationOptions.DEFAULTS.chineseMode,
+                RomanizationOptions.DEFAULTS.koreanMode,
+                false, "off", false);
+        CountDownLatch done = new CountDownLatch(1);
+        newLane().reprocessLocal(document, true, off, "cycle-cyrillic-off",
+                (id, generation, snapshot) -> true,
+                (reason, changed, applied) -> done.countDown());
+
+        assertTrue(done.await(WAIT_MS, TimeUnit.MILLISECONDS));
+        assertNull("Cyrillic Off must clear existing RenderPlan", line.readingRenderPlan);
+        assertEquals("", line.romanizedText);
+    }
+
+    @Test public void staleAiGapFillBailoutClearsLiveState() throws Exception {
+        LyricsDocument document = document("th", null, "สวัสดี");
+        CountDownLatch aiEntered = new CountDownLatch(1);
+        CountDownLatch allowAiProceed = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean isCurrent = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ExecutorService gatedAi = Executors.newSingleThreadExecutor(r -> new Thread(r, "sound-gated-ai"));
+        try {
+            LyricsSoundLane lane = new LyricsSoundLane(context, http, laneExecutor, networkWorkers,
+                    gatedAi, 1, Runnable::run, () -> 1_000L, ctx -> aiSettings);
+            // Block aiExecutor until we flip currentGuard to false.
+            gatedAi.submit(() -> {
+                aiEntered.countDown();
+                try {
+                    allowAiProceed.await(WAIT_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(aiEntered.await(WAIT_MS, TimeUnit.MILLISECONDS));
+
+            ArtifactCallback callback = new ArtifactCallback();
+            document.romanizationPending = false;
+            assertTrue(lane.start("th-track", 1, document, false, RomanizationOptions.DEFAULTS,
+                    null, "th", true, (id, generation, snapshot) -> isCurrent.get(), callback));
+            isCurrent.set(false);
+            allowAiProceed.countDown();
+            gatedAi.shutdown();
+            assertTrue(gatedAi.awaitTermination(WAIT_MS, TimeUnit.MILLISECONDS));
+
+            com.eza.spicyex.lyrics.ai.AiRequestLiveState.Snapshot live =
+                    com.eza.spicyex.lyrics.ai.AiRequestLiveState.diagnosticSnapshot(LayerKind.SOUND);
+            assertEquals("AiRequestLiveState must settle to CANCELLED on stale bailout",
+                    com.eza.spicyex.lyrics.ai.AiRequestLiveState.Phase.CANCELLED, live.current.phase);
+        } finally {
+            allowAiProceed.countDown();
+            gatedAi.shutdownNow();
+        }
+    }
+
     private void assertCoveredLocally(LyricsDocument document, String sourceLang)
             throws Exception {
         AiHttpTestControl.clear();

@@ -1,29 +1,246 @@
 package com.eza.spicyex.lyrics.render;
 
 import com.eza.spicyex.lyrics.AppliedLine;
+import com.eza.spicyex.lyrics.DetectionResult;
 import com.eza.spicyex.lyrics.SyllableSegment;
-
 import com.eza.spicyex.lyrics.language.ReadingLanguagePolicy;
+import com.eza.spicyex.lyrics.reading.JapaneseReading;
+import com.eza.spicyex.lyrics.reading.ReadingModels.RenderPlan;
+
+import java.util.List;
 
 /** Groups provider timing fragments into one visual word without changing their timing ownership. */
 final class TimedWordGrouping {
     private TimedWordGrouping() {}
 
-    static int groupEnd(AppliedLine line, int start) {
-        if (line == null || line.words == null || start < 0 || start >= line.words.size()) {
-            return start;
+    private static final class LineGroupingCache {
+        final int size;
+        final RenderPlan renderPlan;
+        final String text;
+        final boolean bgLine;
+        final JapaneseReading japaneseReading;
+        final DetectionResult detection;
+        final int firstBoundaryIndex;
+        final SyllableSegment[] segments;
+        final String[] spanIds;
+        final boolean[] boundaryAfter;
+        final byte[] providerPart;
+        final boolean allSingleWords;
+        final int[] groupEnds;
+
+        LineGroupingCache(int size, RenderPlan renderPlan, String text, boolean bgLine,
+                          JapaneseReading japaneseReading, DetectionResult detection,
+                          int firstBoundaryIndex, SyllableSegment[] segments, String[] spanIds,
+                          boolean[] boundaryAfter, byte[] providerPart, boolean allSingleWords,
+                          int[] groupEnds) {
+            this.size = size;
+            this.renderPlan = renderPlan;
+            this.text = text;
+            this.bgLine = bgLine;
+            this.japaneseReading = japaneseReading;
+            this.detection = detection;
+            this.firstBoundaryIndex = firstBoundaryIndex;
+            this.segments = segments;
+            this.spanIds = spanIds;
+            this.boundaryAfter = boundaryAfter;
+            this.providerPart = providerPart;
+            this.allSingleWords = allSingleWords;
+            this.groupEnds = groupEnds;
         }
-        int end = start;
-        while (end + 1 < line.words.size() && attachedAfter(line, end)) end++;
-        return end;
+
+        boolean matchesHeader(AppliedLine line, int n) {
+            return size == n
+                    && renderPlan == line.readingRenderPlan
+                    && text == line.text
+                    && bgLine == line.bgLine
+                    && japaneseReading == line.japaneseReading
+                    && detection == line.effectiveDetection();
+        }
+
+        boolean matchesRange(List<SyllableSegment> words, int from, int toInclusive) {
+            if (firstBoundaryIndex >= 0) {
+                SyllableSegment bSeg = words.get(firstBoundaryIndex);
+                if (bSeg != segments[firstBoundaryIndex] || bSeg == null || !bSeg.boundaryAfter) {
+                    return false;
+                }
+            }
+            for (int k = from; k <= toInclusive; k++) {
+                SyllableSegment seg = words.get(k);
+                if (seg != segments[k]) return false;
+                if (seg != null && (seg.spanId != spanIds[k]
+                        || seg.boundaryAfter != boundaryAfter[k]
+                        || encodeProviderPart(seg.providerPartOfWord) != providerPart[k])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    private static byte encodeProviderPart(Boolean value) {
+        return value == null ? (byte) -1 : (value ? (byte) 1 : (byte) 0);
+    }
+
+    static int groupEnd(AppliedLine line, int start) {
+        if (line == null || line.words == null) return start;
+        int n = line.words.size();
+        if (start < 0 || start >= n) return start;
+        if (line.syntheticWords || start + 1 >= n) return start;
+        LineGroupingCache cache = validCacheForStart(line, n, start);
+        return cache.allSingleWords ? start : cache.groupEnds[start];
     }
 
     static boolean isGrouped(AppliedLine line, int index) {
-        if (line == null || line.words == null || index < 0 || index >= line.words.size()) {
-            return false;
+        if (line == null || line.words == null) return false;
+        int n = line.words.size();
+        if (index < 0 || index >= n || line.syntheticWords || n <= 1) return false;
+        LineGroupingCache cache = validCacheForNeighbors(line, n, index);
+        if (cache.allSingleWords) return false;
+        int[] ends = cache.groupEnds;
+        return ends[index] > index || (index > 0 && ends[index - 1] >= index);
+    }
+
+    /**
+     * Returns group ends for a full-line frame pass, or {@code null} when every word is its own
+     * group (zero allocation on plain ungrouped English lines and ungrouped cached lines).
+     */
+    static int[] groupEndsForFrame(AppliedLine line) {
+        List<SyllableSegment> words = line.words;
+        int n = words.size();
+        if (n <= 1) return null;
+        if (line.readingRenderPlan == null) {
+            boolean allPlainSingle = true;
+            for (int i = 0, lim = n - 1; i < lim; i++) {
+                SyllableSegment s = words.get(i);
+                if (s == null || !s.boundaryAfter || s.providerPartOfWord != null) {
+                    allPlainSingle = false;
+                    break;
+                }
+            }
+            if (allPlainSingle) return null;
         }
-        return index > 0 && attachedAfter(line, index - 1)
-                || index + 1 < line.words.size() && attachedAfter(line, index);
+        Object raw = line.groupingCache;
+        if (raw instanceof LineGroupingCache) {
+            LineGroupingCache cache = (LineGroupingCache) raw;
+            if (cache.matchesHeader(line, n) && cache.matchesRange(words, 0, n - 1)) {
+                return cache.allSingleWords ? null : cache.groupEnds;
+            }
+        }
+        LineGroupingCache built = buildCache(line, n);
+        return built.allSingleWords ? null : built.groupEnds;
+    }
+
+    private static LineGroupingCache validCacheForStart(AppliedLine line, int n, int start) {
+        Object raw = line.groupingCache;
+        if (raw instanceof LineGroupingCache) {
+            LineGroupingCache cache = (LineGroupingCache) raw;
+            if (cache.matchesHeader(line, n)) {
+                int end = cache.allSingleWords ? start : cache.groupEnds[start];
+                int checkTo = end + 1 < n ? end + 1 : n - 1;
+                if (cache.matchesRange(line.words, start, checkTo)) {
+                    return cache;
+                }
+            }
+        }
+        return buildCache(line, n);
+    }
+
+    private static LineGroupingCache validCacheForNeighbors(AppliedLine line, int n, int index) {
+        Object raw = line.groupingCache;
+        if (raw instanceof LineGroupingCache) {
+            LineGroupingCache cache = (LineGroupingCache) raw;
+            if (cache.matchesHeader(line, n)) {
+                int from = index > 0 ? index - 1 : 0;
+                int to = index + 1 < n ? index + 1 : n - 1;
+                if (cache.matchesRange(line.words, from, to)) {
+                    return cache;
+                }
+            }
+        }
+        return buildCache(line, n);
+    }
+
+    private static LineGroupingCache buildCache(AppliedLine line, int n) {
+        List<SyllableSegment> words = line.words;
+        SyllableSegment[] segments = new SyllableSegment[n];
+        String[] spanIds = new String[n];
+        boolean[] boundaryAfter = new boolean[n];
+        byte[] providerPart = new byte[n];
+        int firstBoundaryIndex = -1;
+        for (int i = 0; i < n; i++) {
+            SyllableSegment seg = words.get(i);
+            segments[i] = seg;
+            if (seg != null) {
+                spanIds[i] = seg.spanId;
+                boolean b = seg.boundaryAfter;
+                boundaryAfter[i] = b;
+                if (b && firstBoundaryIndex < 0) firstBoundaryIndex = i;
+                providerPart[i] = encodeProviderPart(seg.providerPartOfWord);
+            } else {
+                providerPart[i] = -1;
+            }
+        }
+
+        RenderPlan plan = line.readingRenderPlan;
+        boolean hasPlan = plan != null && plan.timedReadingUnits != null;
+        String[] groups = null;
+        if (hasPlan) {
+            groups = new String[n];
+            for (int i = 0; i < n; i++) {
+                String id = spanIds[i];
+                if (id != null && !id.isEmpty()) {
+                    groups[i] = plan.logicalGroupForSpans(id);
+                }
+            }
+        }
+
+        boolean hasAnyBoundary = firstBoundaryIndex >= 0;
+        boolean koreanBoundaryless = false;
+        boolean[] punctOrSpace = null;
+        if (!hasAnyBoundary) {
+            koreanBoundaryless = "ko".equals(ReadingLanguagePolicy.layoutLanguage(line));
+            if (koreanBoundaryless) {
+                punctOrSpace = new boolean[n];
+                for (int i = 0; i < n; i++) {
+                    SyllableSegment seg = segments[i];
+                    punctOrSpace[i] = seg == null || isPunctuationOrSpace(seg.text);
+                }
+            }
+        }
+
+        int[] groupEnds = null;
+        boolean allSingle = true;
+        for (int i = n - 2; i >= 0; i--) {
+            boolean attached;
+            SyllableSegment seg = segments[i];
+            if (seg == null) {
+                attached = false;
+            } else if (groups != null && groups[i] != null && groups[i + 1] != null) {
+                attached = groups[i].equals(groups[i + 1]);
+            } else if (providerPart[i] >= 0) {
+                attached = providerPart[i] == 1;
+            } else if (!hasAnyBoundary) {
+                attached = koreanBoundaryless && !punctOrSpace[i] && !punctOrSpace[i + 1];
+            } else {
+                attached = !boundaryAfter[i];
+            }
+            if (attached) {
+                if (groupEnds == null) {
+                    groupEnds = new int[n];
+                    for (int j = i + 1; j < n; j++) groupEnds[j] = j;
+                    allSingle = false;
+                }
+                groupEnds[i] = groupEnds[i + 1];
+            } else if (groupEnds != null) {
+                groupEnds[i] = i;
+            }
+        }
+
+        LineGroupingCache cache = new LineGroupingCache(
+                n, plan, line.text, line.bgLine, line.japaneseReading, line.effectiveDetection(),
+                firstBoundaryIndex, segments, spanIds, boundaryAfter, providerPart, allSingle, groupEnds);
+        line.groupingCache = cache;
+        return cache;
     }
 
     static long startMs(AppliedLine line, int groupStart) {
@@ -54,33 +271,6 @@ final class TimedWordGrouping {
         return safeEnd;
     }
 
-    private static boolean attachedAfter(AppliedLine line, int index) {
-        if (line.syntheticWords || index < 0 || index + 1 >= line.words.size()) return false;
-        SyllableSegment segment = line.words.get(index);
-        if (segment == null) return false;
-        String currentGroup = logicalGroup(line, segment);
-        String nextGroup = logicalGroup(line, line.words.get(index + 1));
-        if (currentGroup != null && nextGroup != null) return currentGroup.equals(nextGroup);
-        if (segment.providerPartOfWord != null) return segment.providerPartOfWord;
-        // A line where NO segment anywhere reports a real boundary is raw character-level timing
-        // with zero word-boundary information (no lexical grouping, no provider flag, no space
-        // anywhere in the reconstructed provider text) - e.g. QQ's QRC content for CJK lines,
-        // which naturally has no spaces between characters. Trusting !boundaryAfter there glues
-        // the entire clause into one unwrappable view, same failure this method's class comment
-        // already warns about for providerPartOfWord - so total absence of any boundary in the
-        // line means "no grouping info available", not "this is one giant word".
-        if (!lineHasAnyBoundary(line)) {
-            // For Korean and other space-less languages without provider boundaries,
-            // group consecutive non-punctuation segments to form words.
-            String language = ReadingLanguagePolicy.layoutLanguage(line);
-            if ("ko".equals(language)) {
-                return !isPunctuationOrSpace(segment.text) && !isPunctuationOrSpace(line.words.get(index + 1).text);
-            }
-            return false;
-        }
-        return !segment.boundaryAfter;
-    }
-
     private static boolean isPunctuationOrSpace(String text) {
         if (text == null || text.isEmpty()) return true;
         for (int i = 0; i < text.length(); ) {
@@ -92,31 +282,14 @@ final class TimedWordGrouping {
     }
 
     private static boolean isPunctuation(int cp) {
-        return "،।，．！？!?、。，．！？!?」』）】〉》〕］)…‥〜ー".indexOf(cp) >= 0
-                || Character.getType(cp) == Character.OTHER_PUNCTUATION
-                || Character.getType(cp) == Character.CONNECTOR_PUNCTUATION
-                || Character.getType(cp) == Character.DASH_PUNCTUATION
-                || Character.getType(cp) == Character.END_PUNCTUATION
-                || Character.getType(cp) == Character.FINAL_QUOTE_PUNCTUATION
-                || Character.getType(cp) == Character.INITIAL_QUOTE_PUNCTUATION
-                || Character.getType(cp) == Character.OTHER_PUNCTUATION
-                || Character.getType(cp) == Character.START_PUNCTUATION;
-    }
-
-    private static boolean lineHasAnyBoundary(AppliedLine line) {
-        if (line.words == null) return false;
-        for (SyllableSegment segment : line.words) {
-            if (segment != null && segment.boundaryAfter) return true;
-        }
-        return false;
-    }
-
-    /** Finalized reading groups are lexical owners. Provider part flags can mark every Japanese
-     * syllable as attached and would otherwise turn a complete clause into one unwrappable view. */
-    private static String logicalGroup(AppliedLine line, SyllableSegment segment) {
-        if (line == null || line.readingRenderPlan == null
-                || line.readingRenderPlan.timedReadingUnits == null || segment == null
-                || segment.spanId == null || segment.spanId.isEmpty()) return null;
-        return line.readingRenderPlan.logicalGroupForSpans(segment.spanId);
+        if ("،।，．！？!?、。，．！？!?」』）】〉》〕］)…‥〜ー".indexOf(cp) >= 0) return true;
+        int type = Character.getType(cp);
+        return type == Character.OTHER_PUNCTUATION
+                || type == Character.CONNECTOR_PUNCTUATION
+                || type == Character.DASH_PUNCTUATION
+                || type == Character.END_PUNCTUATION
+                || type == Character.FINAL_QUOTE_PUNCTUATION
+                || type == Character.INITIAL_QUOTE_PUNCTUATION
+                || type == Character.START_PUNCTUATION;
     }
 }

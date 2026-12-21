@@ -6,6 +6,7 @@ import com.eza.spicyex.settings.AiCredentialStore;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -106,6 +107,7 @@ public class AiLegacyDisplayTest {
 
     @After public void tearDown() throws Exception {
         AiRecordStores.installFactoryForTest(null);
+        AiMeaningRun.installTrackContextForTest(null);
         HTTP_CLIENT.set(null, originalClient);
         AiRequestLiveState.clearForTest();
     }
@@ -272,6 +274,134 @@ public class AiLegacyDisplayTest {
                 reservation instanceof Reservation.Claim);
     }
 
+    // --- Bug #3: custom gateway endpoint isolation --------------------------
+
+    @Test public void customGatewaysWithDifferentEndpointsDoNotCollideInMeaningCache() {
+        settingsStore.put(Settings.AI_PROVIDER, AiSettings.PROVIDER_CUSTOM);
+        settingsStore.put(Settings.AI_MODEL_CUSTOM, "gpt-4o");
+        settingsStore.put(Settings.AI_ENDPOINT, "https://gw-a.example/v1");
+        assertTrue(settings.credentials().save(settings.credentialScope(), "sk-custom-key"));
+
+        AiMeaningRun.Result first = run(true, false);
+        assertEquals(AiRunOutcome.Kind.COMPLETED, first.outcome.kind);
+        assertTrue(first.hasArtifact());
+        String configA = first.artifact.configId;
+        int callsAfterA = providerCalls.get();
+
+        // Switch to custom gateway B with the exact same model name.
+        settingsStore.put(Settings.AI_ENDPOINT, "https://gw-b.example/v1");
+        AiMeaningRun.Result idleOnB = run(false, false);
+        assertEquals("gateway B must not reuse gateway A's cached record",
+                AiRunOutcome.Kind.NOTHING_TO_DO, idleOnB.outcome.kind);
+        assertFalse(idleOnB.hasArtifact());
+        assertEquals(callsAfterA, providerCalls.get());
+
+        AiMeaningRun.Result second = run(true, false);
+        assertEquals(AiRunOutcome.Kind.COMPLETED, second.outcome.kind);
+        assertTrue(second.hasArtifact());
+        assertNotEquals("custom endpoints must produce distinct configIds",
+                configA, second.artifact.configId);
+        assertTrue(providerCalls.get() > callsAfterA);
+        assertEquals(2, store.keys().size());
+    }
+
+    // --- Bug #4: epoch 2 & 3 track context and custom gateway version -------
+
+    @Test public void epochThreeCustomGatewayRecordWithReasoningEffortIsReusedAsLegacy() {
+        settingsStore.put(Settings.AI_PROVIDER, AiSettings.PROVIDER_CUSTOM);
+        settingsStore.put(Settings.AI_MODEL_CUSTOM, "deepseek-chat");
+        settingsStore.put(Settings.AI_ENDPOINT, "https://gw-legacy.example/v1");
+        settingsStore.put(Settings.AI_DEEPSEEK_REASONING, "Low");
+        assertTrue(settings.credentials().save(settings.credentialScope(), "sk-custom-key"));
+
+        AiProviderConfig provider = settings.providerConfig(LayerKind.MEANING, TARGET, false);
+        assertNotNull(provider);
+        assertEquals("openai-v1+reasoning=low", provider.providerVersion);
+        seed(configFor(3, AiLyricContext.EMPTY, provider.providerVersion));
+
+        AiMeaningRun.Result result = run(false, false);
+        assertEquals(AiRunOutcome.Kind.REUSED, result.outcome.kind);
+        assertTrue(result.hasArtifact());
+        assertTrue(result.legacy);
+        assertEquals(3, result.epoch);
+        assertEquals(0, providerCalls.get());
+    }
+
+    @Test public void epochTwoAndThreeRecordsWithTrackContextAreReusedViaReadLegacy() {
+        AiLyricContext trackContext = new AiLyricContext(
+                "Spring Day", java.util.Collections.singletonList("BTS"), "You Never Walk Alone");
+        AiMeaningRun.installTrackContextForTest((ctx, doc) -> trackContext);
+
+        // Disable replay lookup so this proves exact readLegacy() docDigest lookup succeeds.
+        AiRecordStore legacyOnlyStore = new AiRecordStore() {
+            @Override public AiPaidRecord read(AiRunConfig config) { return store.read(config); }
+            @Override public AiPaidRecord readReplay(AiRunConfig config, AiReplayIdentity replay) {
+                return null;
+            }
+            @Override public AiPaidRecord readLegacyReplay(AiRunConfig legacyConfig,
+                                                           AiReplayIdentity replay) {
+                return null;
+            }
+            @Override public AiPaidRecord readLegacy(AiRunConfig legacyConfig) {
+                return store.readLegacy(legacyConfig);
+            }
+            @Override public Reservation reserve(AiRunConfig config, long maxRecordBytes) {
+                return store.reserve(config, maxRecordBytes);
+            }
+            @Override public boolean commit(AiRunConfig config, AiPaidRecord record) {
+                return store.commit(config, record);
+            }
+            @Override public void release(AiRunConfig config) { store.release(config); }
+            @Override public void forget(AiRunConfig config) { store.forget(config); }
+        };
+        AiRecordStores.installFactoryForTest(ignored -> legacyOnlyStore);
+
+        AiProviderConfig provider = settings.providerConfig(LayerKind.MEANING, TARGET, false);
+        assertNotNull(provider);
+
+        // Epoch 2 record with track metadata
+        seed(configFor(2, trackContext, provider.providerVersion));
+        AiMeaningRun.Result epoch2 = run(false, false);
+        assertEquals(AiRunOutcome.Kind.REUSED, epoch2.outcome.kind);
+        assertTrue(epoch2.hasArtifact());
+        assertTrue(epoch2.legacy);
+        assertEquals(2, epoch2.epoch);
+        assertEquals(0, providerCalls.get());
+
+        // Epoch 3 record with track metadata wins over Epoch 2
+        seed(configFor(3, trackContext, provider.providerVersion));
+        AiMeaningRun.Result epoch3 = run(false, false);
+        assertEquals(AiRunOutcome.Kind.REUSED, epoch3.outcome.kind);
+        assertTrue(epoch3.hasArtifact());
+        assertTrue(epoch3.legacy);
+        assertEquals(3, epoch3.epoch);
+        assertEquals(0, providerCalls.get());
+    }
+
+    // --- Bug #7: corrupt legacy replay must not block current-epoch buy -----
+
+    @Test public void corruptLegacyReplayDoesNotBlockCurrentEpochPurchase() {
+        AiRunConfig epochZero = legacyConfig();
+        AiRunConfig current = currentConfig();
+        MapStorage storage = new MapStorage();
+        storage.corruptReplayConfigId = epochZero.configId;
+
+        AiPaidRecords direct = new AiPaidRecords(storage);
+        assertNull(direct.readLegacyReplay(epochZero, replay()));
+        assertNull(direct.read(current));
+        assertTrue("corrupt legacy replay must not block reserve()",
+                direct.reserve(current, 4_096L) instanceof Reservation.Claim);
+
+        // End-to-end through AiMeaningRun
+        AiRecordStores.installFactoryForTest(ignored -> new AiPaidRecords(storage));
+        AiMeaningRun.Result result = run(true, false);
+        assertEquals(AiRunOutcome.Kind.COMPLETED, result.outcome.kind);
+        assertTrue(result.hasArtifact());
+        assertFalse(result.legacy);
+        assertEquals(AiHarnessEpoch.MEANING, result.epoch);
+        assertEquals(1, providerCalls.get());
+    }
+
     // --- helpers ------------------------------------------------------------
 
     private AiMeaningRun.Result run(boolean allowProviderRequest, boolean explicitRetry) {
@@ -290,19 +420,25 @@ public class AiLegacyDisplayTest {
     private AiRunConfig configFor(int epoch) {
         AiProviderConfig provider = settings.providerConfig(LayerKind.MEANING, TARGET, false);
         assertNotNull(provider);
+        return configFor(epoch, AiLyricContext.EMPTY, provider.providerVersion);
+    }
+
+    private AiRunConfig configFor(int epoch, AiLyricContext lyricContext, String providerVersion) {
+        AiProviderConfig provider = settings.providerConfig(LayerKind.MEANING, TARGET, false);
+        assertNotNull(provider);
         String instructions = settings.instructions(LayerKind.MEANING);
         AiIdentity.Config input = new AiIdentity.Config();
         input.layer = LayerKind.MEANING;
         input.provider = settings.providerId();
-        input.providerVersion = provider.providerVersion;
+        input.providerVersion = providerVersion;
         input.modelName = provider.model.name;
         input.targetLang = TARGET;
         input.instructions = instructions;
         input.promptVersion = provider.promptVersion;
         input.harnessEpoch = epoch;
         return new AiRunConfig(LayerKind.MEANING, AiIdentity.buildDocDigest(rows(),
-                AiLyricContext.EMPTY, false), AiIdentity.buildConfigId(input),
-                settings.providerId(), AiLyricContext.EMPTY, provider, instructions, null, null,
+                lyricContext, false), AiIdentity.buildConfigId(input),
+                settings.providerId(), lyricContext, provider, instructions, null, null,
                 epoch);
     }
 
@@ -420,6 +556,15 @@ public class AiLegacyDisplayTest {
     private static final class MapStorage implements AiPaidRecords.Storage {
         final Map<String, String> payloads = new LinkedHashMap<>();
         final List<PaidArtifactIdentity> reads = new ArrayList<>();
+        String corruptReplayConfigId;
+
+        @Override public String replay(String layer, String configId, String digest,
+                                       boolean baseline) {
+            if (corruptReplayConfigId != null && corruptReplayConfigId.equals(configId)) {
+                throw new IllegalStateException("replay-unreadable");
+            }
+            return null;
+        }
 
         @Override public AIPaidArtifactCache.Read read(PaidArtifactIdentity identity) {
             reads.add(identity);

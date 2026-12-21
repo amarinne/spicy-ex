@@ -118,6 +118,33 @@ public final class LyricsMeaningLaneBehaviorTest {
         assertTrue(events.index("google-translate:lane-behavior") < events.index("a:complete"));
     }
 
+    @Test public void rejectedGoogleDispatchReleasesCoalescerKeyForRetry() throws Exception {
+        ExecutorService rejecting = new AbstractExecutorService() {
+            @Override public void shutdown() {}
+            @Override public List<Runnable> shutdownNow() { return java.util.Collections.emptyList(); }
+            @Override public boolean isShutdown() { return true; }
+            @Override public boolean isTerminated() { return true; }
+            @Override public boolean awaitTermination(long t, TimeUnit u) { return true; }
+            @Override public void execute(Runnable command) {
+                throw new RejectedExecutionException("lane executor busy");
+            }
+        };
+        LyricsMeaningLane rejectedLane = new LyricsMeaningLane(context, new OkHttpClient(),
+                rejecting, aiExecutor, 1, provider, Runnable::run, () -> 1000L, ctx -> aiSettings);
+        LyricsDocument document = pendingDocument();
+        Recorder refused = new Recorder("refused");
+        assertFalse("rejected Google dispatch must return false",
+                rejectedLane.start("track-reject", 1, document, BACKEND, "en", "ko", "ko",
+                        false, alwaysCurrent(), refused));
+
+        Recorder retry = new Recorder("retry");
+        assertTrue("released coalescer key must allow immediate retry",
+                newLane().start("track-reject", 2, document, BACKEND, "en", "ko", "ko",
+                        false, alwaysCurrent(), retry));
+        assertTrue("retry must complete instead of hanging deferred: " + events.snapshot(),
+                events.await("retry:complete", WAIT_MS));
+    }
+
     /**
      * A 429 is the endpoint saying this network address is done for now. Every later batch, the
      * retry pass and the rescue pass would only be refused too, and each refused ask keeps the

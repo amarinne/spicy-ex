@@ -116,7 +116,7 @@ final class ReadingSettingsPage {
                 return label(reading, mode) + "\n" + String.format(Locale.ROOT,
                         strings.get("settings_chinese_cycle_sequence", "%1$s → %2$s → %3$s"),
                         label(reading, ChineseMode.PINYIN), label(reading, ChineseMode.JYUTPING),
-                        strings.get("settings_reading_hidden", "Hidden"));
+                        strings.get("settings_reading_hidden", "Hide"));
             default: return label(reading, mode);
         }
     }

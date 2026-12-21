@@ -112,15 +112,18 @@ final class AutoRepeatTransitionChecks {
                 throw new AssertionError("repeated word-synced line started a crossfade: " + metrics);
             if (metrics.getLong("repeatReuses") != 1)
                 throw new AssertionError("expected repeatReuses=1, got " + metrics.getLong("repeatReuses"));
+            // Light ink rests unsung words at 50% alpha; dark ink at 35%.
+            boolean light = metrics.getBoolean("themeLight");
+            int unsungLow = light ? 115 : 70, unsungHigh = light ? 150 : 110;
             int resetTail = alphaOf(reusedTokens.get(reusedTokens.size() - 1));
-            if (resetTail < 70 || resetTail > 110)
+            if (resetTail < unsungLow || resetTail > unsungHigh)
                 throw new AssertionError("repeat start did not reset trailing word to unsung floor: " + resetTail);
 
             repeat.putLong("positionMs", 1490);
             Bitmap firstWordDone = settledFrame(view, repeat); frames.add(firstWordDone);
             int headDone = alphaOf(reusedTokens.get(0));
             int tailStillUnsung = alphaOf(reusedTokens.get(reusedTokens.size() - 1));
-            if (headDone < 200 || tailStillUnsung > 110)
+            if (headDone < 200 || tailStillUnsung > unsungHigh)
                 throw new AssertionError("repeat did not sweep first word independently: head=" + headDone
                         + " tail=" + tailStillUnsung);
 

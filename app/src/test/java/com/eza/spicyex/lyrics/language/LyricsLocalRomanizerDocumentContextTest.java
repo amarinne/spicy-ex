@@ -258,6 +258,40 @@ public class LyricsLocalRomanizerDocumentContextTest {
                 ruby -> ruby.start == 7 && ruby.end == 9 && "ふたり".equals(ruby.reading)));
     }
 
+    @Test
+    public void runCacheSeparatesNullDetectionFromUnresolvedDetectionInBothOrders() {
+        RomanizationOptions pinyin = new RomanizationOptions(
+                SpotifyPlusConfig.CHINESE_MODE_PINYIN, "Off", false, "Off", false);
+        assertNullVsUnresolvedOrder(pinyin, true);
+        assertNullVsUnresolvedOrder(pinyin, false);
+    }
+
+    private static void assertNullVsUnresolvedOrder(RomanizationOptions opts, boolean nullFirst) {
+        LyricsDocument doc = doc("zh", "爱", "爱");
+        LyricsLine nullDetLine = doc.lines.get(0);
+        LyricsLine unresolvedLine = doc.lines.get(1);
+        nullDetLine.detection = null;
+        unresolvedLine.detection = com.eza.spicyex.lyrics.DetectionResult.scriptOnly(
+                "r1", "爱", com.eza.spicyex.lyrics.ScriptClassifier.ScriptClass.CHINESE);
+        for (LyricsLine line : doc.lines) {
+            SyllableSegment seg = new SyllableSegment();
+            seg.text = "爱";
+            seg.sourceText = "爱";
+            line.syllables.add(seg);
+        }
+        String fullText = LyricsDocumentProcessor.collectText(doc);
+        LyricsLocalRomanizer.RunCache cache = new LyricsLocalRomanizer.RunCache();
+        if (nullFirst) {
+            LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, doc, nullDetLine, fullText, cache);
+            LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, doc, unresolvedLine, fullText, cache);
+        } else {
+            LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, doc, unresolvedLine, fullText, cache);
+            LyricsLocalRomanizer.populateLocalSegmentRomanization(opts, doc, nullDetLine, fullText, cache);
+        }
+        assertEquals("ai", nullDetLine.syllables.get(0).romanizedText);
+        assertEquals("", unresolvedLine.syllables.get(0).romanizedText);
+    }
+
     private static LyricsDocument doc(String language, String... texts) {
         LyricsDocument doc = new LyricsDocument();
         doc.language = language;

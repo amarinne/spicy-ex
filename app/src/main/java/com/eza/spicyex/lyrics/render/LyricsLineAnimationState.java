@@ -77,9 +77,10 @@ public final class LyricsLineAnimationState {
             boolean appleDimPassed,
             boolean appleStyle
     ) {
-        boolean active = LyricTimeline.isRowActiveAt(line, positionMs);
+        boolean active = line != null && positionMs >= line.startMs && positionMs < line.endMs;
         boolean sung = line != null && positionMs >= line.endMs;
         float progress = active ? progress01(positionMs, line.startMs, LyricTimeline.fillEndMs(line)) : 0f;
+        float eased = active && (spotlight || appleStyle) ? LyricAnimations.easeSinOut(progress) : 0f;
         float gradient;
         if (spotlight) {
             gradient = active || sung ? LyricAnimations.GRADIENT_SUNG : LyricAnimations.GRADIENT_UNSUNG;
@@ -98,13 +99,12 @@ public final class LyricsLineAnimationState {
                 glowTarget = appleDimPassed ? glowPeak * 0.3f : glowPeak;
             } else {
                 glowTarget = spotlight
-                        ? glowPeak * LyricAnimations.easeSinOut(progress) * LyricAnimations.easeSinOut(progress)
+                        ? glowPeak * eased * eased
                         : 0.16f + (glowPeak - 0.16f) * progress;
             }
         }
         float brightnessTarget = 1f;
         if (spotlight && active) {
-            float eased = LyricAnimations.easeSinOut(progress);
             brightnessTarget = 0.42f + 0.58f * eased * eased;
         }
         float scaleTarget;
@@ -114,7 +114,7 @@ public final class LyricsLineAnimationState {
             float baseScale = 1.0f;
             // Kept small: the emphasis now goes to held words (GlowFlexbox word emphasis).
             float maxScale = spotlight ? 1.05f : 1.03f;
-            scaleTarget = baseScale + (maxScale - baseScale) * LyricAnimations.easeSinOut(progress);
+            scaleTarget = baseScale + (maxScale - baseScale) * eased;
         } else {
             scaleTarget = 0.95f;
         }

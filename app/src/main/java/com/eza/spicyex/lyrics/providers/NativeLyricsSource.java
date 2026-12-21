@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.Json;
+import com.eza.spicyex.lyrics.LyricResponseReader;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.ProviderTimingPolicy;
@@ -88,16 +89,30 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
             waiting.add(callback);
             nativeRequests.put(id, waiting);
         }
-        active.request(track, (document, error) -> {
-            java.util.List<LyricsRepository.NativeLyricsProvider.RequestCallback> waiting;
-            synchronized (lock) {
-                waiting = nativeRequests.remove(id);
-            }
-            if (waiting == null) return;
-            for (LyricsRepository.NativeLyricsProvider.RequestCallback item : waiting) {
+        try {
+            active.request(track, (document, error) -> deliverNativeWaiters(id, document, error));
+        } catch (Throwable t) {
+            Diagnostics.warn(TAG, "requestNativeLyrics failed", t);
+            String message = safe(t.getMessage());
+            deliverNativeWaiters(id, null,
+                    message.isEmpty() ? "Spotify lyrics request failed" : message);
+        }
+    }
+
+    private void deliverNativeWaiters(String id, LyricsDocument document, String error) {
+        java.util.List<LyricsRepository.NativeLyricsProvider.RequestCallback> waiting;
+        synchronized (lock) {
+            waiting = nativeRequests.remove(id);
+        }
+        if (waiting == null) return;
+        for (LyricsRepository.NativeLyricsProvider.RequestCallback item : waiting) {
+            if (item == null) continue;
+            try {
                 item.onResult(document, error);
+            } catch (Throwable t) {
+                Diagnostics.warn(TAG, "native waiter callback failed", t);
             }
-        });
+        }
     }
 
     public NativeLyricsSource(ContextProvider contextProvider, LyricsParser.Finalizer finalizer) {
@@ -453,7 +468,7 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
      * wrapper object by finding its first array-of-objects member. Nothing is logged but the
      * winning encoding.
      */
-    private static String decodeLinesPayload(String value) {
+    static String decodeLinesPayload(String value) {
         String array = extractLinesArray(value);
         if (array != null) return array;
         for (int flags : new int[]{android.util.Base64.DEFAULT,
@@ -524,32 +539,49 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
         }
     }
 
-    private static String inflate(byte[] raw) {
+    static String inflate(byte[] raw) {
+        if (raw == null || raw.length == 0) return null;
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater();
         try {
-            java.util.zip.Inflater inflater = new java.util.zip.Inflater();
             inflater.setInput(raw);
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(raw.length * 3);
+            int initialSize = Math.min(Math.max(256, raw.length), LyricResponseReader.LYRIC_BYTES);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(initialSize);
             byte[] buffer = new byte[8192];
             while (!inflater.finished()) {
+                int remaining = inflater.getRemaining();
                 int n = inflater.inflate(buffer);
-                if (n == 0) break;
-                out.write(buffer, 0, n);
+                if (out.size() + n > LyricResponseReader.LYRIC_BYTES) {
+                    return null;
+                }
+                if (n == 0 && !inflater.finished() && (inflater.needsInput()
+                        || inflater.needsDictionary() || inflater.getRemaining() == remaining)) {
+                    break;
+                }
+                if (n > 0) out.write(buffer, 0, n);
             }
-            inflater.end();
             return out.size() == 0 ? null
                     : new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
             return null;
+        } finally {
+            inflater.end();
         }
     }
 
-    private static String gunzip(byte[] raw) {
+    static String gunzip(byte[] raw) {
+        if (raw == null || raw.length == 0) return null;
         try (java.util.zip.GZIPInputStream input =
                      new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(raw))) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(raw.length * 3);
+            int initialSize = Math.min(Math.max(256, raw.length), LyricResponseReader.LYRIC_BYTES);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(initialSize);
             byte[] buffer = new byte[8192];
             int n;
-            while ((n = input.read(buffer)) > 0) out.write(buffer, 0, n);
+            while ((n = input.read(buffer)) > 0) {
+                if (out.size() + n > LyricResponseReader.LYRIC_BYTES) {
+                    return null;
+                }
+                out.write(buffer, 0, n);
+            }
             return out.size() == 0 ? null
                     : new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
@@ -765,8 +797,8 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
         if (raw == null) return null;
         LyricsLine line = new LyricsLine();
         line.text = readPreferredText(raw);
-        line.startMs = readLongField(raw, "start", "starttime", "time");
-        line.endMs = readLongField(raw, "end", "endtime");
+        line.startMs = readLongField(raw, true, "start", "starttime", "time");
+        line.endMs = readLongField(raw, false, "end", "endtime");
         if (isBlank(line.text)) {
             if (line.startMs > 0) {
                 line.interlude = true;
@@ -825,8 +857,8 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
         if (raw == null) return null;
         SyllableSegment seg = new SyllableSegment();
         seg.text = readPreferredText(raw);
-        seg.startMs = readLongField(raw, "start", "starttime", "time");
-        seg.endMs = readLongField(raw, "end", "endtime");
+        seg.startMs = readLongField(raw, true, "start", "starttime", "time");
+        seg.endMs = readLongField(raw, false, "end", "endtime");
         seg.totalMs = Math.max(0, seg.endMs - seg.startMs);
         return seg;
     }
@@ -1031,7 +1063,7 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
         return "";
     }
 
-    private static long readLongField(Object value, String... hints) {
+    private static long readLongField(Object value, boolean allowFallback, String... hints) {
         dbg("readLongField", "class=" + (value == null ? "null" : value.getClass().getName()));
         if (value == null) return 0;
         for (Field field : allFields(value.getClass())) {
@@ -1041,6 +1073,7 @@ public final class NativeLyricsSource implements LyricsRepository.NativeLyricsPr
             Long read = readLongValue(field, value);
             if (read != null) return read;
         }
+        if (!allowFallback) return 0;
         for (Field field : allFields(value.getClass())) {
             if (Modifier.isStatic(field.getModifiers())) continue;
             Long read = readLongValue(field, value);

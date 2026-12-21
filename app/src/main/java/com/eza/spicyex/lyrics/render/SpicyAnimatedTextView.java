@@ -37,8 +37,12 @@ public class SpicyAnimatedTextView extends TextView {
     private boolean shaderVertical;
     private boolean shaderRtl;
     private int shaderWidth = -1;
+    private int shaderBaseColor;
+    private float shaderUnsungAlpha = Float.NaN;
     // Apple line shadow under the active line (0 = off, the shared-path default).
     private float lineShadowAlpha;
+    // Optional projected-surface theme ink (null on phone surfaces, preserving legacy white/Apple behavior).
+    private LyricsInk themeInk;
 
     /**
      * Whether the karaoke fill is mixed from the view's own text colour (Apple Music) or from plain
@@ -129,6 +133,30 @@ public class SpicyAnimatedTextView extends TextView {
         if (clamped == lineShadowAlpha) return;
         lineShadowAlpha = clamped;
         invalidate();
+    }
+
+    /** Apply projected-surface theme ink so all animation styles respect light/dark surfaces. */
+    public void setThemeInk(LyricsInk ink) {
+        if (java.util.Objects.equals(this.themeInk, ink)) return;
+        this.themeInk = ink;
+        cachedShader = null;
+        invalidate();
+    }
+
+    public LyricsInk getThemeInk() {
+        return themeInk;
+    }
+
+    @Override
+    public void setTextColor(int color) {
+        super.setTextColor(color);
+        cachedShader = null;
+    }
+
+    @Override
+    public void setTextColor(android.content.res.ColorStateList colors) {
+        super.setTextColor(colors);
+        cachedShader = null;
     }
 
     public void setVerticalGradient(boolean vertical) {
@@ -282,7 +310,20 @@ public class SpicyAnimatedTextView extends TextView {
         float offset = horizontalContainerSpace
                 ? containerGradientOffsetX
                 : verticalContainerSpace ? containerGradientOffsetY : 0f;
+        // Spicy CSS parity (Mixed.css): --gradient-alpha 0.85 (sung), --gradient-alpha-end 0.35
+        // (unsung). glow nudges the sung edge toward full white (desktop does this via text-shadow).
+        // Projected surfaces with themeInk always derive from the view's current text ink across
+        // every animation style; phone Apple Music uses getCurrentTextColor() and other phone styles
+        // keep the legacy white base.
+        int base = (themeInk != null || appleGradientBase) ? getCurrentTextColor() : Color.WHITE;
+        if (textTintAmount > 0f) {
+            base = (int) TEXT_TINT_EVALUATOR.evaluate(
+                    textTintAmount, base, ChipSpinnerDrawable.AI_GREEN);
+        }
+        float unsungFloor = resolveUnsungAlpha(softSweep, themeInk);
         if (cachedShader != null && shaderExtent == shaderWidth
+                && base == shaderBaseColor
+                && Math.abs(unsungFloor - shaderUnsungAlpha) < 0.001f
                 && Math.abs(gradientPosition - shaderPos) < 0.5f
                 && Math.abs(glow - shaderGlow) < 0.03f
                 && Math.abs(brightnessMultiplier - shaderBrightness) < 0.01f
@@ -291,20 +332,11 @@ public class SpicyAnimatedTextView extends TextView {
                 && horizontalRtl == shaderRtl) {
             return cachedShader;
         }
-        // Spicy CSS parity (Mixed.css): --gradient-alpha 0.85 (sung), --gradient-alpha-end 0.35
-        // (unsung). glow nudges the sung edge toward full white (desktop does this via text-shadow).
-        // Apple Music fills the gradient from the text colour so it adapts to the theme; every other
-        // animation style keeps the legacy white base.
-        int base = appleGradientBase ? getCurrentTextColor() : Color.WHITE;
-        if (textTintAmount > 0f) {
-            base = (int) TEXT_TINT_EVALUATOR.evaluate(
-                    textTintAmount, base, ChipSpinnerDrawable.AI_GREEN);
-        }
         int baseR = Color.red(base);
         int baseG = Color.green(base);
         int baseB = Color.blue(base);
         int startAlpha = Math.round(255f * (softSweep ? 1f : (0.85f + 0.15f * Math.max(0f, Math.min(1f, glow)))) * brightnessMultiplier);
-        int endAlpha = Math.round(255f * (softSweep ? SoftLyricSweep.UNSUNG_ALPHA : 0.35f) * brightnessMultiplier);
+        int endAlpha = Math.round(255f * unsungFloor * brightnessMultiplier);
         int sungColor = Color.argb(startAlpha, baseR, baseG, baseB);
         int hotColor = Color.argb(Math.round(255f * brightnessMultiplier), baseR, baseG, baseB);
         int unsungColor = Color.argb(endAlpha, baseR, baseG, baseB);
@@ -318,7 +350,7 @@ public class SpicyAnimatedTextView extends TextView {
             cachedShader = solidShader(sungColor);
         } else if (softSweep) {
             cachedShader = softSweepShader(gradientPosition, shaderExtent, origin,
-                    verticalGradient, horizontalRtl, base);
+                    verticalGradient, horizontalRtl, base, unsungFloor);
         } else {
             float textSize = Math.max(1f, getTextSize());
             float hot = FILL_HOT_EM * textSize;
@@ -349,14 +381,27 @@ public class SpicyAnimatedTextView extends TextView {
         shaderOffset = offset;
         shaderVertical = verticalGradient;
         shaderRtl = horizontalRtl;
+        shaderBaseColor = base;
+        shaderUnsungAlpha = unsungFloor;
         return cachedShader;
     }
 
+    static float resolveUnsungAlpha(boolean softSweep, LyricsInk ink) {
+        if (softSweep) {
+            return ink != null ? Math.max(SoftLyricSweep.UNSUNG_ALPHA, ink.unsungAlpha) : SoftLyricSweep.UNSUNG_ALPHA;
+        }
+        return ink != null ? ink.unsungAlpha : 0.35f;
+    }
+
+    static int resolveGradientBaseColor(int currentTextColor, LyricsInk ink, boolean appleStyleBase) {
+        return (ink != null || appleStyleBase) ? currentTextColor : 0xFFFFFFFF;
+    }
+
     private Shader softSweepShader(float gradient, int extent, float origin,
-                                  boolean vertical, boolean rtl, int base) {
+                                  boolean vertical, boolean rtl, int base, float unsungFloor) {
         int sung = Color.argb(Math.round(255f * brightnessMultiplier),
                 Color.red(base), Color.green(base), Color.blue(base));
-        int unsung = Color.argb(Math.round(255f * SoftLyricSweep.UNSUNG_ALPHA * brightnessMultiplier),
+        int unsung = Color.argb(Math.round(255f * unsungFloor * brightnessMultiplier),
                 Color.red(base), Color.green(base), Color.blue(base));
         if (LyricAnimations.isUnsung(gradient)) return solidShader(unsung);
         if (LyricAnimations.isSung(gradient)) return solidShader(sung);
@@ -405,7 +450,7 @@ public class SpicyAnimatedTextView extends TextView {
         // paint color to mCurTextColor before drawing the layout, which would silently discard the
         // sung/unsung alpha and render every word uniformly. A shader survives that reset.
         if (selfGlow) drawSelfGlow(canvas);
-        if (lineShadowAlpha > 0.02f) drawLineShadow(canvas);
+        if (lineShadowAlpha > 0.02f && (themeInk == null || themeInk.lineShadowEnabled)) drawLineShadow(canvas);
         Layout sentence = getLayout();
         if (sequentialLineFill && !verticalGradient && sentence != null && sentence.getLineCount() > 0) {
             drawSentenceFill(canvas, sentence, paint);

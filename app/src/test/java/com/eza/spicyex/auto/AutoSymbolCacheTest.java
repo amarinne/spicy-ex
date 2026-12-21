@@ -31,10 +31,12 @@ public class AutoSymbolCacheTest {
 
     public static final class FakeHost {
         public static final Object NAV_CARD = new Object();
+        public static final Object WEATHER_CARD = new Object();
         public static final Object TEXT_ALIGN = new Object();
         public static final Object HORIZ_ALIGN = new Object();
         public static final Object NO_OP = new Object();
         public static final Object EMPTY_MOD = new Object();
+        public Object payloadCard;
         public Object[] slots;
         public Object table;
         public long sizeValue;
@@ -60,7 +62,16 @@ public class AutoSymbolCacheTest {
                                   boolean p6, boolean p7, boolean p8, boolean p9, Object p10, Object p11,
                                   Object p12, float p13, boolean p14, boolean p15, Object p16, Object p17,
                                   Object p18, int p19, int p20, int p21) {}
-        public static void mediaTextContainer(Object a) {}
+        public static void slot24(Object p0, Object p1, Object p2, Object p3, long p4, float p5,
+                                  boolean p6, boolean p7, boolean p8, boolean p9, Object p10, Object p11,
+                                  Object p12, float p13, boolean p14, boolean p15, Object p16, Object p17,
+                                  boolean p18, Object p19, Object p20, int p21, int p22, int p23) {}
+        public static void mediaTextContainer15(Object p0, Object p1, Object p2, float p3, Object p4,
+                                                boolean p5, Object p6, Object p7, Object p8, boolean p9,
+                                                Object p10, Object p11, int p12, int p13, int p14) {}
+        public static void mediaTextContainer16(Object p0, Object p1, Object p2, float p3, Object p4,
+                                                boolean p5, Object p6, Object p7, Object p8, boolean p9,
+                                                Object p10, float p11, Object p12, int p13, int p14, int p15) {}
         public static Object fillContent(Object a, float b) { return a; }
         public static Object columnWeight(Object a, float b, boolean c) { return a; }
         public static Object wrapHeight(Object a, Object b, boolean c) { return a; }
@@ -89,9 +100,27 @@ public class AutoSymbolCacheTest {
         public Object carIconRead() { return null; }
         public int iconResourceId() { return 0; }
         public String iconResourcePackage() { return ""; }
+        public static Object coolwalkSchemeReader(Object composer) { return null; }
+        public boolean coolwalkIsDark() { return false; }
+        public long coolwalkSurface() { return 0L; }
+        public long coolwalkOnSurface() { return 0L; }
+        public long coolwalkTextPrimary() { return 0L; }
+        public long coolwalkTextSecondary() { return 0L; }
+        public static Object templateSchemeReader(Object composer) { return null; }
+        public boolean templateIsDark() { return false; }
+        public long templateSurface() { return 0L; }
+        public long templateOnSurface() { return 0L; }
+        public long templateTextPrimary() { return 0L; }
+        public long templateTextSecondary() { return 0L; }
+        public static int colorToArgb(long packed) { return 0; }
     }
 
     private AndroidAutoResolver.Results sampleResults(boolean gearhead181) throws Exception {
+        return sampleResults(gearhead181 ? 22 : 21);
+    }
+
+    private AndroidAutoResolver.Results sampleResults(int slotArity) throws Exception {
+        boolean hasHorizontal = slotArity >= 22;
         AndroidAutoResolver.Results r = new AndroidAutoResolver.Results();
         r.weatherRenderer = FakeHost.class.getDeclaredMethod("weatherRenderer", Object.class, Object.class, Object.class, int.class);
         r.weatherCallers = new java.lang.reflect.Method[]{
@@ -105,11 +134,14 @@ public class AutoSymbolCacheTest {
         r.dashboardCardsRead = FakeHost.class.getDeclaredMethod("dashboardCardsRead", Object.class);
         r.navigationSuggestionCardField = FakeHost.class.getDeclaredField("NAV_CARD");
         r.navigationSuggestionCard = FakeHost.NAV_CARD;
+        r.weatherCardField = FakeHost.class.getDeclaredField("WEATHER_CARD");
+        r.weatherCard = FakeHost.WEATHER_CARD;
+        r.dashboardCardPayloadField = FakeHost.class.getDeclaredField("payloadCard");
         r.mediaComposeEntry = FakeHost.class.getDeclaredMethod("mediaComposeEntry", Object.class);
         r.mediaArtwork = FakeHost.class.getDeclaredMethod("mediaArtwork", Object.class);
         r.mediaArtworkContent = FakeHost.class.getDeclaredMethod("mediaArtworkContent", Object.class, Object.class, Object.class);
         r.mediaArtworkModifier = FakeHost.class.getDeclaredMethod("mediaArtworkModifier", Object.class, Object.class);
-        r.graphicsLayer = gearhead181
+        r.graphicsLayer = hasHorizontal
                 ? FakeHost.class.getDeclaredMethod("graphicsLayer9",
                         Object.class, float.class, float.class, float.class, float.class, Object.class, boolean.class, int.class, int.class)
                 : FakeHost.class.getDeclaredMethod("graphicsLayer10",
@@ -117,21 +149,40 @@ public class AutoSymbolCacheTest {
         r.floatStateConstructor = FakeFloatState.class.getDeclaredConstructor(float.class);
         r.floatStateRead = FakeFloatState.class.getDeclaredMethod("read");
         r.floatStateWrite = FakeFloatState.class.getDeclaredMethod("write", float.class);
-        r.mediaContentSlot = gearhead181
-                ? FakeHost.class.getDeclaredMethod("slot22",
-                        Object.class, Object.class, Object.class, Object.class, long.class, float.class,
-                        boolean.class, boolean.class, boolean.class, boolean.class, Object.class, Object.class,
-                        Object.class, float.class, boolean.class, boolean.class, Object.class, Object.class,
-                        Object.class, int.class, int.class, int.class)
-                : FakeHost.class.getDeclaredMethod("slot21",
-                        Object.class, Object.class, Object.class, Object.class, long.class, float.class,
-                        boolean.class, boolean.class, boolean.class, boolean.class, Object.class, Object.class,
-                        Object.class, float.class, boolean.class, boolean.class, Object.class, Object.class,
-                        int.class, int.class, int.class);
-        r.mediaTextContainer = FakeHost.class.getDeclaredMethod("mediaTextContainer", Object.class);
+        if (slotArity == 24) {
+            r.mediaContentSlot = FakeHost.class.getDeclaredMethod("slot24",
+                    Object.class, Object.class, Object.class, Object.class, long.class, float.class,
+                    boolean.class, boolean.class, boolean.class, boolean.class, Object.class, Object.class,
+                    Object.class, float.class, boolean.class, boolean.class, Object.class, Object.class,
+                    boolean.class, Object.class, Object.class, int.class, int.class, int.class);
+            r.mediaTextContainer = FakeHost.class.getDeclaredMethod("mediaTextContainer16",
+                    Object.class, Object.class, Object.class, float.class, Object.class,
+                    boolean.class, Object.class, Object.class, Object.class, boolean.class,
+                    Object.class, float.class, Object.class, int.class, int.class, int.class);
+        } else if (slotArity == 22) {
+            r.mediaContentSlot = FakeHost.class.getDeclaredMethod("slot22",
+                    Object.class, Object.class, Object.class, Object.class, long.class, float.class,
+                    boolean.class, boolean.class, boolean.class, boolean.class, Object.class, Object.class,
+                    Object.class, float.class, boolean.class, boolean.class, Object.class, Object.class,
+                    Object.class, int.class, int.class, int.class);
+            r.mediaTextContainer = FakeHost.class.getDeclaredMethod("mediaTextContainer15",
+                    Object.class, Object.class, Object.class, float.class, Object.class,
+                    boolean.class, Object.class, Object.class, Object.class, boolean.class,
+                    Object.class, Object.class, int.class, int.class, int.class);
+        } else {
+            r.mediaContentSlot = FakeHost.class.getDeclaredMethod("slot21",
+                    Object.class, Object.class, Object.class, Object.class, long.class, float.class,
+                    boolean.class, boolean.class, boolean.class, boolean.class, Object.class, Object.class,
+                    Object.class, float.class, boolean.class, boolean.class, Object.class, Object.class,
+                    int.class, int.class, int.class);
+            r.mediaTextContainer = FakeHost.class.getDeclaredMethod("mediaTextContainer15",
+                    Object.class, Object.class, Object.class, float.class, Object.class,
+                    boolean.class, Object.class, Object.class, Object.class, boolean.class,
+                    Object.class, Object.class, int.class, int.class, int.class);
+        }
         r.mediaTextAlignmentField = FakeHost.class.getDeclaredField("TEXT_ALIGN");
         r.mediaTextAlignment = FakeHost.TEXT_ALIGN;
-        if (gearhead181) {
+        if (hasHorizontal) {
             r.mediaHorizontalAlignmentField = FakeHost.class.getDeclaredField("HORIZ_ALIGN");
             r.mediaHorizontalAlignment = FakeHost.HORIZ_ALIGN;
         }
@@ -178,6 +229,19 @@ public class AutoSymbolCacheTest {
         r.iconResourceId = FakeHost.class.getDeclaredMethod("iconResourceId");
         r.iconResourcePackage = FakeHost.class.getDeclaredMethod("iconResourcePackage");
         r.fullBadgeIcon = FakeHost.class.getDeclaredField("badgeIcon");
+        r.coolwalkSchemeReader = FakeHost.class.getDeclaredMethod("coolwalkSchemeReader", Object.class);
+        r.coolwalkIsDark = FakeHost.class.getDeclaredMethod("coolwalkIsDark");
+        r.coolwalkSurface = FakeHost.class.getDeclaredMethod("coolwalkSurface");
+        r.coolwalkOnSurface = FakeHost.class.getDeclaredMethod("coolwalkOnSurface");
+        r.coolwalkTextPrimary = FakeHost.class.getDeclaredMethod("coolwalkTextPrimary");
+        r.coolwalkTextSecondary = FakeHost.class.getDeclaredMethod("coolwalkTextSecondary");
+        r.templateSchemeReader = FakeHost.class.getDeclaredMethod("templateSchemeReader", Object.class);
+        r.templateIsDark = FakeHost.class.getDeclaredMethod("templateIsDark");
+        r.templateSurface = FakeHost.class.getDeclaredMethod("templateSurface");
+        r.templateOnSurface = FakeHost.class.getDeclaredMethod("templateOnSurface");
+        r.templateTextPrimary = FakeHost.class.getDeclaredMethod("templateTextPrimary");
+        r.templateTextSecondary = FakeHost.class.getDeclaredMethod("templateTextSecondary");
+        r.colorToArgb = FakeHost.class.getDeclaredMethod("colorToArgb", long.class);
         // Informational diagnostics must not block caching.
         r.diagnostics.put("legacyWeatherUnresolved", "No unique model-owned legacy entry");
         r.diagnostics.put("temperatureUnresolved", "Observable field semantics require runtime validation");
@@ -185,11 +249,11 @@ public class AutoSymbolCacheTest {
         return r;
     }
 
-    @Test public void roundTripPreservesAllSymbolsForGearhead181AndPre181() throws Exception {
-        for (boolean is181 : new boolean[]{false, true}) {
-            File file = new File(temp.getRoot(), "cache-" + is181 + ".properties");
-            String id = "resolver=1|gearhead|" + (is181 ? "181" : "180");
-            AndroidAutoResolver.Results original = sampleResults(is181);
+    @Test public void roundTripPreservesAllSymbolsForGearheadPre181And181And183() throws Exception {
+        for (int arity : new int[]{21, 22, 24}) {
+            File file = new File(temp.getRoot(), "cache-" + arity + ".properties");
+            String id = "resolver=1|gearhead|" + arity;
+            AndroidAutoResolver.Results original = sampleResults(arity);
             assertTrue(AutoSymbolCache.save(file, id, original));
 
             AndroidAutoResolver.Results loaded = AutoSymbolCache.load(file, id, getClass().getClassLoader());
@@ -203,9 +267,10 @@ public class AutoSymbolCacheTest {
             assertEquals(1, loaded.weatherCandidateFields.length);
             assertSame(FakeHost.NAV_CARD, loaded.navigationSuggestionCard);
             assertEquals(original.mediaContentSlot, loaded.mediaContentSlot);
+            assertEquals(original.mediaTextContainer, loaded.mediaTextContainer);
             assertEquals(original.graphicsLayer, loaded.graphicsLayer);
             assertSame(FakeHost.TEXT_ALIGN, loaded.mediaTextAlignment);
-            if (is181) assertSame(FakeHost.HORIZ_ALIGN, loaded.mediaHorizontalAlignment);
+            if (arity >= 22) assertSame(FakeHost.HORIZ_ALIGN, loaded.mediaHorizontalAlignment);
             else assertNull(loaded.mediaHorizontalAlignment);
             assertTrue(loaded.zeroMediaPadding instanceof FakePadding);
             assertSame(FakeHost.NO_OP, loaded.androidViewNoOp);
@@ -215,7 +280,56 @@ public class AutoSymbolCacheTest {
             assertEquals(FakeHost.class, loaded.mediaBadgeTextScope);
             assertEquals(original.fullBadgePainter, loaded.fullBadgePainter);
             assertEquals(original.fullBadgeIcon, loaded.fullBadgeIcon);
+            assertSame(FakeHost.WEATHER_CARD, loaded.weatherCard);
+            assertEquals(original.dashboardCardPayloadField, loaded.dashboardCardPayloadField);
+            assertEquals(original.coolwalkSchemeReader, loaded.coolwalkSchemeReader);
+            assertEquals(original.templateSchemeReader, loaded.templateSchemeReader);
+            assertEquals(original.colorToArgb, loaded.colorToArgb);
         }
+    }
+
+    @Test public void optionalThemeAndLayoutMissesDoNotInvalidateWorkingCache() throws Exception {
+        String id = "resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|gearhead|183";
+        AndroidAutoResolver.Results noTheme = sampleResults(24);
+        noTheme.coolwalkSchemeReader = null; noTheme.coolwalkIsDark = null;
+        noTheme.coolwalkSurface = null; noTheme.coolwalkOnSurface = null;
+        noTheme.coolwalkTextPrimary = null; noTheme.coolwalkTextSecondary = null;
+        noTheme.templateSchemeReader = null; noTheme.templateIsDark = null;
+        noTheme.templateSurface = null; noTheme.templateOnSurface = null;
+        noTheme.templateTextPrimary = null; noTheme.templateTextSecondary = null;
+        noTheme.colorToArgb = null;
+        noTheme.weatherCardField = null; noTheme.weatherCard = null; noTheme.dashboardCardPayloadField = null;
+        noTheme.diagnostics.put("themeUnresolved", "Simulated missing theme");
+        noTheme.diagnostics.put("coolwalkThemeUnresolved", "Simulated missing coolwalk");
+        noTheme.diagnostics.put("templateThemeUnresolved", "Simulated missing template");
+
+        File file = new File(temp.getRoot(), "no-theme.properties");
+        assertTrue("Missing optional theme/layout must still be cacheable", AutoSymbolCache.save(file, id, noTheme));
+        AndroidAutoResolver.Results loaded = AutoSymbolCache.load(file, id, getClass().getClassLoader());
+        assertNotNull(loaded);
+        assertNull(loaded.coolwalkSchemeReader);
+        assertNull(loaded.templateSchemeReader);
+        assertNotNull(loaded.mediaContentSlot);
+        assertNotNull(loaded.weatherRenderer);
+
+        // A drifted optional theme method in an existing cache must isolate failure to theme only.
+        File driftedTheme = new File(temp.getRoot(), "drifted-theme.properties");
+        assertTrue(AutoSymbolCache.save(driftedTheme, id, sampleResults(24)));
+        Properties props = new Properties();
+        try (FileInputStream in = new FileInputStream(driftedTheme)) { props.load(in); }
+        props.setProperty("m.coolwalkSchemeReader", props.getProperty("m.coolwalkSchemeReader").replace("coolwalkSchemeReader", "goneMethod"));
+        props.setProperty("m.colorToArgb", props.getProperty("m.colorToArgb").replace("colorToArgb", "goneColor"));
+        try (FileOutputStream out = new FileOutputStream(driftedTheme)) { props.store(out, null); }
+
+        AndroidAutoResolver.Results isolated = AutoSymbolCache.load(driftedTheme, id, getClass().getClassLoader());
+        assertNotNull("Drifted optional theme must not discard working AA hooks", isolated);
+        assertTrue("Cache file must stay intact on isolated optional drift", driftedTheme.exists());
+        assertNull(isolated.coolwalkSchemeReader);
+        assertNull(isolated.coolwalkIsDark);
+        assertNull(isolated.colorToArgb);
+        assertNotNull("Template theme remains intact when Coolwalk drifts", isolated.templateSchemeReader);
+        assertNotNull(isolated.mediaContentSlot);
+        assertNotNull(isolated.weatherRenderer);
     }
 
     @Test public void identityChangeMissesCache() throws Exception {
@@ -226,7 +340,7 @@ public class AutoSymbolCacheTest {
     }
 
     @Test public void resolverRevisionInvalidatesStaleCacheEntries() throws Exception {
-        assertEquals(3, AutoSymbolCache.RESOLVER_REVISION);
+        assertEquals(5, AutoSymbolCache.RESOLVER_REVISION);
         String currentId = AutoSymbolCache.apkIdentity("/nonexistent/gearhead.apk", 1, 2);
         assertTrue(currentId.startsWith("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|"));
         String staleId = currentId.replace("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|", "resolver=1|");

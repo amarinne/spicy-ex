@@ -42,85 +42,142 @@ public final class SpicyKoreanG2P {
 
     private static final int NUC_EO = 4, NUC_YEO = 6, NUC_UI = 19, NUC_I = 20; // ㅓ, ㅕ, ㅢ, ㅣ
     private static final int CODA_NONE = 0, CODA_G = 1, CODA_N = 4, CODA_NH = 6, CODA_D = 7, CODA_L = 8, CODA_LH = 15, CODA_M = 16, CODA_B = 17, CODA_NG = 21, CODA_H = 27;
-    private static final int ON_G = 0, ON_N = 2, ON_D = 3, ON_R = 5, ON_B = 7, ON_J = 12, ON_JJ = 13, ON_CH = 14, ON_K = 15, ON_T = 16, ON_P = 17, ON_H = 18, ON_NULL = 11, ON_S = 9, ON_SS = 10;
+    private static final int ON_G = 0, ON_N = 2, ON_D = 3, ON_R = 5, ON_M = 6, ON_B = 7, ON_J = 12, ON_JJ = 13, ON_CH = 14, ON_K = 15, ON_T = 16, ON_P = 17, ON_H = 18, ON_NULL = 11, ON_S = 9, ON_SS = 10;
+
+    private static final int[] LIAISON_LEFT = {
+            CODA_NONE, CODA_NONE, CODA_NONE, CODA_G, CODA_NONE, CODA_N, CODA_NONE, CODA_NONE,
+            CODA_NONE, CODA_L, CODA_L, CODA_L, CODA_L, CODA_L, CODA_L, CODA_NONE,
+            CODA_NONE, CODA_NONE, CODA_B, CODA_NONE, CODA_NONE, CODA_NG, CODA_NONE, CODA_NONE,
+            CODA_NONE, CODA_NONE, CODA_NONE, CODA_NONE
+    };
+    private static final int[] LIAISON_MOVED = {
+            ON_NULL, ON_G, 1, ON_S, ON_N, ON_J, ON_N, ON_D,
+            ON_R, ON_G, ON_M, ON_B, ON_S, ON_T, ON_P, ON_R,
+            ON_M, ON_B, ON_S, ON_S, ON_SS, ON_NULL, ON_J, ON_CH,
+            ON_K, ON_T, ON_P, ON_NULL
+    };
+    private static final int[] CODA_REP = {
+            CODA_NONE, CODA_G, CODA_G, CODA_NONE, CODA_N, CODA_N, CODA_N, CODA_D,
+            CODA_L, CODA_G, CODA_M, CODA_L, CODA_L, CODA_L, CODA_B, CODA_L,
+            CODA_M, CODA_B, CODA_B, CODA_D, CODA_D, CODA_NG, CODA_D, CODA_D,
+            CODA_G, CODA_D, CODA_B, CODA_D
+    };
+    private static final String[] CODA_REP_ROMAN = new String[28];
+    private static final String[] ASCII_STRINGS = new String[128];
+    static {
+        for (int i = 0; i < 28; i++) {
+            String r = CODA_ROMAN[CODA_REP[i]];
+            CODA_REP_ROMAN[i] = r == null ? "" : r;
+        }
+        for (int i = 0; i < 128; i++) {
+            ASCII_STRINGS[i] = String.valueOf((char) i);
+        }
+    }
 
     public static String romanize(String text) {
         if (text == null) return null;
         java.util.List<String> pieces = romanizeReadablePieces(text);
-        StringBuilder out = new StringBuilder();
-        for (String piece : pieces) out.append(piece);
+        StringBuilder out = new StringBuilder(text.length() * 3);
+        for (int i = 0, n = pieces.size(); i < n; i++) out.append(pieces.get(i));
         return out.toString();
     }
 
     static String codaRoman(int coda) {
-        if (coda == 0) return "";
-        int rep = codaRepresentative(coda);
-        String value = rep >= 0 && rep < CODA_ROMAN.length ? CODA_ROMAN[rep] : null;
-        return value == null ? "" : value;
+        if (coda <= 0 || coda >= CODA_REP_ROMAN.length) return "";
+        return CODA_REP_ROMAN[coda];
     }
 
     static String pronounceHangulForDisplay(String text) {
         if (text == null) return null;
-        StringBuilder out = new StringBuilder();
-        StringBuilder run = new StringBuilder();
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            if (SpicyRomanizer.isHangul(cp) || (run.length() > 0 && Character.isWhitespace(cp))) {
-                run.appendCodePoint(cp);
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len);
+        int runStart = -1;
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                if (runStart < 0) runStart = i;
+                i++;
             } else {
-                flushPronouncedRun(run, out);
-                out.appendCodePoint(cp);
+                if (runStart >= 0) {
+                    appendPronouncedWordForDisplay(text, runStart, i, out);
+                    runStart = -1;
+                }
+                if (Character.isHighSurrogate(c) && i + 1 < len) {
+                    int cp = text.codePointAt(i);
+                    out.appendCodePoint(cp);
+                    i += Character.charCount(cp);
+                } else {
+                    out.append(c);
+                    i++;
+                }
             }
-            i += Character.charCount(cp);
         }
-        flushPronouncedRun(run, out);
+        if (runStart >= 0) appendPronouncedWordForDisplay(text, runStart, len, out);
         return out.toString();
     }
 
-    private static void flushPronouncedRun(StringBuilder run, StringBuilder out) {
-        if (run.length() == 0) return;
-        String[] words = run.toString().trim().split("\\s+");
-        String leading = run.toString().replaceFirst("^(\\s*).*$", "$1");
-        String trailing = run.toString().replaceFirst("^.*?(\\s*)$", "$1");
-        out.append(leading);
-        for (int i = 0; i < words.length; i++) {
-            if (i > 0) out.append(' ');
-            out.append(pronounceWordForDisplay(words[i]));
+    private static void appendPronouncedWordForDisplay(String src, int wStart, int wEnd, StringBuilder out) {
+        int wLen = wEnd - wStart;
+        if (wLen <= 0) return;
+        // Fast check for the 6 hardcoded compounds (lengths 2, 3, or 4).
+        if (wLen >= 2 && wLen <= 4) {
+            char c0 = src.charAt(wStart);
+            if (c0 == '눈') {
+                if (wLen == 2 && src.charAt(wStart + 1) == '빛') { out.append("눈삗"); return; }
+                if (wLen == 3 && src.charAt(wStart + 1) == '동' && src.charAt(wStart + 2) == '자') { out.append("눈똥자"); return; }
+            } else if (c0 == '해' && wLen == 3 && src.charAt(wStart + 1) == '돋' && src.charAt(wStart + 2) == '이') {
+                out.append("해도지"); return;
+            } else if (c0 == '햇' && wLen == 2 && src.charAt(wStart + 1) == '살') {
+                out.append("해쌀"); return;
+            } else if (c0 == '색' && wLen == 3 && src.charAt(wStart + 1) == '연' && src.charAt(wStart + 2) == '필') {
+                out.append("생년필"); return;
+            } else if (c0 == '희' && wLen == 4 && src.charAt(wStart + 1) == '미'
+                    && src.charAt(wStart + 2) == '해' && src.charAt(wStart + 3) == '져') {
+                out.append("히미해저"); return;
+            }
         }
-        out.append(trailing);
-        run.setLength(0);
-    }
-
-    private static String pronounceWordForDisplay(String word) {
-        if (word == null || word.isEmpty()) return "";
-        // Compound (합성어) tensification is morphology-sensitive and stays hardcoded;
-        // post-obstruent tensification is now a rule in applyRules.
-        if ("눈빛".equals(word)) return "눈삗";
-        if ("눈동자".equals(word)) return "눈똥자";
-        if ("해돋이".equals(word)) return "해도지";
-        if ("햇살".equals(word)) return "해쌀";
-        if ("색연필".equals(word)) return "생년필";
-        if ("희미해져".equals(word)) return "히미해저";
-        word = rewriteUi(word);
-        java.util.ArrayList<int[]> run = new java.util.ArrayList<>();
-        for (int i = 0; i < word.length(); ) {
-            int cp = word.codePointAt(i);
-            int[] syl = SpicyRomanizer.decompose(cp);
-            if (syl != null) run.add(syl);
-            i += Character.charCount(cp);
+        boolean rewriteFinalUiToE = false;
+        boolean hasInnerUi = false;
+        if (wLen > 1) {
+            if (src.charAt(wEnd - 1) == '의'
+                    && !(wLen == 2 && (src.charAt(wStart) == '주'
+                        || src.charAt(wStart) == '회' || src.charAt(wStart) == '거'))) {
+                rewriteFinalUiToE = true;
+            } else {
+                for (int i = wStart + 1; i < wEnd; i++) {
+                    if (src.charAt(i) == '의') {
+                        hasInnerUi = true;
+                        break;
+                    }
+                }
+            }
         }
-        applyRules(run);
-        StringBuilder out = new StringBuilder();
-        for (int[] syl : run) out.append(compose(syl[0], syl[1], syl[2]));
-        return out.toString();
-    }
-
-    private static String rewriteUi(String word) {
-        if (word.length() > 1 && word.endsWith("의")
-                && !"주의".equals(word) && !"의미".equals(word) && !"회의".equals(word) && !"거의".equals(word)) {
-            return word.substring(0, word.length() - 1) + "에";
+        int[] syls = new int[wLen * 3];
+        int count = 0;
+        for (int i = wStart; i < wEnd; ) {
+            char c = src.charAt(i);
+            if (rewriteFinalUiToE && i == wEnd - 1) {
+                c = '에';
+            } else if (hasInnerUi && i > wStart && c == '의') {
+                c = '이';
+            }
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int base = count * 3;
+                syls[base] = s / 588;
+                syls[base + 1] = (s % 588) / 28;
+                syls[base + 2] = s % 28;
+                count++;
+                i++;
+            } else {
+                i += Character.isHighSurrogate(c) && i + 1 < wEnd && Character.isLowSurrogate(src.charAt(i + 1)) ? 2 : 1;
+            }
         }
-        return word.replaceAll("(?<=.)의", "이");
+        applyRulesFlat(syls, count);
+        for (int i = 0; i < count; i++) {
+            int base = i * 3;
+            out.append(compose(syls[base], syls[base + 1], syls[base + 2]));
+        }
     }
 
     private static char compose(int onset, int vowel, int coda) {
@@ -128,36 +185,55 @@ public final class SpicyKoreanG2P {
     }
 
     static java.util.List<String> romanizeSyllablePieces(String text, boolean vn) {
-        java.util.ArrayList<String> pieces = new java.util.ArrayList<>();
-        String pronounced = pronounceHangulForDisplay(text);
-        if (pronounced == null) return pieces;
+        return romanizePronouncedSyllablePieces(pronounceHangulForDisplay(text), vn);
+    }
+
+    static java.util.List<String> romanizePronouncedSyllablePieces(String pronounced, boolean vn) {
+        if (pronounced == null) return new java.util.ArrayList<>(0);
+        int len = pronounced.length();
+        java.util.ArrayList<String> pieces = new java.util.ArrayList<>(len);
         int prevCoda = 0;
         int runIndex = 0;
-        for (int i = 0; i < pronounced.length(); ) {
-            int cp = pronounced.codePointAt(i);
-            int[] syl = SpicyRomanizer.decompose(cp);
-            if (syl == null) {
-                pieces.add(new String(Character.toChars(cp)));
+        for (int i = 0; i < len; ) {
+            char c = pronounced.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onsetIdx = s / 588;
+                int vowelIdx = (s % 588) / 28;
+                int codaIdx = s % 28;
+                if (vowelIdx == NUC_UI && (onsetIdx != ON_NULL || runIndex > 0)) {
+                    vowelIdx = NUC_I;
+                }
+                String onset = onsetIdx == ON_R && prevCoda == CODA_L ? "l" : ONSET[onsetIdx];
+                String vowel = SpicyRomanizer.koreanDisplayVowel(vowelIdx, vn);
+                String coda = codaRoman(codaIdx);
+                if (onset.isEmpty() && coda.isEmpty()) {
+                    pieces.add(vowel);
+                } else {
+                    pieces.add(onset + vowel + coda);
+                }
+                prevCoda = codaIdx;
+                runIndex++;
+                i++;
+            } else if (c < 128) {
+                pieces.add(ASCII_STRINGS[c]);
+                if (Character.isWhitespace(c)) {
+                    prevCoda = 0;
+                    runIndex = 0;
+                }
+                i++;
+            } else {
+                int cp = pronounced.codePointAt(i);
+                int cc = Character.charCount(cp);
+                pieces.add(pronounced.substring(i, i + cc));
                 if (Character.isWhitespace(cp)) {
                     prevCoda = 0;
                     runIndex = 0;
                 }
-            } else {
-                applyUiPronunciation(syl, runIndex);
-                String onset = syl[0] == ON_R && prevCoda == CODA_L ? "l" : ONSET[syl[0]];
-                String vowel = SpicyRomanizer.koreanDisplayVowel(syl[1], vn);
-                pieces.add(onset + vowel + codaRoman(syl[2]));
-                prevCoda = syl[2];
-                runIndex++;
+                i += cc;
             }
-            i += Character.charCount(cp);
         }
         return pieces;
-    }
-
-    private static void applyUiPronunciation(int[] syl, int runIndex) {
-        if (syl == null || syl[1] != NUC_UI) return;
-        if (syl[0] != ON_NULL || runIndex > 0) syl[1] = NUC_I;
     }
 
     static java.util.List<String> romanizeReadablePieces(String text) {
@@ -165,134 +241,155 @@ public final class SpicyKoreanG2P {
     }
 
     static java.util.List<String> romanizeSyllablePieces(String text) {
-        java.util.ArrayList<String> pieces = new java.util.ArrayList<>();
-        if (text == null) return pieces;
-        // Tokenize into syllables; non-Hangul chars break adjacency.
+        if (text == null) return new java.util.ArrayList<>(0);
         int n = text.length();
-        // Buffer of consecutive syllables we can apply boundary rules within.
-        java.util.ArrayList<int[]> run = new java.util.ArrayList<>();
+        java.util.ArrayList<String> pieces = new java.util.ArrayList<>(n);
+        int[] run = new int[Math.min(n, 32) * 3];
+        int runCount = 0;
         for (int i = 0; i < n; ) {
-            int cp = text.codePointAt(i);
-            if (cp >= 0xAC00 && cp <= 0xD7A3) {
-                int s = cp - 0xAC00;
-                run.add(new int[]{s / 588, (s % 588) / 28, s % 28});
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int base = runCount * 3;
+                if (base + 3 > run.length) {
+                    run = java.util.Arrays.copyOf(run, run.length * 2);
+                }
+                run[base] = s / 588;
+                run[base + 1] = (s % 588) / 28;
+                run[base + 2] = s % 28;
+                runCount++;
+                i++;
             } else {
-                flush(run, pieces);
-                pieces.add(new String(Character.toChars(cp)));
+                if (runCount > 0) {
+                    flushFlat(run, runCount, pieces);
+                    runCount = 0;
+                }
+                if (c < 128) {
+                    pieces.add(ASCII_STRINGS[c]);
+                    i++;
+                } else {
+                    int cp = text.codePointAt(i);
+                    int cc = Character.charCount(cp);
+                    pieces.add(text.substring(i, i + cc));
+                    i += cc;
+                }
             }
-            i += Character.charCount(cp);
         }
-        flush(run, pieces);
+        if (runCount > 0) flushFlat(run, runCount, pieces);
         return pieces;
     }
 
-    private static void flush(java.util.ArrayList<int[]> run, java.util.List<String> out) {
-        if (run.isEmpty()) return;
-        applyRules(run);
+    private static void flushFlat(int[] run, int count, java.util.List<String> out) {
+        applyRulesFlat(run, count);
         int prevCoda = CODA_NONE;
-        for (int[] syl : run) {
-            // A ㄹ onset right after a ㄹ coda is the lateralized ㄹㄹ → write "ll", not "rl".
-            String onset = (syl[0] == ON_R && prevCoda == CODA_L) ? "l" : ONSET[syl[0]];
-            StringBuilder piece = new StringBuilder();
-            piece.append(onset).append(VOWEL[syl[1]]);
-            String coda = CODA_ROMAN[syl[2]];
-            piece.append(coda == null ? "" : coda);
-            out.add(piece.toString());
-            prevCoda = syl[2];
+        for (int i = 0; i < count; i++) {
+            int base = i * 3;
+            int onsetIdx = run[base];
+            int vowelIdx = run[base + 1];
+            int codaIdx = run[base + 2];
+            String onset = (onsetIdx == ON_R && prevCoda == CODA_L) ? "l" : ONSET[onsetIdx];
+            String vowel = VOWEL[vowelIdx];
+            String coda = CODA_ROMAN[codaIdx];
+            if (coda == null || coda.isEmpty()) {
+                out.add(onset.isEmpty() ? vowel : onset + vowel);
+            } else {
+                out.add(onset + vowel + coda);
+            }
+            prevCoda = codaIdx;
         }
-        run.clear();
     }
 
-    private static void applyRules(java.util.ArrayList<int[]> run) {
-        for (int[] syl : run) {
+    private static void applyRulesFlat(int[] run, int count) {
+        for (int i = 0; i < count; i++) {
+            int base = i * 3;
+            int onset = run[base];
             // 표준발음법 제5항 다만 3: 져/쪄/쳐 are pronounced 저/쩌/처.
-            if (syl[1] == NUC_YEO && (syl[0] == ON_J || syl[0] == ON_JJ || syl[0] == ON_CH)) {
-                syl[1] = NUC_EO;
+            if (run[base + 1] == NUC_YEO && (onset == ON_J || onset == ON_JJ || onset == ON_CH)) {
+                run[base + 1] = NUC_EO;
             }
         }
-        for (int i = 0; i + 1 < run.size(); i++) {
-            int[] cur = run.get(i);
-            int[] nxt = run.get(i + 1);
-            int coda = cur[2];
-            int onset = nxt[0];
-            int nuc = nxt[1];
-
+        for (int i = 0; i + 1 < count; i++) {
+            int curBase = i * 3;
+            int nxtBase = curBase + 3;
+            int coda = run[curBase + 2];
             if (coda == CODA_NONE) continue;
+
+            int onset = run[nxtBase];
+            int nuc = run[nxtBase + 1];
 
             if (onset == ON_NULL) {
                 // --- before a vowel: liaison / ㅎ-elision ---
                 if (coda == CODA_H) {                 // ㅎ + vowel → ㅎ drops
-                    cur[2] = CODA_NONE;
+                    run[curBase + 2] = CODA_NONE;
                     continue;
                 }
-                int[] split = liaisonSplit(coda);     // {codaLeft, movedOnset}
-                cur[2] = split[0];
-                int moved = split[1];
+                int left = LIAISON_LEFT[coda];
+                int moved = LIAISON_MOVED[coda];
+                run[curBase + 2] = left;
                 // palatalization: ㄷ/ㅌ moved before 이 → ㅈ/ㅊ
-                if (nuc == NUC_I && (moved == ON_D)) moved = ON_J;
-                else if (nuc == NUC_I && (moved == ON_T)) moved = ON_CH;
+                if (nuc == NUC_I && moved == ON_D) moved = ON_J;
+                else if (nuc == NUC_I && moved == ON_T) moved = ON_CH;
                 // 제23항: a plain onset moved off a double coda tensifies after the
                 // obstruent that stays behind (값이 → 갑씨, 없어 → 업써).
-                if (isObstruentCoda(split[0])) moved = tenseOnset(moved);
-                nxt[0] = moved;
+                if (isObstruentCoda(left)) moved = tenseOnset(moved);
+                run[nxtBase] = moved;
                 continue;
             }
 
             // --- before a consonant ---
             if (coda == CODA_NH || coda == CODA_LH) {
-                cur[2] = coda == CODA_NH ? CODA_N : CODA_L;
-                if (onset == ON_G) { nxt[0] = ON_K; continue; }
-                if (onset == ON_D) { nxt[0] = ON_T; continue; }
-                if (onset == ON_B) { nxt[0] = ON_P; continue; }
-                if (onset == ON_J) { nxt[0] = ON_CH; continue; }
-                if (onset == ON_S) { nxt[0] = ON_SS; continue; }
-                coda = cur[2];
+                run[curBase + 2] = coda == CODA_NH ? CODA_N : CODA_L;
+                if (onset == ON_G) { run[nxtBase] = ON_K; continue; }
+                if (onset == ON_D) { run[nxtBase] = ON_T; continue; }
+                if (onset == ON_B) { run[nxtBase] = ON_P; continue; }
+                if (onset == ON_J) { run[nxtBase] = ON_CH; continue; }
+                if (onset == ON_S) { run[nxtBase] = ON_SS; continue; }
+                coda = run[curBase + 2];
             }
-            int rep = codaRepresentative(coda);
+            int rep = CODA_REP[coda];
 
             // ㅎ aspiration, both orders
             if (coda == CODA_H) {
-                if (onset == ON_G) { nxt[0] = ON_K; cur[2] = CODA_NONE; continue; }
-                if (onset == ON_D) { nxt[0] = ON_T; cur[2] = CODA_NONE; continue; }
-                if (onset == ON_B) { nxt[0] = ON_P; cur[2] = CODA_NONE; continue; }
-                if (onset == ON_J) { nxt[0] = ON_CH; cur[2] = CODA_NONE; continue; }
-                if (onset == ON_S) { nxt[0] = ON_SS; cur[2] = CODA_NONE; continue; }
+                if (onset == ON_G) { run[nxtBase] = ON_K; run[curBase + 2] = CODA_NONE; continue; }
+                if (onset == ON_D) { run[nxtBase] = ON_T; run[curBase + 2] = CODA_NONE; continue; }
+                if (onset == ON_B) { run[nxtBase] = ON_P; run[curBase + 2] = CODA_NONE; continue; }
+                if (onset == ON_J) { run[nxtBase] = ON_CH; run[curBase + 2] = CODA_NONE; continue; }
+                if (onset == ON_S) { run[nxtBase] = ON_SS; run[curBase + 2] = CODA_NONE; continue; }
                 rep = CODA_D; // ㅎ otherwise neutralizes to ㄷ before consonants
             } else if (onset == ON_H) {
-                if (rep == CODA_G) { nxt[0] = ON_K; cur[2] = CODA_NONE; continue; }
-                if (rep == CODA_D) { nxt[0] = ON_T; cur[2] = CODA_NONE; continue; }
-                if (rep == CODA_B) { nxt[0] = ON_P; cur[2] = CODA_NONE; continue; }
+                if (rep == CODA_G) { run[nxtBase] = ON_K; run[curBase + 2] = CODA_NONE; continue; }
+                if (rep == CODA_D) { run[nxtBase] = ON_T; run[curBase + 2] = CODA_NONE; continue; }
+                if (rep == CODA_B) { run[nxtBase] = ON_P; run[curBase + 2] = CODA_NONE; continue; }
             }
 
-            cur[2] = rep;
+            run[curBase + 2] = rep;
 
             // tensification (제23항): plain ㄱㄷㅂㅅㅈ tense after an obstruent coda
             // (없지 → 업찌, 있게 → 읻께, 됐단 → 뙈딴).
-            if (isObstruentCoda(rep)) nxt[0] = tenseOnset(onset);
+            if (isObstruentCoda(rep)) run[nxtBase] = tenseOnset(onset);
 
             // obstruent nasalization: ㄱ/ㄷ/ㅂ + ㄴ/ㅁ
-            if (onset == ON_N || onset == ON_M_ONSET()) {
-                cur[2] = nasalizeStop(rep);
+            if (onset == ON_N || onset == ON_M) {
+                run[curBase + 2] = nasalizeStop(rep);
             }
 
             // ㄹ interactions
             if (onset == ON_R) {
-                if (cur[2] == CODA_N || cur[2] == CODA_L) {
-                    cur[2] = CODA_L;                  // lateralization (ㄴ→ㄹ before ㄹ; ㄹ+ㄹ)
+                if (run[curBase + 2] == CODA_N || run[curBase + 2] == CODA_L) {
+                    run[curBase + 2] = CODA_L;                  // lateralization (ㄴ→ㄹ before ㄹ; ㄹ+ㄹ)
                 } else {
-                    nxt[0] = ON_N;                    // ㄹ → ㄴ after other consonants
-                    cur[2] = nasalizeStop(cur[2]);    // and the preceding stop nasalizes before new ㄴ
+                    run[nxtBase] = ON_N;                        // ㄹ → ㄴ after other consonants
+                    run[curBase + 2] = nasalizeStop(run[curBase + 2]);    // and the preceding stop nasalizes before new ㄴ
                 }
-            } else if (cur[2] == CODA_L && onset == ON_N) {
-                nxt[0] = ON_R;                        // ㄹ + ㄴ → ㄹ + ㄹ
+            } else if (run[curBase + 2] == CODA_L && onset == ON_N) {
+                run[nxtBase] = ON_R;                        // ㄹ + ㄴ → ㄹ + ㄹ
             }
         }
-        for (int[] syl : run) {
-            if (syl[2] != CODA_NONE) syl[2] = codaRepresentative(syl[2]);
+        for (int i = 0; i < count; i++) {
+            int c = run[i * 3 + 2];
+            if (c != CODA_NONE) run[i * 3 + 2] = CODA_REP[c];
         }
     }
-
-    private static int ON_M_ONSET() { return 6; } // ㅁ onset index
 
     private static boolean isObstruentCoda(int rep) {
         return rep == CODA_G || rep == CODA_D || rep == CODA_B;
@@ -306,53 +403,6 @@ public final class SpicyKoreanG2P {
         if (onset == ON_S) return ON_SS;
         if (onset == ON_J) return 13;
         return onset;
-    }
-
-    /** Underlying coda → {coda remaining on this syllable, onset consonant that moves to the next}. */
-    private static int[] liaisonSplit(int coda) {
-        switch (coda) {
-            case 1:  return new int[]{CODA_NONE, ON_G};   // ㄱ
-            case 2:  return new int[]{CODA_NONE, 1};      // ㄲ → onset ㄲ
-            case 3:  return new int[]{CODA_G, ON_S};      // ㄳ → ㄱ stays, ㅅ moves
-            case 4:  return new int[]{CODA_NONE, ON_N};   // ㄴ
-            case 5:  return new int[]{CODA_N, ON_J};      // ㄵ → ㄴ stays, ㅈ moves
-            case 6:  return new int[]{CODA_NONE, ON_N};   // ㄶ → ㅎ drops, ㄴ moves
-            case 7:  return new int[]{CODA_NONE, ON_D};   // ㄷ
-            case 8:  return new int[]{CODA_NONE, ON_R};   // ㄹ
-            case 9:  return new int[]{CODA_L, ON_G};      // ㄺ → ㄹ stays, ㄱ moves
-            case 10: return new int[]{CODA_L, 6};         // ㄻ → ㄹ stays, ㅁ moves
-            case 11: return new int[]{CODA_L, ON_B};      // ㄼ → ㄹ stays, ㅂ moves
-            case 12: return new int[]{CODA_L, ON_S};      // ㄽ → ㄹ stays, ㅅ moves
-            case 13: return new int[]{CODA_L, ON_T};      // ㄾ → ㄹ stays, ㅌ moves
-            case 14: return new int[]{CODA_L, ON_P};      // ㄿ → ㄹ stays, ㅍ moves
-            case 15: return new int[]{CODA_NONE, ON_R};   // ㅀ → ㅎ drops, ㄹ moves (싫어 → 시러)
-            case 16: return new int[]{CODA_NONE, ON_M_ONSET()}; // ㅁ
-            case 17: return new int[]{CODA_NONE, ON_B};   // ㅂ
-            case 18: return new int[]{CODA_B, ON_S};      // ㅄ → ㅂ stays, ㅅ moves
-            case 19: return new int[]{CODA_NONE, ON_S};   // ㅅ
-            case 20: return new int[]{CODA_NONE, ON_SS};  // ㅆ
-            case 21: return new int[]{CODA_NG, ON_NULL};  // ㅇ (ng) — stays, nothing moves
-            case 22: return new int[]{CODA_NONE, ON_J};   // ㅈ
-            case 23: return new int[]{CODA_NONE, ON_CH};  // ㅊ
-            case 24: return new int[]{CODA_NONE, ON_K};   // ㅋ
-            case 25: return new int[]{CODA_NONE, ON_T};   // ㅌ
-            case 26: return new int[]{CODA_NONE, ON_P};   // ㅍ
-            default: return new int[]{CODA_NONE, ON_NULL};
-        }
-    }
-
-    /** Underlying coda → one of the 7 representative final sounds. */
-    private static int codaRepresentative(int coda) {
-        switch (coda) {
-            case 1: case 2: case 24: case 9:  return CODA_G;   // ㄱㄲㅋㄺ
-            case 4: case 5: case 6:           return CODA_N;   // ㄴㄵㄶ
-            case 7: case 19: case 20: case 22: case 23: case 25: case 27: return CODA_D; // ㄷㅅㅆㅈㅊㅌㅎ
-            case 8: case 11: case 12: case 13: case 15: return CODA_L;   // ㄹㄼㄽㄾㅀ
-            case 16: case 10:                 return CODA_M;   // ㅁㄻ
-            case 17: case 18: case 26: case 14: return CODA_B; // ㅂㅄㅍㄿ
-            case 21:                          return CODA_NG;  // ㅇ
-            default:                          return CODA_NONE;
-        }
     }
 
     private static int nasalizeStop(int rep) {

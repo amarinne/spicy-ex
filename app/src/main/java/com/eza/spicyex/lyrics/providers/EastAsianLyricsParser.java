@@ -46,7 +46,8 @@ import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
  */
 final class EastAsianLyricsParser {
     private static final Pattern YRC_LINE_HEADER = Pattern.compile("^\\[(\\d+),(\\d+)\\](.*)$");
-    private static final Pattern YRC_WORD = Pattern.compile("\\((\\d+),(\\d+)(?:,-?\\d+)?\\)([^(]*)");
+    private static final Pattern YRC_WORD = Pattern.compile(
+            "\\((\\d+),(\\d+)(?:,-?\\d+)?\\)(.*?)(?=\\(\\d+,\\d+(?:,-?\\d+)?\\)|$)");
     private static final Pattern QQ_QRC_LINE_HEADER = Pattern.compile("^\\[(\\d+),(\\d+)\\](.*)$");
     private static final Pattern QQ_QRC_WORD = Pattern.compile("(.*?)\\((\\d+),(\\d+)\\)");
     private static final Pattern QQ_CREDIT_LABEL = Pattern.compile(
@@ -77,7 +78,7 @@ final class EastAsianLyricsParser {
         if (isBlank(synced)) {
             boolean successful = (int) Json.optDouble(object, 200d, "code") == 200;
             JsonElement lyric = lrcObject == null ? null : lrcObject.get("lyric");
-            if (successful && ((object.has("nolyric") && object.get("nolyric").getAsBoolean())
+            if (successful && (Json.optBoolean(object, false, "nolyric")
                     || (lyric != null && lyric.isJsonPrimitive()
                     && lyric.getAsJsonPrimitive().isString()))) {
                 throw ProviderFailure.notFound("NetEase lyric empty");

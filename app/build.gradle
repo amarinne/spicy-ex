@@ -111,8 +111,8 @@ android {
         minSdk 27
         targetSdk 35
         buildConfigField 'String', 'MODULE_SOURCE_SHA256', '"' + moduleSourceHash + '"'
-        versionCode 1233
-        versionName "2.4.16+B1233-20261214T2236Z"
+        versionCode 1245
+        versionName "2.5.0+B1245-20261221T1117Z"
         def diagnosticIntakeUrl = providers.gradleProperty("DIAGNOSTIC_INTAKE_URL")
                 .orElse("https://reports.eza.dpdns.org/v1/reports")
                 .get()

@@ -296,6 +296,51 @@ public class LyricsParserSpicyMetadataTest {
                 () -> parser.parseSpicyLyrics(null, track, root.toString(), false));
     }
 
+    @Test
+    public void parseSyllableLyricsHandlesNullIsPartOfWordInStreamAndDomPaths() {
+        JsonObject syl1 = new JsonObject();
+        syl1.addProperty("Text", "Hello");
+        syl1.add("IsPartOfWord", com.google.gson.JsonNull.INSTANCE);
+        syl1.addProperty("StartTime", 1.0);
+        syl1.addProperty("EndTime", 1.5);
+        JsonObject syl2 = new JsonObject();
+        syl2.addProperty("Text", "world");
+        syl2.add("isPartOfWord", com.google.gson.JsonNull.INSTANCE);
+        syl2.addProperty("StartTime", 1.5);
+        syl2.addProperty("EndTime", 2.0);
+        JsonArray syllables = new JsonArray();
+        syllables.add(syl1);
+        syllables.add(syl2);
+
+        // DOM fallback path
+        LyricsParser.ParsedSyllableLine domParsed = LyricsParser.parseSyllableLine(
+                syllables, "Hello world", 1000L, 2000L, "null-pow");
+        assertEquals("Hello world", domParsed.text);
+        assertNull(domParsed.segments.get(0).providerPartOfWord);
+        assertNull(domParsed.segments.get(1).providerPartOfWord);
+
+        // Streaming FastJsonCursor path
+        JsonObject lead = new JsonObject();
+        lead.addProperty("Text", "Hello world");
+        lead.addProperty("StartTime", 1.0);
+        lead.addProperty("EndTime", 2.0);
+        lead.add("Syllables", syllables);
+        JsonObject item = new JsonObject();
+        item.addProperty("Type", "Vocal");
+        item.add("Lead", lead);
+        JsonArray content = new JsonArray();
+        content.add(item);
+        JsonObject lyrics = new JsonObject();
+        lyrics.addProperty("Type", "Syllable");
+        lyrics.add("Content", content);
+
+        LyricsDocument doc = parser.parseSpicyLyrics(
+                null, track, queryResponse(queryResult(lyrics)).toString(), false);
+        assertEquals("Hello world", doc.lines.get(0).text);
+        assertNull(doc.lines.get(0).syllables.get(0).providerPartOfWord);
+        assertNull(doc.lines.get(0).syllables.get(1).providerPartOfWord);
+    }
+
     private static JsonObject queryResponse(JsonObject result) {
         JsonObject query = new JsonObject();
         query.addProperty("operationId", "0");

@@ -47,11 +47,41 @@ public final class ChineseCharacterConverter {
      */
     public static String cantoneseLookupForm(String text) {
         if (text == null || text.isEmpty()) return text == null ? "" : text;
+        if (text.length() == 1) {
+            char c = text.charAt(0);
+            if (!Character.isSurrogate(c)) {
+                return cantoneseLookupSingleBmp(text, c);
+            }
+        }
         int[] input = codePoints(text);
         if (Simplified.CONVERSION.changesAny(input)) return text;
         String converted = traditionalString(input, false);
         return converted.codePointCount(0, converted.length()) == input.length
                 ? converted : text;
+    }
+
+    /** Zero-allocation single BMP character Cantonese lookup form (matching {@link #cantoneseLookupForm}). */
+    static int cantoneseLookupSingleChar(int cp) {
+        if (cp < 0 || cp > 0xFFFF) return cp;
+        String simp = Simplified.CONVERSION.singleValue(cp);
+        if (simp != null && !(simp.length() == 1 && simp.charAt(0) == cp)) {
+            return cp;
+        }
+        String trad = Traditional.CONVERSION.singleValue(cp);
+        if (trad == null || trad.isEmpty()) return cp;
+        if (trad.length() == 1 && !Character.isSurrogate(trad.charAt(0))) return trad.charAt(0);
+        if (trad.codePointCount(0, trad.length()) == 1) return trad.codePointAt(0);
+        return cp;
+    }
+
+    private static String cantoneseLookupSingleBmp(String original, char c) {
+        String simp = Simplified.CONVERSION.singleValue(c);
+        if (simp != null && !(simp.length() == 1 && simp.charAt(0) == c)) {
+            return original;
+        }
+        String trad = Traditional.CONVERSION.singleValue(c);
+        if (trad == null || trad.isEmpty()) return original;
+        return trad.codePointCount(0, trad.length()) == 1 ? trad : original;
     }
 
     private static int[] convertPoints(int[] input, Trie dictionary) {
@@ -63,15 +93,14 @@ public final class ChineseCharacterConverter {
     private static String convertToString(int[] input, Trie dictionary, String originalIfUnchanged,
                                           boolean canReturnOriginal) {
         StringBuilder out = null;
-        int copiedUpTo = 0;
         for (int start = 0; start < input.length; ) {
-            int matchEnd = dictionary.matchEnd(input, start, input.length, false);
-            if (matchEnd > start) {
-                String value = dictionary.matchValue(input, start, matchEnd);
+            long packed = dictionary.matchPacked(input, start, input.length, false);
+            if (packed >= 0L) {
+                int matchEnd = (int) (packed >>> 32);
+                String value = dictionary.valueOf((int) packed);
                 if (out == null) {
                     if (matchesSlice(value, input, start, matchEnd)) {
                         start = matchEnd;
-                        copiedUpTo = matchEnd;
                         continue;
                     }
                     out = new StringBuilder(input.length * 2);
@@ -79,12 +108,10 @@ public final class ChineseCharacterConverter {
                 }
                 out.append(value);
                 start = matchEnd;
-                copiedUpTo = matchEnd;
             } else {
                 int end = unmatchedEnd(input, start, input.length);
                 if (out != null) appendCodePoints(out, input, start, end);
                 start = end;
-                copiedUpTo = end;
             }
         }
         if (out == null) {
@@ -97,9 +124,10 @@ public final class ChineseCharacterConverter {
     private static String traditionalString(int[] input, boolean regionalVariants) {
         StringBuilder output = new StringBuilder(input.length * 2);
         for (int start = 0; start < input.length; ) {
-            int phraseEnd = Traditional.CONVERSION.matchEnd(input, start, input.length, true);
-            if (phraseEnd > start) {
-                String phraseValue = Traditional.CONVERSION.matchValue(input, start, phraseEnd);
+            long packed = Traditional.CONVERSION.matchPacked(input, start, input.length, true);
+            if (packed >= 0L) {
+                int phraseEnd = (int) (packed >>> 32);
+                String phraseValue = Traditional.CONVERSION.valueOf((int) packed);
                 if (regionalVariants) {
                     int[] phrasePoints = codePoints(phraseValue);
                     output.append(convertToString(phrasePoints, Traditional.VARIANTS, phraseValue, true));
@@ -130,9 +158,10 @@ public final class ChineseCharacterConverter {
     private static void appendConvertedRange(StringBuilder out, int[] input, int rangeStart,
                                              int rangeEnd, Trie dictionary) {
         for (int start = rangeStart; start < rangeEnd; ) {
-            int matchEnd = dictionary.matchEnd(input, start, rangeEnd, false);
-            if (matchEnd > start) {
-                out.append(dictionary.matchValue(input, start, matchEnd));
+            long packed = dictionary.matchPacked(input, start, rangeEnd, false);
+            if (packed >= 0L) {
+                int matchEnd = (int) (packed >>> 32);
+                out.append(dictionary.valueOf((int) packed));
                 start = matchEnd;
             } else {
                 int end = unmatchedEnd(input, start, rangeEnd);
@@ -281,9 +310,13 @@ public final class ChineseCharacterConverter {
 
     /** Compact immutable trie. Builder maps are discarded after loading a dictionary group. */
     static final class Trie {
+        private static final int ROOT_BMP_START = 0x3400;
+        private static final int ROOT_BMP_END = 0xA000;
         private final int[] firstEdge, edgeCounts, edgeCodePoints, edgeTargets;
         private final String[] values;
         private final boolean[] segmentationTerminals;
+        /** O(1) root transition table for BMP Han code points (0x3400..0x9FFF); 0 = absent. */
+        private final int[] rootBmp;
 
         Trie(int[] firstEdge, int[] edgeCounts, int[] edgeCodePoints, int[] edgeTargets,
                 String[] values, boolean[] segmentationTerminals) {
@@ -293,20 +326,72 @@ public final class ChineseCharacterConverter {
             this.edgeTargets = edgeTargets;
             this.values = values;
             this.segmentationTerminals = segmentationTerminals;
+            int[] bmp = null;
+            if (edgeCounts.length > 0 && edgeCounts[0] > 64) {
+                bmp = new int[ROOT_BMP_END - ROOT_BMP_START];
+                int f = firstEdge[0];
+                int end = f + edgeCounts[0];
+                for (int e = f; e < end; e++) {
+                    int cp = edgeCodePoints[e];
+                    if (cp >= ROOT_BMP_START && cp < ROOT_BMP_END) {
+                        bmp[cp - ROOT_BMP_START] = edgeTargets[e];
+                    }
+                }
+            }
+            this.rootBmp = bmp;
+        }
+
+        private int stepRoot(int cp) {
+            if (rootBmp != null && cp >= ROOT_BMP_START && cp < ROOT_BMP_END) {
+                int target = rootBmp[cp - ROOT_BMP_START];
+                return target == 0 ? -1 : target;
+            }
+            return stepChild(0, cp);
+        }
+
+        private int stepChild(int node, int cp) {
+            int count = edgeCounts[node];
+            if (count == 0) return -1;
+            int start = firstEdge[node];
+            if (count <= 8) {
+                int end = start + count;
+                for (int i = start; i < end; i++) {
+                    int k = edgeCodePoints[i];
+                    if (k == cp) return edgeTargets[i];
+                    if (k > cp) return -1;
+                }
+                return -1;
+            }
+            int edge = Arrays.binarySearch(edgeCodePoints, start, start + count, cp);
+            return edge < 0 ? -1 : edgeTargets[edge];
+        }
+
+        String valueOf(int node) {
+            return values[node];
+        }
+
+        String singleValue(int cp) {
+            int node = stepRoot(cp);
+            return node < 0 ? null : values[node];
         }
 
         boolean changesAny(int[] input) {
             for (int start = 0; start < input.length; ) {
-                int node = 0, matchedEnd = -1;
+                int node = stepRoot(input[start]);
+                int matchedEnd = -1;
                 String value = null;
-                for (int i = start; i < input.length; i++) {
-                    int edge = Arrays.binarySearch(edgeCodePoints,
-                            firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
-                    if (edge < 0) break;
-                    node = edgeTargets[edge];
+                if (node >= 0) {
                     if (values[node] != null) {
-                        matchedEnd = i + 1;
+                        matchedEnd = start + 1;
                         value = values[node];
+                    }
+                    for (int i = start + 1; i < input.length; i++) {
+                        node = stepChild(node, input[i]);
+                        if (node < 0) break;
+                        if (values[node] != null) {
+                            matchedEnd = i + 1;
+                            value = values[node];
+                        }
                     }
                 }
                 if (matchedEnd > start) {
@@ -319,13 +404,36 @@ public final class ChineseCharacterConverter {
             return false;
         }
 
+        long matchPacked(int[] input, int start, int limit, boolean segmentationOnly) {
+            int node = stepRoot(input[start]);
+            if (node < 0) return -1L;
+            int matchedEnd = -1;
+            int matchedNode = -1;
+            if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
+                matchedEnd = start + 1;
+                matchedNode = node;
+            }
+            for (int i = start + 1; i < limit; i++) {
+                node = stepChild(node, input[i]);
+                if (node < 0) break;
+                if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
+                    matchedEnd = i + 1;
+                    matchedNode = node;
+                }
+            }
+            return matchedEnd < 0 ? -1L : (((long) matchedEnd) << 32) | (matchedNode & 0xFFFFFFFFL);
+        }
+
         int matchEnd(int[] input, int start, int limit, boolean segmentationOnly) {
-            int node = 0, matchedEnd = -1;
-            for (int i = start; i < limit; i++) {
-                int edge = Arrays.binarySearch(edgeCodePoints,
-                        firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
-                if (edge < 0) break;
-                node = edgeTargets[edge];
+            int node = stepRoot(input[start]);
+            if (node < 0) return -1;
+            int matchedEnd = -1;
+            if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
+                matchedEnd = start + 1;
+            }
+            for (int i = start + 1; i < limit; i++) {
+                node = stepChild(node, input[i]);
+                if (node < 0) break;
                 if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
                     matchedEnd = i + 1;
                 }
@@ -333,30 +441,9 @@ public final class ChineseCharacterConverter {
             return matchedEnd;
         }
 
-        String matchValue(int[] input, int start, int end) {
-            int node = 0;
-            for (int i = start; i < end; i++) {
-                int edge = Arrays.binarySearch(edgeCodePoints,
-                        firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
-                node = edgeTargets[edge];
-            }
-            return values[node];
-        }
-
         Match match(int[] input, int start, int limit, boolean segmentationOnly) {
-            int node = 0, matchedEnd = -1;
-            String value = null;
-            for (int i = start; i < limit; i++) {
-                int edge = Arrays.binarySearch(edgeCodePoints,
-                        firstEdge[node], firstEdge[node] + edgeCounts[node], input[i]);
-                if (edge < 0) break;
-                node = edgeTargets[edge];
-                if (values[node] != null && (!segmentationOnly || segmentationTerminals[node])) {
-                    matchedEnd = i + 1;
-                    value = values[node];
-                }
-            }
-            return matchedEnd < 0 ? null : new Match(matchedEnd, value);
+            long packed = matchPacked(input, start, limit, segmentationOnly);
+            return packed < 0L ? null : new Match((int) (packed >>> 32), values[(int) packed]);
         }
     }
 

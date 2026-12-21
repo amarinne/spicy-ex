@@ -66,6 +66,36 @@ public class ReadingPlanFactoryTest {
         assertEquals("local-line-fallback", plan.readingUnits.get(0).logicalGroupId);
     }
 
+    @Test
+    public void nfdChunkSplitInsidePrecomposedCharacterFallsBackCleanly() {
+        assertNfdSplitFallback("がa", "か", "\u3099", "a");
+        assertNfdSplitFallback("йa", "и", "\u0306", "a");
+    }
+
+    private static void assertNfdSplitFallback(String display, String... chunks) {
+        LyricsLine line = new LyricsLine();
+        line.text = display;
+        line.startMs = 1_000L;
+        line.endMs = 2_000L;
+        long cursor = line.startMs;
+        for (int i = 0; i < chunks.length; i++) {
+            SyllableSegment seg = new SyllableSegment();
+            seg.spanId = String.valueOf(i);
+            seg.text = chunks[i];
+            seg.sourceText = chunks[i];
+            seg.romanizedText = chunks[i];
+            seg.startMs = cursor;
+            seg.endMs = cursor + 200L;
+            line.syllables.add(seg);
+            cursor = seg.endMs;
+        }
+        RenderPlan plan = ReadingPlanFactory.timedLegacy(line, display, "LocalScript");
+        assertNotNull(plan);
+        assertEquals(display, plan.joinedDisplayText);
+        assertTrue("must fall back cleanly without throwing", plan.timedReadingUnits.isEmpty());
+        assertEquals("local-line-fallback", plan.readingUnits.get(0).logicalGroupId);
+    }
+
     private static LyricsLine chineseLine(String text, String... spans) {
         LyricsLine line = new LyricsLine();
         line.text = text;

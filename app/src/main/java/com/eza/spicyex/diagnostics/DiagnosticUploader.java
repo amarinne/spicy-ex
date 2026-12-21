@@ -28,7 +28,7 @@ public final class DiagnosticUploader {
     private static final int RESPONSE_LIMIT_BYTES = 32 * 1024;
     private static final String REPORT_PATH = "/v1/reports";
     private static final String RETENTION_POLICY_INDEFINITE = "indefinite";
-    private final OkHttpClient client = new OkHttpClient.Builder()
+    private static final OkHttpClient SHARED_CLIENT = new OkHttpClient.Builder()
             // Happy Eyeballs: race IPv4/IPv6 instead of trying routes in order.
             .fastFallback(true)
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -38,6 +38,11 @@ public final class DiagnosticUploader {
             .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .build();
+    private final OkHttpClient client = SHARED_CLIENT;
+
+    OkHttpClient client() {
+        return client;
+    }
 
     public void upload(String endpoint, SpicyDiagnosticReportFactory.Draft draft,
                        ResultCallback callback) {

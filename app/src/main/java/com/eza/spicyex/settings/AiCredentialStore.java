@@ -76,6 +76,10 @@ public final class AiCredentialStore {
             // every request afterwards with an auth error.
             return false;
         }
+        if (!isValidSecret(value)) {
+            // HTTP header values reject controls, whitespace, and non-ASCII characters.
+            return false;
+        }
         String encrypted = cipher.encrypt(value);
         if (encrypted == null || encrypted.isEmpty()) {
             Diagnostics.event("AiCredentialStore", "encrypt_failed");
@@ -128,6 +132,14 @@ public final class AiCredentialStore {
             return value.substring(0, 1) + "••••" + value.substring(value.length() - 1);
         }
         return "••••";
+    }
+
+    private static boolean isValidSecret(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x21 || c > 0x7E) return false;
+        }
+        return true;
     }
 
     private static String nz(String value) {

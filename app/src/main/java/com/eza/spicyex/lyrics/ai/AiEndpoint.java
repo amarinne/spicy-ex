@@ -71,8 +71,13 @@ public final class AiEndpoint {
             return new Validated("", Problem.INSECURE);
         }
 
+        int port = uri.getPort();
+        if (port != -1 && (port < 1 || port > 65535)) {
+            return new Validated("", Problem.MALFORMED);
+        }
+
         StringBuilder normalized = new StringBuilder(scheme).append("://").append(host);
-        if (uri.getPort() > 0) normalized.append(':').append(uri.getPort());
+        if (port > 0) normalized.append(':').append(port);
         String path = AiText.nz(uri.getPath());
         while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
         normalized.append(path);

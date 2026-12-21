@@ -156,4 +156,34 @@ public class AiRequestLiveStateTest {
                 + "Attempt 2 \u00b7 C0\nretry", trace);
         AiRequestLiveState.clearForTest();
     }
+
+    @Test
+    public void snapshotDoesNotLeakPreviousTrackFailureOrSettledReasoning() {
+        // Song A fails with payload and reasoning.
+        AiRequestLiveState.begin(LayerKind.MEANING, "digest-A", "run-a");
+        AiRequestLiveState.attempt(LayerKind.MEANING, "digest-A", "run-a", "C0", 1, "song A body");
+        AiRequestLiveState.reasoning(LayerKind.MEANING, "digest-A", "run-a", "C0", 1,
+                "song A reasoning");
+        AiRequestLiveState.fail(LayerKind.MEANING, "digest-A", "run-a", "truncated", 0, "");
+
+        // Song B starts and completes via cache reuse (no payload).
+        AiRequestLiveState.begin(LayerKind.MEANING, "digest-B", "run-b");
+        AiRequestLiveState.complete(LayerKind.MEANING, "digest-B", "run-b");
+
+        AiRequestLiveState.Snapshot songB = AiRequestLiveState.snapshot(LayerKind.MEANING, "digest-B");
+        assertEquals(AiRequestLiveState.Phase.COMPLETE, songB.current.phase);
+        assertFalse("song B snapshot must not show song A's previousFailure",
+                songB.previousFailure.isFailure());
+        assertFalse(songB.previousFailure.hasPayload());
+        assertFalse("song B snapshot must not show song A's lastSettled reasoning",
+                songB.lastSettled.hasReasoning());
+        assertFalse(songB.lastSettled.hasPayload());
+
+        // Digest-independent diagnostic views still retain Song A.
+        AiRequestLiveState.Snapshot diag = AiRequestLiveState.diagnosticSnapshot(LayerKind.MEANING);
+        assertTrue(diag.previousFailure.isFailure());
+        assertTrue(diag.previousFailure.payload.contains("song A body"));
+        assertTrue(diag.lastSettled.reasoning.contains("song A reasoning"));
+        assertTrue(AiRequestLiveState.lastFailure(LayerKind.MEANING).isFailure());
+    }
 }

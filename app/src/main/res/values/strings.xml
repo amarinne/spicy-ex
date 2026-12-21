@@ -226,7 +226,7 @@
     <string name="settings_reading_style">Reading style</string>
     <string name="settings_reading_standard">Standard</string>
     <string name="settings_reading_pack_required">Language pack required</string>
-    <string name="settings_reading_hidden">Hidden</string>
+    <string name="settings_reading_hidden">Hide</string>
     <string name="settings_chinese_cycle_sequence">%1$s → %2$s → %3$s</string>
     <string name="settings_option_russian">Russian</string>
     <string name="settings_option_ukrainian">Ukrainian</string>
@@ -412,7 +412,7 @@
     <string name="lyrics_ai_retry_warning_title">Retry AI request?</string>
     <string name="lyrics_ai_retry_warning">Request failed. Retry anyway?</string>
     <string name="lyrics_ai_cancel">Cancel</string>
-    <string name="lyrics_ai_refine_again">Refine again…</string>
+    <string name="lyrics_ai_refine_again">Refine again</string>
     <string name="lyrics_ai_restore_baseline">Restore baseline</string>
     <string name="lyrics_ai_restore_google">Restore Google Translate</string>
     <string name="lyrics_ai_refined_google">AI refined the Google Translate version.</string>
@@ -518,7 +518,7 @@
     <string name="settings_label_lyrics_track_info_show_artist">Show artist</string>
     <string name="settings_label_lyrics_track_info_show_album">Show album</string>
     <string name="settings_label_lyrics_track_info_text_size_adaptive">Adaptive track info text size</string>
-    <string name="settings_layout_editor">Layout editor…</string>
+    <string name="settings_layout_editor">Layout editor</string>
     <string name="settings_layout_editor_always">Always</string>
     <string name="settings_layout_editor_reset">Reset</string>
     <string name="settings_layout_editor_reset_confirm_title">Reset layout?</string>
@@ -566,12 +566,12 @@
     <string name="settings_option_solid">Solid</string>
     <string name="settings_option_blur">Blur</string>
     <string name="settings_option_header">Header</string>
-    <string name="settings_card_editor">Now playing card editor…</string>
+    <string name="settings_card_editor">Now playing card editor</string>
     <string name="settings_layout_editor_demo_lyrics">Demo</string>
     <string name="settings_layout_editor_live_lyrics">Live</string>
     <string name="settings_layout_editor_element_card">Now playing card</string>
     <string name="settings_layout_editor_card_caption">Now playing card</string>
-    <string name="settings_layout_editor_font_pick_file">Pick file…</string>
+    <string name="settings_layout_editor_font_pick_file">Pick file</string>
     <string name="settings_layout_editor_font_pick_failed">Couldn\'t read that font file</string>
     <string name="settings_section_pip">Picture-in-picture</string>
     <string name="settings_label_lyrics_pip_shape">Window shape</string>

@@ -35,15 +35,28 @@ public final class LyricsDocumentProcessor {
         if (doc == null) return;
         ProviderTimingPolicy.rebalanceStaticTimings(doc);
         ProviderTimingPolicy.fillMissingEndTimes(doc);
-        applyProviderTranslations(context, doc);
-        applyCachedGoogleEnhancements(context, doc, processingVersion);
-        initProcessing(context, doc);
+        SpotifyPlusConfig config = context != null ? SpotifyPlusConfig.from(context) : null;
+        TranslationConfig translation = TranslationConfig.read(config);
+        applyProviderTranslations(context, doc, translation);
+        String fullText = collectText(doc);
+        String sourceLang = effectiveSourceLanguage(translation, doc.language);
+        SpicyProcessing.ProcessingFlags fullFlags = SpicyProcessing.flagsFor(fullText, sourceLang, translation.target);
+        applyCachedGoogleEnhancements(context, doc, processingVersion, translation, sourceLang, fullFlags);
+        initProcessing(doc, fullText, translation, sourceLang, fullFlags);
     }
 
     public static String collectText(LyricsDocument doc) {
         if (doc == null || doc.lines == null || doc.lines.isEmpty()) return "";
-        StringBuilder out = new StringBuilder();
-        for (LyricsLine line : doc.lines) {
+        int size = doc.lines.size();
+        int totalLen = 0;
+        for (int i = 0; i < size; i++) {
+            LyricsLine line = doc.lines.get(i);
+            if (line != null && !isBlank(line.text)) totalLen += line.text.length() + 1;
+        }
+        if (totalLen == 0) return "";
+        StringBuilder out = new StringBuilder(totalLen);
+        for (int i = 0; i < size; i++) {
+            LyricsLine line = doc.lines.get(i);
             if (line == null || isBlank(line.text)) continue;
             if (out.length() > 0) out.append('\n');
             out.append(line.text);
@@ -166,14 +179,37 @@ public final class LyricsDocumentProcessor {
      */
     public static String publicationFingerprint(LyricsDocument doc) {
         if (doc == null) return "";
-        CanonicalBase base = canonicalBaseOf(doc);
+        int lineCount = doc.lines.size();
+        String[] rowIds = new String[lineCount];
+        String baseDigest = CanonicalBase.digestOfDocument(doc, rowIds);
+        Digests.Hasher hasher = Digests.startSha256();
+        if (hasher != null) {
+            hasher.text(baseDigest);
+            for (int i = 0; i < lineCount; i++) {
+                String rowId = rowIds[i];
+                if (rowId == null) continue;
+                LyricsLine line = doc.lines.get(i);
+                if (line == null) continue;
+                hasher.sep('\u001f').text(rowId)
+                        .sep('\u001e').text(safeText(line.romanizedText))
+                        .sep('\u001e').text(safeText(line.translatedText))
+                        .sep('\u001e').text(line.readingRenderPlan == null
+                                ? "" : safeText(line.readingRenderPlan.joinedDisplayText));
+                for (int s = 0, sn = line.syllables.size(); s < sn; s++) {
+                    SyllableSegment segment = line.syllables.get(s);
+                    if (segment != null) hasher.sep('\u001d').text(safeText(segment.romanizedText));
+                }
+            }
+            return hasher.finishHex();
+        }
         StringBuilder payload = new StringBuilder(256);
-        payload.append(base.digest);
-        for (CanonicalRow row : base.rows) {
-            if (row.index >= doc.lines.size()) break;
-            LyricsLine line = doc.lines.get(row.index);
+        payload.append(baseDigest);
+        for (int i = 0; i < lineCount; i++) {
+            String rowId = rowIds[i];
+            if (rowId == null) continue;
+            LyricsLine line = doc.lines.get(i);
             if (line == null) continue;
-            payload.append('\u001f').append(row.rowId)
+            payload.append('\u001f').append(rowId)
                     .append('\u001e').append(safeText(line.romanizedText))
                     .append('\u001e').append(safeText(line.translatedText))
                     .append('\u001e').append(line.readingRenderPlan == null
@@ -249,23 +285,38 @@ public final class LyricsDocumentProcessor {
      */
     public static boolean sameCanonicalBase(LyricsDocument a, LyricsDocument b) {
         if (a == null || b == null) return false;
-        return canonicalBaseOf(a).digest.equals(canonicalBaseOf(b).digest);
+        return CanonicalBase.digestOfDocument(a, null).equals(CanonicalBase.digestOfDocument(b, null));
     }
 
     public static DerivedMergeResult mergeDerivedPublication(LyricsDocument target, LyricsDocument source) {
         if (target == null || source == null) return DerivedMergeResult.DIFFERENT_BASE;
-        CanonicalBase targetBase = canonicalBaseOf(target);
-        CanonicalBase sourceBase = canonicalBaseOf(source);
-        if (!targetBase.digest.equals(sourceBase.digest)) return DerivedMergeResult.DIFFERENT_BASE;
+        int targetCount = target.lines.size();
+        int sourceCount = source.lines.size();
+        String[] targetRowIds = new String[targetCount];
+        String targetDigest = CanonicalBase.digestOfDocument(target, targetRowIds);
+        String[] sourceRowIds = new String[sourceCount];
+        String sourceDigest = CanonicalBase.digestOfDocument(source, sourceRowIds);
+        if (!targetDigest.equals(sourceDigest)) return DerivedMergeResult.DIFFERENT_BASE;
+        java.util.HashMap<String, Integer> fallbackIndex = null;
         boolean changed = false;
-        for (CanonicalRow row : sourceBase.rows) {
-            CanonicalRow targetRow = targetBase.row(row.rowId);
-            int targetIndex = targetRow == null ? -1 : targetRow.index;
-            if (targetIndex < 0 || targetIndex >= target.lines.size()
-                    || row.index >= source.lines.size()) {
-                continue;
+        for (int i = 0; i < sourceCount; i++) {
+            String rowId = sourceRowIds[i];
+            if (rowId == null) continue;
+            int targetIndex;
+            if (i < targetCount && rowId.equals(targetRowIds[i])) {
+                targetIndex = i;
+            } else {
+                if (fallbackIndex == null) {
+                    fallbackIndex = new java.util.HashMap<>(Math.max(16, (int) (targetCount / 0.75f) + 1));
+                    for (int t = 0; t < targetCount; t++) {
+                        if (targetRowIds[t] != null) fallbackIndex.put(targetRowIds[t], t);
+                    }
+                }
+                Integer mapped = fallbackIndex.get(rowId);
+                targetIndex = mapped == null ? -1 : mapped;
             }
-            changed |= mergeLine(target.lines.get(targetIndex), source.lines.get(row.index));
+            if (targetIndex < 0 || targetIndex >= targetCount) continue;
+            changed |= mergeLine(target.lines.get(targetIndex), source.lines.get(i));
         }
         target.includesRomanization = source.includesRomanization;
         target.includesTranslation = source.includesTranslation;
@@ -481,48 +532,54 @@ public final class LyricsDocumentProcessor {
      * romanization styles. Readings now come exclusively from the mode-keyed Sound artifact, which
      * the Sound lane persists whether the text came from a local romanizer or the network fallback.
      */
-    private static void applyCachedGoogleEnhancements(Context context, LyricsDocument doc, int processingVersion) {
-        if (context == null || doc == null || doc.lines == null) return;
-        SpotifyPlusConfig config = SpotifyPlusConfig.from(context);
-        TranslationConfig translation = TranslationConfig.read(config);
+    private static void applyCachedGoogleEnhancements(Context context, LyricsDocument doc, int processingVersion,
+                                                      TranslationConfig translation, String sourceLang,
+                                                      SpicyProcessing.ProcessingFlags fullFlags) {
+        if (context == null) return;
+        applyCachedGoogleEnhancements(doc, translation, sourceLang, fullFlags,
+                key -> LyricCaches.getProcessingValue(context, processingVersion, key));
+    }
+
+    static void applyCachedGoogleEnhancements(LyricsDocument doc, TranslationConfig translation,
+                                              String sourceLang, SpicyProcessing.ProcessingFlags fullFlags,
+                                              java.util.function.Function<String, String> cacheLookup) {
+        if (doc == null || doc.lines == null || cacheLookup == null) return;
         if (!translation.usesGoogleBackend()) return;
+        if (!fullFlags.translationPending) return;
         String targetLang = translation.target;
-        String sourceLang = effectiveSourceLanguage(translation, doc.language);
-        boolean documentNeedsTranslation = SpicyProcessing.flagsFor(
-                collectText(doc), sourceLang, targetLang).translationPending;
-        if (!documentNeedsTranslation) return;
+        String cacheSourceLang = LyricsSecondaryProcessingSession.effectiveGoogleSourceLanguage(
+                translation.sourceMode, translation.sourceLanguage);
         for (LyricsLine line : doc.lines) {
             if (line == null || line.interlude || isBlank(line.text)) continue;
             if (!SpicyProcessing.flagsFor(line.text, sourceLang, targetLang,
                     line.detection).translationPending) continue;
-            String cachedTranslated = LyricCaches.getProcessingValue(context, processingVersion,
-                    LyricCaches.translationKey(doc.trackId, sourceLang, targetLang, line.text));
+            String cachedTranslated = LyricUtils.sanitizeTranslation(cacheLookup.apply(
+                    LyricCaches.translationKey(doc.trackId, cacheSourceLang, targetLang, line.text)));
             if (isBlank(line.translatedText) && !isBlank(cachedTranslated)
-                    && !GoogleEnhancer.sameText(cachedTranslated, line.text)) {
+                    && GoogleEnhancer.shouldDisplayTranslation(line.text, cachedTranslated)) {
                 line.translatedText = cachedTranslated;
             }
         }
     }
 
-    private static void initProcessing(Context context, LyricsDocument doc) {
+    private static void initProcessing(LyricsDocument doc, String fullText, TranslationConfig translation,
+                                       String sourceLang, SpicyProcessing.ProcessingFlags flags) {
         if (doc == null) return;
-        SpotifyPlusConfig config = context != null ? SpotifyPlusConfig.from(context) : null;
-        TranslationConfig translation = TranslationConfig.read(config);
         String targetLang = translation.target;
-
-        String fullText = collectText(doc);
-        String sourceLang = effectiveSourceLanguage(translation, doc.language);
-        SpicyProcessing.ProcessingFlags flags = SpicyProcessing.flagsFor(fullText, sourceLang, targetLang);
         doc.processingVersion = flags.processingVersion;
         doc.romanizationPending = flags.romanizationPending;
         doc.includesTranslation = translation.enabled && hasDisplayedTranslation(doc);
         doc.translationPending = translation.enabled
                 && translation.usesGoogleBackend()
-                && hasGeneratedTranslationWork(doc, sourceLang, targetLang);
+                && hasGeneratedTranslationWork(doc, fullFlagsOrText(flags), fullText, sourceLang, targetLang);
         doc.processingPending = doc.romanizationPending || doc.translationPending;
         doc.detectedScripts.clear();
         doc.detectedScripts.addAll(SpicyTextDetection.detectPresentScripts(fullText, doc.language, ""));
         doc.detectedChinese = doc.detectedScripts.contains(SpicyTextDetection.Script.CHINESE);
+    }
+
+    private static Boolean fullFlagsOrText(SpicyProcessing.ProcessingFlags flags) {
+        return flags == null ? null : Boolean.valueOf(flags.translationPending);
     }
 
     /**
@@ -552,9 +609,11 @@ public final class LyricsDocumentProcessor {
 
     private static void applyProviderTranslations(Context context, LyricsDocument doc) {
         if (context == null || doc == null) return;
-        SpotifyPlusConfig config = SpotifyPlusConfig.from(context);
-        TranslationConfig translation = TranslationConfig.read(config);
-        if (!translation.enabled) return;
+        applyProviderTranslations(context, doc, TranslationConfig.read(SpotifyPlusConfig.from(context)));
+    }
+
+    private static void applyProviderTranslations(Context context, LyricsDocument doc, TranslationConfig translation) {
+        if (context == null || doc == null || translation == null || !translation.enabled) return;
         ProviderTranslationResolver.applyTranslations(doc, translation.target,
                 ProviderTextDetectionStore.lookup(context));
     }
@@ -568,13 +627,22 @@ public final class LyricsDocumentProcessor {
     }
 
     public static boolean hasGeneratedTranslationWork(LyricsDocument doc, String sourceLanguage, String targetLanguage) {
+        return hasGeneratedTranslationWork(doc, null, null, sourceLanguage, targetLanguage);
+    }
+
+    private static boolean hasGeneratedTranslationWork(LyricsDocument doc, Boolean precomputedPending,
+                                                       String precomputedFullText,
+                                                       String sourceLanguage, String targetLanguage) {
         if (doc == null || doc.lines == null) return false;
         // With session detection already attached, the whole-document gate is redundant and would
         // call the detector once more over the joined text. Rows own the decision now.
-        if (!hasAnyDetection(doc)
-                && !SpicyProcessing.flagsFor(collectText(doc), sourceLanguage,
-                        targetLanguage).translationPending) {
-            return false;
+        if (!hasAnyDetection(doc)) {
+            boolean docPending = precomputedPending != null
+                    ? precomputedPending
+                    : SpicyProcessing.flagsFor(
+                            precomputedFullText != null ? precomputedFullText : collectText(doc),
+                            sourceLanguage, targetLanguage).translationPending;
+            if (!docPending) return false;
         }
         for (LyricsLine line : doc.lines) {
             if (line == null || line.interlude || isBlank(line.text) || !isBlank(line.translatedText)) continue;

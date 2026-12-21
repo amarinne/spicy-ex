@@ -15,6 +15,7 @@ import com.eza.spicyex.lyrics.catalog.ProviderFailure;
 import com.eza.spicyex.lyrics.CatalogSource;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import okhttp3.*;
 import static com.eza.spicyex.lyrics.catalog.ProviderFailure.*;
 
@@ -24,12 +25,19 @@ final class SpicyOrgAdapter {
     private static long cooldownEpoch = -1;
     private final OkHttpClient http;
     private final LyricsRepository.Parser parser;
+    private final Function<Context, String> keyLoader;
 
     SpicyOrgAdapter(OkHttpClient http, LyricsRepository.Parser parser) {
+        this(http, parser, SpicyOrgKeyStore::load);
+    }
+
+    SpicyOrgAdapter(OkHttpClient http, LyricsRepository.Parser parser,
+                    Function<Context, String> keyLoader) {
         // Never forward a credential to redirects or retry a limited request automatically.
         this.http = http.newBuilder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).callTimeout(20, TimeUnit.SECONDS).build();
         this.parser = parser;
+        this.keyLoader = keyLoader == null ? SpicyOrgKeyStore::load : keyLoader;
     }
 
     void fetch(Context context, SpotifyTrack track, LyricsRepository.ResultCallback callback) {
@@ -47,7 +55,7 @@ final class SpicyOrgAdapter {
         final long epoch;
         final SpicyOrgAccessState.RequestTicket ticket;
         synchronized (SpicyOrgKeyStore.class) {
-            key = SpicyOrgKeyStore.load(context);
+            key = keyLoader.apply(context);
             epoch = SpicyOrgKeyStore.epoch(context);
             ticket = SpicyOrgAccessState.beginRequest(context, explicitRecovery);
         }
@@ -99,18 +107,26 @@ final class SpicyOrgAdapter {
                             || LyricQualityRanker.score(document) == LyricQualityRanker.REJECT) {
                         throw new IllegalArgumentException("Invalid lyrics");
                     }
-                    // A rotation retires an old key's result before it can enter the cache.
-                    synchronized (SpicyOrgKeyStore.class) {
-                        if (!SpicyOrgAccessState.acceptValidatedResponse(context, ticket)) {
-                            fail(context, track, callback, transientError("Spicy Lyrics key changed; retry"));
-                            return;
-                        }
-                        document.selectedSource = "Spicy Lyrics";
-                        document.selectionMode = "strict";
-                        document.selectionOverride = "Spicy Lyrics";
-                        CatalogAdapters.recordSuccess(context, CatalogSource.SourceId.SPICY_ORG,
-                                track, document, CatalogSource.MatchMethod.EXACT_SPOTIFY_ID,
-                                trackId, raw, 1);
+                    // Validate access under SpicyOrgKeyStore.class, release before notifying
+                    // listeners or running SQLite/callbacks, then re-verify inside the commit.
+                    SpicyOrgAccessState.Acceptance acceptance =
+                            SpicyOrgAccessState.acceptValidatedResponseWithState(context, ticket);
+                    if (!acceptance.accepted) {
+                        fail(context, track, callback, transientError("Spicy Lyrics key changed; retry"));
+                        return;
+                    }
+                    document.selectedSource = "Spicy Lyrics";
+                    document.selectionMode = "strict";
+                    document.selectionOverride = "Spicy Lyrics";
+                    CatalogAdapters.recordSuccess(context, CatalogSource.SourceId.SPICY_ORG,
+                            track, document, CatalogSource.MatchMethod.EXACT_SPOTIFY_ID,
+                            trackId, raw, 1,
+                            () -> SpicyOrgAccessState.matchesActiveAccess(
+                                    context, acceptance.keyEpoch, acceptance.revision));
+                    if (!SpicyOrgAccessState.matchesActiveAccess(
+                            context, acceptance.keyEpoch, acceptance.revision)) {
+                        fail(context, track, callback, transientError("Spicy Lyrics key changed; retry"));
+                        return;
                     }
                 } catch (Exception error) {
                     fail(context, track, callback, transientError("Spicy Lyrics invalid response"));

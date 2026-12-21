@@ -63,22 +63,47 @@ public final class AiOpenAiProvider implements AiProvider {
     private static final java.util.concurrent.ConcurrentHashMap<String, Integer> OUTPUT_CAP =
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.regex.Pattern NUMBER =
-            java.util.regex.Pattern.compile("\\d{3,7}");
+            java.util.regex.Pattern.compile("(?<![a-z0-9_-])\\d{3,7}(?![a-z0-9_-])");
+    private static final java.util.regex.Pattern ISO_DATE =
+            java.util.regex.Pattern.compile("\\b\\d{4}-\\d{2}-\\d{2}\\b");
+
+    private static String errorMessageOf(String errorBody) {
+        JsonObject root = objectOf(errorBody);
+        if (root != null) {
+            JsonObject error = root.has("error") && root.get("error").isJsonObject()
+                    ? root.getAsJsonObject("error") : root;
+            String message = stringOf(error, "message");
+            if (!message.isEmpty()) return message;
+        }
+        return AiText.nz(errorBody);
+    }
+
+    private static boolean hasLimitKeyword(String text) {
+        return text.contains("at most") || text.contains("exceed")
+                || text.contains("valid range") || text.contains("maximum")
+                || text.contains("limit") || text.contains("too large")
+                || text.contains("too high") || text.contains("<=")
+                || text.contains("less than") || text.contains("range")
+                || text.contains("capped") || text.contains("between")
+                || text.contains("must be");
+    }
 
     /**
      * The lower output cap a 400 body names for {@code max_tokens}, or 0 when it names none.
-     * Reads the largest number below the cap that was sent, which covers "supports at most
-     * 16384" and "valid range of max_tokens is [1, 8192]" alike.
+     * Reads only the error message (never status codes, request IDs, or model dates) when the
+     * message states a limit or range, flooring at {@link AiContract#MIN_CALL_OUTPUT_TOKENS}.
      */
     static int lowerOutputCap(String errorBody, int sentCap) {
-        String text = AiText.nz(errorBody).toLowerCase(Locale.ROOT);
+        String text = errorMessageOf(errorBody).toLowerCase(Locale.ROOT);
         if (!text.contains("max_tokens") && !text.contains("max_completion_tokens")
                 && !text.contains("output tokens") && !text.contains("completion tokens")
                 && !text.contains("maxoutputtokens") && !text.contains("max_output_tokens")) {
             return 0;
         }
+        if (!hasLimitKeyword(text)) return 0;
+        String scrubbed = ISO_DATE.matcher(text).replaceAll(" ");
         int best = 0;
-        java.util.regex.Matcher numbers = NUMBER.matcher(text);
+        java.util.regex.Matcher numbers = NUMBER.matcher(scrubbed);
         while (numbers.find()) {
             int value;
             try {
@@ -86,7 +111,9 @@ public final class AiOpenAiProvider implements AiProvider {
             } catch (NumberFormatException tooLarge) {
                 continue;
             }
-            if (value >= 256 && value < sentCap && value > best) best = value;
+            if (value >= AiContract.MIN_CALL_OUTPUT_TOKENS && value < sentCap && value > best) {
+                best = value;
+            }
         }
         return best;
     }
@@ -199,7 +226,10 @@ public final class AiOpenAiProvider implements AiProvider {
         int rounds = 0;
         while (!result.ok() && result.status == 400 && !result.body.isEmpty() && rounds < 6) {
             WireShape adjusted = WireShape.negotiated(result.body, shape);
-            int lowered = lowerOutputCap(result.body, config.maxOutputTokens);
+            boolean switchingToCompletionTokens =
+                    !shape.useMaxCompletionTokens && adjusted.useMaxCompletionTokens;
+            int lowered = switchingToCompletionTokens
+                    ? 0 : lowerOutputCap(result.body, config.maxOutputTokens);
             if (adjusted.equals(shape) && lowered <= 0) break;
             shape = adjusted;
             if (lowered > 0) {

@@ -19,8 +19,7 @@ import android.view.animation.DecelerateInterpolator;
  */
 public final class GlossyToggle extends View {
     private int accent = 0xFF1ED760;
-    private boolean checked;
-    private float progress; // 0 = off, 1 = on
+    private final ToggleState state = new ToggleState();
     private ValueAnimator animator;
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -38,7 +37,7 @@ public final class GlossyToggle extends View {
         super(context);
         setClickable(true);
         setFocusable(true);
-        setOnClickListener(v -> setChecked(!checked, true));
+        setOnClickListener(v -> setChecked(!state.checked, true));
     }
 
     public void setAccent(int color) {
@@ -47,7 +46,7 @@ public final class GlossyToggle extends View {
     }
 
     public boolean isChecked() {
-        return checked;
+        return state.checked;
     }
 
     public void setOnChangeListener(Runnable r) {
@@ -55,24 +54,69 @@ public final class GlossyToggle extends View {
     }
 
     public void setChecked(boolean value, boolean animate) {
-        if (value == checked && progress == (value ? 1f : 0f)) return;
-        checked = value;
-        if (animate && Motion.animationsEnabled()) {
+        ToggleState.Action action = state.setChecked(value, animate, Motion.animationsEnabled());
+        if (action == ToggleState.Action.NO_OP) return;
+        if (action == ToggleState.Action.ANIMATE_AND_NOTIFY) {
             if (animator != null) animator.cancel();
-            animator = ValueAnimator.ofFloat(progress, value ? 1f : 0f);
+            animator = ValueAnimator.ofFloat(state.progress, value ? 1f : 0f);
             animator.setDuration(Motion.dur(220));
             animator.setInterpolator(new DecelerateInterpolator());
             animator.addUpdateListener(a -> {
-                progress = (float) a.getAnimatedValue();
+                state.progress = (float) a.getAnimatedValue();
                 invalidate();
             });
             animator.start();
         } else {
             if (animator != null) animator.cancel();
-            progress = value ? 1f : 0f;
             invalidate();
         }
         if (onChange != null) onChange.run();
+    }
+
+    /**
+     * Synchronizes displayed state from external storage without firing {@code onChange} and
+     * without disturbing an in-flight slide animation that is already heading to {@code value}.
+     */
+    public void syncChecked(boolean value) {
+        if (!state.syncChecked(value)) return;
+        if (animator != null) animator.cancel();
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (animator != null) animator.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    /** Pure toggle transition rules so setChecked/syncChecked behavior is JVM-testable. */
+    static final class ToggleState {
+        enum Action { NO_OP, ANIMATE_AND_NOTIFY, SNAP_AND_NOTIFY }
+
+        boolean checked;
+        float progress;
+        boolean animating;
+
+        Action setChecked(boolean value, boolean animate, boolean animationsEnabled) {
+            float target = value ? 1f : 0f;
+            if (value == checked && progress == target) return Action.NO_OP;
+            checked = value;
+            if (animate && animationsEnabled) {
+                animating = true;
+                return Action.ANIMATE_AND_NOTIFY;
+            }
+            animating = false;
+            progress = target;
+            return Action.SNAP_AND_NOTIFY;
+        }
+
+        boolean syncChecked(boolean value) {
+            if (value == checked) return false;
+            checked = value;
+            animating = false;
+            progress = value ? 1f : 0f;
+            return true;
+        }
     }
 
     @Override
@@ -99,6 +143,7 @@ public final class GlossyToggle extends View {
         float r = (h - pad * 2) / 2f;
 
         // Track: lerp translucent-gray -> accent (cheap, no allocation).
+        float progress = state.progress;
         trackPaint.setColor(lerpColor(0x33FFFFFF, accent, progress));
         rect.set(pad, pad, w - pad, h - pad);
         canvas.drawRoundRect(rect, r, r, trackPaint);

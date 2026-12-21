@@ -1,12 +1,19 @@
 package com.eza.spicyex.lyrics.providers;
 
 import com.eza.spicyex.SpotifyTrack;
+import com.eza.spicyex.lyrics.LyricResponseReader;
 import com.eza.spicyex.lyrics.LyricsDocument;
+import com.eza.spicyex.lyrics.ProviderTimingPolicy;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.Deflater;
+import java.util.zip.GZIPOutputStream;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -105,4 +112,106 @@ public class NativeLyricsCaptureValidationTest {
         assertNull(result.get());
     }
     @Test public void emptyResponseDoesNotPublishLyrics() { assertNull(capture(new Object())); }
+
+    @Test public void inflateAndGunzipRejectMalformedAndOversizedStreams() throws Exception {
+        assertNull(NativeLyricsSource.inflate("not-zlib-bytes-at-all".getBytes(StandardCharsets.UTF_8)));
+        assertNull(NativeLyricsSource.gunzip("not-gzip-bytes-at-all".getBytes(StandardCharsets.UTF_8)));
+
+        byte[] validBytes = "[{\"words\":\"hello\"}]".getBytes(StandardCharsets.UTF_8);
+        assertEquals("[{\"words\":\"hello\"}]", NativeLyricsSource.inflate(deflate(validBytes)));
+        assertEquals("[{\"words\":\"hello\"}]", NativeLyricsSource.gunzip(gzip(validBytes)));
+
+        byte[] oversized = new byte[LyricResponseReader.LYRIC_BYTES + 1024];
+        Arrays.fill(oversized, (byte) 'a');
+        assertNull("oversized zlib stream must be rejected within budget",
+                NativeLyricsSource.inflate(deflate(oversized)));
+        assertNull("oversized gzip stream must be rejected within budget",
+                NativeLyricsSource.gunzip(gzip(oversized)));
+    }
+
+    @Test public void requestNativeLyricsRecoversFromSynchronousThrowAndThrowingWaiter() {
+        NativeLyricsSource source = new NativeLyricsSource(null, null);
+        AtomicInteger calls = new AtomicInteger();
+        source.setRequester((track, callback) -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new RuntimeException("sync boom");
+            }
+            LyricsDocument doc = new LyricsDocument();
+            doc.trackId = "abc123";
+            callback.onResult(doc, "");
+        });
+
+        AtomicReference<String> firstError = new AtomicReference<>();
+        source.requestNativeLyrics(TRACK, (doc, error) -> {
+            assertNull(doc);
+            firstError.set(error);
+        });
+        assertEquals("sync boom", firstError.get());
+
+        AtomicReference<LyricsDocument> secondDoc = new AtomicReference<>();
+        source.requestNativeLyrics(TRACK, (doc, error) -> secondDoc.set(doc));
+        assertNotNull("waiter map must not wedge after a synchronous requester throw", secondDoc.get());
+        assertEquals(2, calls.get());
+
+        // A throwing waiter must not prevent subsequent waiters on the same track from firing.
+        AtomicReference<LyricsRepository.NativeLyricsProvider.RequestCallback> held = new AtomicReference<>();
+        source.setRequester((track, callback) -> held.set(callback));
+        SpotifyTrack otherTrack = new SpotifyTrack("Other", "Artist", "Album",
+                "spotify:track:xyz789", 0, "", 0, null, 180000, false);
+        AtomicInteger secondWaiterSeen = new AtomicInteger();
+        source.requestNativeLyrics(otherTrack, (doc, error) -> {
+            throw new IllegalStateException("bad waiter");
+        });
+        source.requestNativeLyrics(otherTrack, (doc, error) -> secondWaiterSeen.incrementAndGet());
+        assertNotNull(held.get());
+        held.get().onResult(new LyricsDocument(), "");
+        assertEquals(1, secondWaiterSeen.get());
+    }
+
+    static final class LineWithColorBeforeStart {
+        final String words;
+        final int color = 0xFFFFFF;
+        final long startTimeMs;
+        LineWithColorBeforeStart(String words, long startTimeMs) {
+            this.words = words;
+            this.startTimeMs = startTimeMs;
+        }
+    }
+
+    @Test public void missingEndTimeDoesNotFallbackToUnrelatedNumericField() {
+        LyricsDocument doc = capture(new Message(Arrays.asList(
+                new LineWithColorBeforeStart("First line", 1000L),
+                new LineWithColorBeforeStart("Second line", 4000L))));
+        assertNotNull(doc);
+        assertEquals("Line", doc.type);
+        assertEquals(1000L, doc.lines.get(0).startMs);
+        assertEquals(0L, doc.lines.get(0).endMs);
+        assertTrue(ProviderTimingPolicy.normalizeAndValidate(doc));
+        assertEquals(4000L, doc.lines.get(0).endMs);
+    }
+
+    private static byte[] deflate(byte[] input) {
+        Deflater deflater = new Deflater();
+        try {
+            deflater.setInput(input);
+            deflater.finish();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            while (!deflater.finished()) {
+                int n = deflater.deflate(buf);
+                if (n > 0) out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } finally {
+            deflater.end();
+        }
+    }
+
+    private static byte[] gzip(byte[] input) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
+            gz.write(input);
+        }
+        return out.toByteArray();
+    }
 }

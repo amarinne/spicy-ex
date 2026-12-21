@@ -43,6 +43,7 @@ public final class AndroidAutoRenderingInstrumentation {
         }
         check(failures, "duet.two_sections", this::checkDuet);
         check(failures, "duet.off_and_weather", this::checkDuetSurfaces);
+        check(failures, "duet.compact_partner_line", this::checkCompactDuet);
         check(failures, "duet.survivor_size", () -> AutoDuetTransitionChecks.replacement(host.getTargetContext()));
         check(failures, "duet.reserved_fade", () -> AutoDuetTransitionChecks.deferred(host.getTargetContext()));
         check(failures, "repeat.line_sync", () -> AutoRepeatTransitionChecks.lineSyncedRepeat(activity));
@@ -52,8 +53,8 @@ public final class AndroidAutoRenderingInstrumentation {
         check(failures, "duet.independent_slots", () -> AutoRepeatTransitionChecks.duetIndependentSlots(activity));
         host.runOnMainSync(() -> activity.finish());
         Bundle result = new Bundle();
-        result.putInt("expectedCases", 33); result.putInt("completedCases", completed);
-        result.putString("stream", failures.isEmpty() ? "PASS: 33 Android Auto rendering cases\n"
+        result.putInt("expectedCases", 34); result.putInt("completedCases", completed);
+        result.putString("stream", failures.isEmpty() ? "PASS: 34 Android Auto rendering cases\n"
                 : "FAIL: " + String.join("\n", failures) + "\n");
         host.finish(failures.isEmpty() ? -1 : 0, result);
     }
@@ -113,11 +114,17 @@ public final class AndroidAutoRenderingInstrumentation {
     private void checkFit(String surface) {
         AutoLyricsView view = newView(surface);
         try {
+            int innerW = view.getWidth() - view.getPaddingLeft() - view.getPaddingRight();
+            int innerH = view.getHeight() - view.getPaddingTop() - view.getPaddingBottom();
+            int maxLines = AutoSurfaceFit.maxMainLines(surface, innerW, innerH,
+                    view.getResources().getDisplayMetrics().density, false);
             for (long position : new long[]{0, 4800, 9500}) {
                 Bitmap bitmap = frame(view, position, 48, (int) position + 20);
                 try {
                     List<int[]> rows = rows(view);
-                    if (rows.isEmpty() || rows.size() > 3) throw new AssertionError("fit admitted " + rows.size() + " visual rows");
+                    if (rows.isEmpty() || rows.size() > maxLines) {
+                        throw new AssertionError("fit admitted " + rows.size() + " visual rows (max " + maxLines + ")");
+                    }
                     for (int[] row : rows) if (row[0] < view.getPaddingTop()
                             || row[1] > view.getHeight() - view.getPaddingBottom()) {
                         throw new AssertionError("glyph rows exceed the surface");
@@ -176,6 +183,56 @@ public final class AndroidAutoRenderingInstrumentation {
         } finally { weather.stop(); }
     }
 
+    /** A wide compact card gives the duet partner the reading/translation line, below the main singer. */
+    private void checkCompactDuet() {
+        com.eza.spicyex.ui.Motion.setTransitionFeel("Instant");
+        AutoLyricsView view = new AutoLyricsView(host.getTargetContext());
+        view.setTag("player-meta");
+        view.setCardWidthDp(628f);
+        float density = view.getResources().getDisplayMetrics().density;
+        layout(view, Math.round(340 * density), Math.round(68 * density));
+        List<Bitmap> frames = new ArrayList<>();
+        try {
+            frames.add(pausedFrame(view, duetPacket(true), 900));
+            assertCompactDuetLeads(view, "compact duet");
+            // Singers swap roles: the new main singer must move to the top line at main size.
+            frames.add(pausedFrame(view, swappedDuetPacket(), 1000));
+            assertCompactDuetLeads(view, "compact duet after role swap");
+            saveFrames("player-meta-duet", view, frames);
+        } finally { for (Bitmap bitmap : frames) bitmap.recycle(); view.stop(); }
+    }
+
+    private static void assertCompactDuetLeads(AutoLyricsView view, String label) {
+        Bundle metrics = view.metrics();
+        if (!metrics.getBoolean("duet") || metrics.getInt("duetSections") != 2)
+            throw new AssertionError(label + " did not mount two sections: " + metrics);
+        if (metrics.getBoolean("secondaryRows"))
+            throw new AssertionError(label + " must give the secondary line to the partner");
+        int main = metrics.getInt("fontSp"), partner = metrics.getInt("companionFontSp");
+        if (partner <= 0 || partner >= main)
+            throw new AssertionError(label + ": partner must be smaller than main: " + partner + " vs " + main);
+        List<int[]> rows = rows(view);
+        if (rows.size() != 2) throw new AssertionError(label + ": expected two drawn lines: " + rows.size());
+        for (int[] row : rows) if (row[0] < view.getPaddingTop()
+                || row[1] > view.getHeight() - view.getPaddingBottom())
+            throw new AssertionError(label + " rows exceed the card");
+        if (rows.get(0)[1] - rows.get(0)[0] <= rows.get(1)[1] - rows.get(1)[0])
+            throw new AssertionError(label + ": main singer must lead with the taller line");
+    }
+
+    private static Bundle swappedDuetPacket() {
+        Bundle packet = sample(1000, 5, 80);
+        packet.putInt("lineIndex", 1);
+        packet.putLong("lineStartMs", 400); packet.putLong("lineEndMs", 1800);
+        packet.putBoolean("auto_duet", true);
+        packet.putString("auto_secondary_text", "Both");
+        packet.putString("romanized", "ai ai"); packet.putString("secondary", "love love");
+        Bundle companion = sample(1000, 6, 80);
+        companion.putString("romanized", "ai ai"); companion.putString("secondary", "love love");
+        packet.putBundle("duet", companion);
+        return packet;
+    }
+
     private static Bundle duetPacket(boolean duet) {
         Bundle packet = sample(800, 6, 80);
         packet.putBoolean("auto_duet", duet);
@@ -203,13 +260,17 @@ public final class AndroidAutoRenderingInstrumentation {
     private void checkSecondary(String surface) {
         AutoLyricsView view = newView(surface);
         try {
+            int innerW = view.getWidth() - view.getPaddingLeft() - view.getPaddingRight();
+            int innerH = view.getHeight() - view.getPaddingTop() - view.getPaddingBottom();
+            boolean expectedAllowed = AutoSurfaceFit.secondaryAllowed(surface, 0f, innerW, innerH,
+                    view.getResources().getDisplayMetrics().density);
             Bundle packet = sample(400, 18, 50);
             packet.putString("auto_secondary_text", "Both");
             packet.putString("romanized", "ai ai ai"); packet.putString("secondary", "love love love");
             view.update(packet); layout(view, view.getWidth(), view.getHeight());
             List<TextView> secondary = new ArrayList<>(); collectSecondary(view, secondary);
-            if (secondary.size() != ("player-full".equals(surface) ? 2 : 0))
-                throw new AssertionError("secondary rows violated surface policy");
+            if (secondary.size() != (expectedAllowed ? 2 : 0))
+                throw new AssertionError("secondary rows violated surface policy: got " + secondary.size());
             for (TextView text : secondary) {
                 Bitmap bitmap = Bitmap.createBitmap(text.getWidth(), text.getHeight(), Bitmap.Config.ARGB_8888);
                 try {
@@ -217,8 +278,24 @@ public final class AndroidAutoRenderingInstrumentation {
                     int brightest = 0;
                     for (int y = 0; y < bitmap.getHeight(); y++) for (int x = 0; x < bitmap.getWidth(); x++)
                         brightest = Math.max(brightest, Color.alpha(bitmap.getPixel(x, y)));
-                    if (brightest < 240) throw new AssertionError("secondary is not fully bright");
+                    // Dark ink keeps reading/translation fully bright; light ink uses 70% dark ink.
+                    int floor = view.metrics().getBoolean("themeLight") ? 170 : 240;
+                    if (brightest < floor) throw new AssertionError("secondary is not fully bright: " + brightest);
                 } finally { bitmap.recycle(); }
+            }
+            if ("player".equals(surface)) {
+                // Non-tall square compact cards must still stay main-only.
+                AutoLyricsView square = new AutoLyricsView(host.getTargetContext());
+                square.setTag(surface);
+                try {
+                    float density = square.getResources().getDisplayMetrics().density;
+                    layout(square, Math.round(340 * density), Math.round(316 * density));
+                    square.update(packet);
+                    layout(square, square.getWidth(), square.getHeight());
+                    List<TextView> squareSecondary = new ArrayList<>(); collectSecondary(square, squareSecondary);
+                    if (!squareSecondary.isEmpty())
+                        throw new AssertionError("non-tall player card admitted secondary rows: " + squareSecondary.size());
+                } finally { square.stop(); }
             }
         } finally { view.stop(); }
     }
@@ -239,8 +316,9 @@ public final class AndroidAutoRenderingInstrumentation {
             packet.putString("romanized", "ai ai"); packet.putString("secondary", "love love");
             view.update(packet); layout(view, view.getWidth(), view.getHeight());
             List<TextView> secondary = new ArrayList<>(); collectSecondary(view, secondary);
-            float expectedSp = secondary.isEmpty() ? 24f : secondary.get(0).getTextSize()
+            float rawSecondarySp = secondary.isEmpty() ? 24f : secondary.get(0).getTextSize()
                     / view.getResources().getDisplayMetrics().scaledDensity;
+            float expectedSp = Math.max(20f, Math.min(24f, rawSecondarySp));
             packet.putBoolean("creditOutroVisible", true);
             packet.putString("creditWriters", "Test Writer");
             view.update(packet); layout(view, view.getWidth(), view.getHeight());
@@ -327,7 +405,8 @@ public final class AndroidAutoRenderingInstrumentation {
             Bitmap early = pausedFrame(view, packet, 300); frames.add(early);
             SpicyAnimatedTextView mountedToken = tailTokens(view, 2).get(0);
             int unsungAlpha = lastTextAlpha(view);
-            if (unsungAlpha < 70 || unsungAlpha > 100)
+            boolean light = view.metrics().getBoolean("themeLight");
+            if (light ? unsungAlpha < 115 || unsungAlpha > 140 : unsungAlpha < 70 || unsungAlpha > 100)
                 throw new AssertionError("unsung timed word lost its per-word floor: " + unsungAlpha);
             Bitmap late = pausedFrame(view, packet, 800); frames.add(late);
             if (!early.sameAs(late)) throw new AssertionError("timed fill moved during a silent gap");
@@ -356,7 +435,9 @@ public final class AndroidAutoRenderingInstrumentation {
         if (bandAlpha(quarter, word, 0f, .2f) < 200)
             throw new AssertionError("current word did not start its own sweep");
         int aheadAlpha = bandAlpha(quarter, word, .7f, 1f);
-        if (aheadAlpha > 110) throw new AssertionError("current word filled ahead of its timing: " + aheadAlpha);
+        // Light ink rests unsung words at 50% alpha; dark ink at 35%.
+        int unsungCeiling = view.metrics().getBoolean("themeLight") ? 150 : 110;
+        if (aheadAlpha > unsungCeiling) throw new AssertionError("current word filled ahead of its timing: " + aheadAlpha);
         Bitmap later = pausedFrame(view, packet, 1175); frames.add(later);
         if (bandAlpha(later, word, .7f, 1f) < aheadAlpha + 60)
             throw new AssertionError("sweep did not progress inside the word");

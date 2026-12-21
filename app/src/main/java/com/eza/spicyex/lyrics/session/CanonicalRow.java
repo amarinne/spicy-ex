@@ -22,19 +22,27 @@ public final class CanonicalRow {
 
     public CanonicalRow(int index, String text, long startMs, long endMs, boolean interlude,
                         List<CanonicalSpan> spans) {
+        this(index, text, startMs, endMs, interlude,
+                spans == null || spans.isEmpty()
+                        ? Collections.<CanonicalSpan>emptyList()
+                        : Collections.unmodifiableList(new ArrayList<>(spans)),
+                true);
+    }
+
+    CanonicalRow(int index, String text, long startMs, long endMs, boolean interlude,
+                 List<CanonicalSpan> ownedUnmodifiableSpans, boolean owned) {
         this.index = index;
         this.text = Digests.nz(text);
         this.startMs = startMs;
         this.endMs = endMs;
         this.interlude = interlude;
-        this.spans = Collections.unmodifiableList(
-                new ArrayList<>(spans == null ? Collections.<CanonicalSpan>emptyList() : spans));
+        this.spans = ownedUnmodifiableSpans;
         this.rowId = rowId(index, this.text);
     }
 
     /** Stable row identifier for {@code index} holding {@code text}. */
     public static String rowId(int index, String text) {
-        return "r" + index + "#" + Digests.shortHash(Digests.nz(text));
+        return Digests.rowId(index, text);
     }
 
     /** Stable span identifier for span {@code spanIndex} of the row at {@code index}. */
@@ -49,6 +57,16 @@ public final class CanonicalRow {
         for (int i = 0, n = spans.size(); i < n; i++) {
             out.append(Digests.SEP);
             spans.get(i).appendDigestPayload(out);
+        }
+    }
+
+    void updateDigest(Digests.Hasher hasher) {
+        hasher.text(rowId).sep(Digests.SEP).text(text).sep(Digests.SEP)
+                .number(startMs).sep(Digests.SEP).number(endMs).sep(Digests.SEP)
+                .sep(interlude ? '1' : '0');
+        for (int i = 0, n = spans.size(); i < n; i++) {
+            hasher.sep(Digests.SEP);
+            spans.get(i).updateDigest(hasher);
         }
     }
 

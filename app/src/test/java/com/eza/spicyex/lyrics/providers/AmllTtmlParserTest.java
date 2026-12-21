@@ -3,10 +3,16 @@ package com.eza.spicyex.lyrics.providers;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.SyllableSegment;
+import com.eza.spicyex.lyrics.reading.CodePointRanges;
+import com.eza.spicyex.lyrics.reading.ReadingModels.TextRange;
+import com.eza.spicyex.lyrics.session.CanonicalBase;
+import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -115,5 +121,65 @@ public class AmllTtmlParserTest {
                 "", 0, "", 200000, false);
         assertEquals("", LyricsRepository.matchAmllSearchResult(
                 "[{\"title\":\"Song\",\"artist\":\"Artist\",\"file\":\"../evil.ttml\"}]", track));
+    }
+
+    @Test
+    public void prettyPrintedAndSupplementaryPlaneTtmlRoundTripsThroughCanonicalCodec() throws Exception {
+        String ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\" xml:lang=\"zh\">\n"
+                + "  <body>\n"
+                + "    <div>\n"
+                + "      <p begin=\"00:01.000\" end=\"00:04.000\">\n"
+                + "        <span begin=\"00:01.000\" end=\"00:02.000\">\uD840\uDC00Hello </span>\n"
+                + "        <span begin=\"00:02.000\" end=\"00:03.500\">\uD83C\uDFB5world</span>\n"
+                + "      </p>\n"
+                + "    </div>\n"
+                + "  </body>\n"
+                + "</tt>";
+
+        LyricsDocument doc = AmllTtmlParser.parse(ttml, "track-cp", 10000);
+        assertEquals("Word", doc.type);
+        LyricsLine line = doc.lines.get(0);
+        assertEquals("\uD840\uDC00Hello \uD83C\uDFB5world", line.text);
+        assertEquals(2, line.syllables.size());
+
+        CanonicalBase base = CanonicalBase.fromDocument(doc.trackId, doc);
+        String encoded = CanonicalSourceCodec.encode(doc, 1, base.digest, 1000L, "");
+        CanonicalSourceCodec.Record decoded = CanonicalSourceCodec.decode(encoded);
+        assertNotNull("canonical decode must succeed for pretty-printed supplementary-plane TTML", decoded);
+        LyricsLine roundTripped = decoded.document.lines.get(0);
+        assertEquals(line.text, roundTripped.text);
+        for (SyllableSegment seg : roundTripped.syllables) {
+            TextRange range = new TextRange(seg.canonicalStartCp, seg.canonicalEndCp);
+            assertTrue("segment range must stay within code-point bounds",
+                    CodePointRanges.isValid(roundTripped.text, range));
+            assertEquals(seg.text, CodePointRanges.slice(roundTripped.text, range));
+        }
+        assertEquals("\uD840\uDC00Hello", roundTripped.syllables.get(0).text);
+        assertEquals("\uD83C\uDFB5world", roundTripped.syllables.get(1).text);
+    }
+
+    @Test
+    public void lineSyncedTtmlStartingAtZeroIsClassifiedAsLine() throws Exception {
+        String ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>"
+                + "<p begin=\"00:00.000\">first</p>"
+                + "<p begin=\"00:05.000\">second</p>"
+                + "</div></body></tt>";
+        LyricsDocument parsed = AmllTtmlParser.parse(ttml, "track-zero", 10000);
+        assertEquals("Line", parsed.type);
+        assertEquals(0L, parsed.lines.get(0).startMs);
+        assertEquals(5000L, parsed.lines.get(1).startMs);
+    }
+
+    @Test
+    public void excludesXRomanSpansFromLyricText() throws Exception {
+        String ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\" xml:lang=\"ja\"><body><div>"
+                + "<p begin=\"00:01.000\" end=\"00:04.000\">"
+                + "<span begin=\"00:01.000\" end=\"00:03.000\">こんにちは</span>"
+                + "<span ttm:role=\"x-roman\">konnichiwa</span>"
+                + "</p></div></body></tt>";
+        LyricsDocument parsed = AmllTtmlParser.parse(ttml, "track-roman", 10000);
+        assertEquals(1, parsed.lines.size());
+        assertEquals("こんにちは", parsed.lines.get(0).text);
+        assertFalse(parsed.lines.get(0).text.contains("konnichiwa"));
     }
 }

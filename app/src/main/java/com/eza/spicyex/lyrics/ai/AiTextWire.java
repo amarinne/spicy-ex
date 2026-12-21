@@ -184,7 +184,11 @@ public final class AiTextWire {
                 continue;
             }
             String trimmed = AiText.trim(line);
-            if (current == null || trimmed.isEmpty() || trimmed.startsWith("```")
+            if (trimmed.isEmpty() || trimmed.startsWith("```")) {
+                current = null;
+                continue;
+            }
+            if (current == null
                     || trimmed.regionMatches(true, 0, DRAFT_PREFIX.trim(), 0,
                             DRAFT_PREFIX.trim().length())) {
                 continue;

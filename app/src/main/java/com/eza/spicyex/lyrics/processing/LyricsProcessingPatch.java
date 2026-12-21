@@ -63,9 +63,11 @@ public final class LyricsProcessingPatch {
     public static LinePatch soundLine(int index, LyricsLine line) {
         if (line == null) return null;
         LinePatch patch = new LinePatch(index);
+        patch.applyReadingRenderPlan = true;
         patch.readingRenderPlan = line.readingRenderPlan != null ? line.readingRenderPlan
-                : ReadingPlanFactory.lineFallback(line, safe(line.romanizedText), "remoteFallback");
+                : ReadingPlanFactory.lineFallback(line, safe(line.romanizedText), "local");
         patch.romanizedText = patch.readingRenderPlan == null ? safe(line.romanizedText) : "";
+        patch.applyJapaneseReading = true;
         patch.japaneseReading = line.japaneseReading;
         patch.chineseMode = safe(line.chineseMode);
         if (patch.readingRenderPlan == null) {
@@ -81,9 +83,11 @@ public final class LyricsProcessingPatch {
         private final int index;
         private String romanizedText;
         private String translatedText;
+        private boolean applyJapaneseReading;
         private JapaneseReading japaneseReading;
         private String chineseMode;
         private List<String> syllableRomanizedText;
+        private boolean applyReadingRenderPlan;
         private RenderPlan readingRenderPlan;
 
         public LinePatch(int index) {
@@ -103,9 +107,9 @@ public final class LyricsProcessingPatch {
             LyricsLine target = document.lines.get(index);
             if (target == null) return;
             if (romanizedText != null) target.romanizedText = romanizedText;
-            if (readingRenderPlan != null) target.readingRenderPlan = readingRenderPlan;
+            if (applyReadingRenderPlan) target.readingRenderPlan = readingRenderPlan;
             if (translatedText != null) target.translatedText = translatedText;
-            if (japaneseReading != null) target.japaneseReading = japaneseReading;
+            if (applyJapaneseReading) target.japaneseReading = japaneseReading;
             if (chineseMode != null) target.chineseMode = chineseMode;
             if (syllableRomanizedText != null && target.syllables != null) {
                 int count = Math.min(target.syllables.size(), syllableRomanizedText.size());

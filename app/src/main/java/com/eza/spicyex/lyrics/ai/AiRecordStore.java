@@ -44,6 +44,14 @@ public interface AiRecordStore {
     default AiPaidRecord readReplay(AiRunConfig config, AiReplayIdentity replay) { return null; }
 
     /**
+     * Stateless replay lookup for older harness epochs. Must not taint the run's failure flag or
+     * deletion fence when a historical replay entry is unreadable.
+     */
+    default AiPaidRecord readLegacyReplay(AiRunConfig legacyConfig, AiReplayIdentity replay) {
+        return readReplay(legacyConfig, replay);
+    }
+
+    /**
      * Reads output produced under an older harness epoch, using its own recomputed identity.
      *
      * <p>This is a stateless read. It must not pin the run's deletion fence or a failure flag,

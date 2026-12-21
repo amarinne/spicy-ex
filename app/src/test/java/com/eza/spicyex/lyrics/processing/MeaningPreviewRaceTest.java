@@ -214,4 +214,72 @@ public final class MeaningPreviewRaceTest {
                 google, fallback.artifact);
         assertEquals(FAILURE, fallback.failure);
     }
+
+    @Test
+    public void echoedNonEmptyAiBeforeGoogleWaitsAndFallsBackToCompleteGoogleWithFailure() {
+        LyricsDocument document = new LyricsDocument();
+        for (String text : new String[]{"один", "два", "три"}) {
+            LyricsLine line = new LyricsLine();
+            line.text = text;
+            document.lines.add(line);
+        }
+        CanonicalBase base = CanonicalBase.fromDocument("track-echo", document);
+        LinkedHashSet<String> required = new LinkedHashSet<>(java.util.Arrays.asList(
+                base.rows.get(0).rowId, base.rows.get(1).rowId, base.rows.get(2).rowId));
+        MeaningArtifact echoedAi = new MeaningArtifact(base.digest, "ai-config",
+                new LayerProvenance(LayerAuthority.AI, "ai", "contract", 0L),
+                java.util.Arrays.asList(
+                        new MeaningEntry(base.rows.get(0).rowId, "один", "en"),
+                        new MeaningEntry(base.rows.get(1).rowId, "два", "en"),
+                        new MeaningEntry(base.rows.get(2).rowId, "три", "en")), false);
+        MeaningArtifact completeGoogle = new MeaningArtifact(base.digest, "google-config",
+                new LayerProvenance(LayerAuthority.MACHINE, "google", "contract", 0L),
+                java.util.Arrays.asList(
+                        new MeaningEntry(base.rows.get(0).rowId, "one", "en"),
+                        new MeaningEntry(base.rows.get(1).rowId, "two", "en"),
+                        new MeaningEntry(base.rows.get(2).rowId, "three", "en")), false);
+
+        MeaningPreviewRace race = new MeaningPreviewRace(base, required);
+        MeaningPreviewRace.Outcome waiting = race.onAiSettled(echoedAi, FAILURE);
+        assertFalse("unusable echoed AI before Google must wait for Google", waiting.terminal);
+        assertFalse(waiting.preliminary);
+
+        MeaningPreviewRace.Outcome outcome = race.onGoogleSettled(completeGoogle);
+        assertTrue(outcome.terminal);
+        assertSame(completeGoogle, outcome.artifact);
+        assertEquals(FAILURE, outcome.failure);
+    }
+
+    @Test
+    public void partialAiBeforeGoogleWaitsAndCompletesWithCompleteGoogleAndFailure() {
+        LyricsDocument document = new LyricsDocument();
+        for (String text : new String[]{"один", "два", "три"}) {
+            LyricsLine line = new LyricsLine();
+            line.text = text;
+            document.lines.add(line);
+        }
+        CanonicalBase base = CanonicalBase.fromDocument("track-partial", document);
+        LinkedHashSet<String> required = new LinkedHashSet<>(java.util.Arrays.asList(
+                base.rows.get(0).rowId, base.rows.get(1).rowId, base.rows.get(2).rowId));
+        MeaningArtifact partialAi = new MeaningArtifact(base.digest, "ai-config",
+                new LayerProvenance(LayerAuthority.AI, "ai", "contract", 0L),
+                Collections.singletonList(
+                        new MeaningEntry(base.rows.get(0).rowId, "one", "en")), true);
+        MeaningArtifact completeGoogle = new MeaningArtifact(base.digest, "google-config",
+                new LayerProvenance(LayerAuthority.MACHINE, "google", "contract", 0L),
+                java.util.Arrays.asList(
+                        new MeaningEntry(base.rows.get(0).rowId, "one", "en"),
+                        new MeaningEntry(base.rows.get(1).rowId, "two", "en"),
+                        new MeaningEntry(base.rows.get(2).rowId, "three", "en")), false);
+
+        MeaningPreviewRace race = new MeaningPreviewRace(base, required);
+        MeaningPreviewRace.Outcome waiting = race.onAiSettled(partialAi, FAILURE);
+        assertFalse("partial 1/3 AI before Google must wait for Google", waiting.terminal);
+        assertFalse(waiting.preliminary);
+
+        MeaningPreviewRace.Outcome outcome = race.onGoogleSettled(completeGoogle);
+        assertTrue(outcome.terminal);
+        assertSame(completeGoogle, outcome.artifact);
+        assertEquals(FAILURE, outcome.failure);
+    }
 }

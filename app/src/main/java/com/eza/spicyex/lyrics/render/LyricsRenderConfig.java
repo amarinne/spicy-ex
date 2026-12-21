@@ -100,6 +100,8 @@ public final class LyricsRenderConfig {
     public final TranslationConfig translation;
     public final boolean translationBright;
     public final int syncOffsetMs;
+    /** Optional projected-surface ink palette (null on phone surfaces). */
+    public final LyricsInk ink;
 
     private LyricsRenderConfig(
             BackgroundStyle backgroundStyle,
@@ -156,7 +158,8 @@ public final class LyricsRenderConfig {
             boolean cyrillicKeepSigns,
             TranslationConfig translation,
             boolean translationBright,
-            int syncOffsetMs
+            int syncOffsetMs,
+            LyricsInk ink
     ) {
         this.backgroundStyle = backgroundStyle;
         this.backgroundEnabled = backgroundStyle.usesTexture();
@@ -222,6 +225,7 @@ public final class LyricsRenderConfig {
         this.translationTarget = safe(translation.target);
         this.translationBright = translationBright;
         this.syncOffsetMs = syncOffsetMs;
+        this.ink = ink;
     }
 
     public static LyricsRenderConfig read(Context context, SpotifyPlusConfig config) {
@@ -330,7 +334,8 @@ public final class LyricsRenderConfig {
                 get(cfg, Settings.CYRILLIC_KEEP_SIGNS),
                 translation,
                 "Bright".equals(get(cfg, Settings.TRANSLATION_BRIGHTNESS)),
-                get(cfg, Settings.SYNC_OFFSET_MS)
+                get(cfg, Settings.SYNC_OFFSET_MS),
+                null
         );
     }
 
@@ -355,12 +360,80 @@ public final class LyricsRenderConfig {
         return lineSyncFillMode == LineSyncFill.SENTENCE;
     }
 
-    public LyricsRenderConfig forLiveCard() { return forLiveCard(false); }
+    public LyricsRenderConfig forLiveCard() { return forLiveCard(false, null); }
 
     /** Projected surfaces keep karaoke fill without spatial motion or expensive blur. */
-    public LyricsRenderConfig forAndroidAuto() { return forLiveCard(true); }
+    public LyricsRenderConfig forAndroidAuto() { return forLiveCard(true, LyricsInk.DARK); }
 
-    private LyricsRenderConfig forLiveCard(boolean androidAuto) {
+    /** Projected surfaces with an explicit dark/light ink palette. */
+    public LyricsRenderConfig forAndroidAuto(LyricsInk themeInk) {
+        return forLiveCard(true, themeInk == null ? LyricsInk.DARK : themeInk);
+    }
+
+    /** Copy with an updated projected-surface ink palette without altering any other config. */
+    public LyricsRenderConfig withInk(LyricsInk nextInk) {
+        if (java.util.Objects.equals(this.ink, nextInk)) return this;
+        return new LyricsRenderConfig(
+                backgroundStyle,
+                backgroundAdaptiveSpeed,
+                darkening,
+                lineGradientEnabled,
+                motion,
+                wordBounceEnabled,
+                wordBounceScope,
+                wordBounceStyle,
+                appleLift,
+                glowBlurEnabled,
+                lineBlurEnabled,
+                lineBlurHeavy,
+                blurQuality,
+                interludeNoteIcon,
+                toggleSpinnerEnabled,
+                attachTransliterationToWords,
+                transliterationEnabled,
+                adaptiveSectioningEnabled,
+                lineSpacingMode,
+                lineSpacingMultiplier,
+                lyricWeight,
+                liveCardWeight,
+                lyricsFont,
+                lyricsFontCustomPath,
+                lyricsTextSizeMode,
+                lyricsTextSizeMultiplier,
+                adaptiveTextSizeEnabled,
+                liveCardTextSizeMode,
+                liveCardTextSizeMultiplier,
+                liveCardSecondaryMode,
+                liveCardShowTransliteration,
+                liveCardShowTranslation,
+                liveCardMinimalAnimation,
+                liveCardAnimationMode,
+                liveCardGlowMode,
+                liveCardLineSyncFillMode,
+                liveCardTransitionMode,
+                liveCardOverflowMode,
+                liveCardScrollScope,
+                lineSyncFillMode,
+                japaneseModeConfig,
+                defaultJapaneseReadingMode,
+                chineseModeConfig,
+                defaultChineseMode,
+                koreanModeConfig,
+                defaultKoreanMode,
+                koreanMode,
+                chineseTones,
+                cyrillicModeConfig,
+                defaultCyrillicMode,
+                cyrillicMode,
+                cyrillicKeepSigns,
+                translation,
+                translationBright,
+                syncOffsetMs,
+                nextInk
+        );
+    }
+
+    private LyricsRenderConfig forLiveCard(boolean androidAuto, LyricsInk themeInk) {
         boolean minimal = !androidAuto && liveCardAnimationMode == LiveCardAnimation.MINIMAL;
         boolean spotlightCard = !androidAuto && liveCardAnimationMode == LiveCardAnimation.SPOTLIGHT_WORD;
         boolean glow = !androidAuto && liveCardGlowMode != LiveCardGlow.OFF && !spotlightCard;
@@ -423,7 +496,8 @@ public final class LyricsRenderConfig {
                 cyrillicKeepSigns,
                 translation,
                 translationBright,
-                syncOffsetMs
+                syncOffsetMs,
+                themeInk
         );
     }
 

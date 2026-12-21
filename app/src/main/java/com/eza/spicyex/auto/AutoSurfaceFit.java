@@ -12,18 +12,205 @@ import java.util.function.IntPredicate;
 /** Surface fitting only. Lyric timing and text painting remain in the shared renderer. */
 final class AutoSurfaceFit {
     static final int MIN_SP = 24, MAX_SP = 80;
+    static final int PLAYER_MIN_SP = 32;
+    static final int PLAYER_SECONDARY_MIN_MAIN_SP = 36;
+    static final int TALL_PLAYER_MAX_SP = 72;
+    static final float TALL_MIN_HEIGHT_DP = 360f;
+    static final float TALL_MIN_ASPECT = 1.15f;
+    static final float TALL_SECONDARY_MIN_HEIGHT_DP = 380f;
+    static final float TALL_SOFT_HEIGHT_FILL = 0.86f;
+    static final String TARGET_PLAYER_META = "player-meta";
     private AutoSurfaceFit() { }
 
-    static boolean secondaryAllowed(String target) { return "player-full".equals(target); }
+    /** Per-pass immutable geometry budget shared by planning, binary search, and mainFits. */
+    static final class FitBudget {
+        final int minimumSp;
+        final int maximumSp;
+        final int maxMainLines;
+        final int fitHeightPx;
+        final int hardHeightPx;
+        final int duetGapPx;
+        final boolean secondaryAllowed;
+        final int secondaryLineCap;
+        final int secondaryMinMainSp;
 
-    /** Duet scenes need room for two sung lines; the weather card stays single-line by design. */
-    static boolean duetAllowed(String target) { return "player".equals(target) || "player-full".equals(target); }
+        FitBudget(int minimumSp, int maximumSp, int maxMainLines, int fitHeightPx, int hardHeightPx,
+                  int duetGapPx, boolean secondaryAllowed, int secondaryLineCap, int secondaryMinMainSp) {
+            this.minimumSp = minimumSp;
+            this.maximumSp = maximumSp;
+            this.maxMainLines = maxMainLines;
+            this.fitHeightPx = fitHeightPx;
+            this.hardHeightPx = hardHeightPx;
+            this.duetGapPx = duetGapPx;
+            this.secondaryAllowed = secondaryAllowed;
+            this.secondaryLineCap = secondaryLineCap;
+            this.secondaryMinMainSp = secondaryMinMainSp;
+        }
+    }
+
+    static float toDp(int px, float density) {
+        return px <= 0 ? 0f : px / Math.max(1f, density);
+    }
+
+    static float aspectRatio(int widthPx, int heightPx) {
+        return widthPx <= 0 || heightPx <= 0 ? 0f : heightPx / (float) widthPx;
+    }
+
+    static boolean isTallSurface(int widthPx, int heightPx, float density) {
+        return toDp(heightPx, density) >= TALL_MIN_HEIGHT_DP
+                && aspectRatio(widthPx, heightPx) >= TALL_MIN_ASPECT;
+    }
+
+    static FitBudget budget(String target, boolean creditOutro, int widthPx, int heightPx,
+                            float density, float scaledDensity, float cardWidthDp, boolean duet) {
+        int minSp = minimumSp(target, creditOutro);
+        int maxSp = maximumSp(target, creditOutro, widthPx, heightPx, density, scaledDensity, cardWidthDp);
+        int maxLines = creditOutro ? 12 : maxMainLines(target, widthPx, heightPx, density, duet);
+        int hardHeight = Math.max(0, heightPx);
+        int softHeight = fitHeightPx(target, widthPx, hardHeight, density);
+        int gapPx = Math.round(duetGapDp(target, widthPx, heightPx, density) * Math.max(1f, density));
+        boolean secAllowed = secondaryAllowed(target, cardWidthDp, widthPx, heightPx, density);
+        int secCap = secondaryLineCap(target, duet);
+        int secMinMain = "player".equals(target) ? Math.max(minSp, PLAYER_SECONDARY_MIN_MAIN_SP) : minSp;
+        return new FitBudget(minSp, maxSp, maxLines, softHeight, hardHeight, gapPx,
+                secAllowed, secCap, secMinMain);
+    }
+
+    static boolean secondaryAllowed(String target) { return secondaryAllowed(target, 0f); }
+
+    static boolean secondaryAllowed(String target, float cardWidthDp) {
+        return secondaryAllowed(target, cardWidthDp, 0, 0, 1f);
+    }
+
+    static boolean secondaryAllowed(String target, float cardWidthDp,
+                                    int widthPx, int heightPx, float density) {
+        if ("player-full".equals(target)) return true;
+        if (TARGET_PLAYER_META.equals(target)) return AutoCompactPlacement.metadataAllowsSecondary(cardWidthDp);
+        if ("player".equals(target)) {
+            return toDp(heightPx, density) >= TALL_SECONDARY_MIN_HEIGHT_DP
+                    && aspectRatio(widthPx, heightPx) >= TALL_MIN_ASPECT;
+        }
+        return false;
+    }
+
+    /** Duet scenes need room for two sung lines; the weather card stays single-section. */
+    static boolean duetAllowed(String target) {
+        return "player".equals(target) || "player-full".equals(target) || TARGET_PLAYER_META.equals(target);
+    }
+
+    /** Compact surfaces give the extra vertical slot to the duet partner instead of secondary rows. */
+    static boolean duetKeepsSecondary(String target) {
+        return "player-full".equals(target);
+    }
+
+    /** Compact metadata draws the duet partner at secondary size beneath the main singer. */
+    static int companionSp(String target, int mainSp) {
+        return TARGET_PLAYER_META.equals(target) ? Math.round(secondaryTextSp(target, mainSp)) : mainSp;
+    }
+
+    /** Compact metadata keeps the main singer on top; larger surfaces keep stable duet slots. */
+    static boolean companionMayLead(String target) { return !TARGET_PLAYER_META.equals(target); }
+
+    static int maxMainLines(String target) {
+        return TARGET_PLAYER_META.equals(target) ? 1 : 3;
+    }
 
     /**
-     * A duet caps each section's extra rows at one line so the pair fits without shrinking the
-     * lyrics; a solo line keeps its legacy two-line secondaries.
+     * Geometry-aware main line cap. Tall surfaces allow up to 5 balanced lines solo (3 per duet
+     * slot) so lyrics grow to fill vertical space without breaking into 1-word towers; square cards
+     * allow 4 lines solo so medium lyrics avoid premature paging. Weather and compact metadata keep
+     * their fixed caps.
+     */
+    static int maxMainLines(String target, int widthPx, int heightPx, float density, boolean duet) {
+        if (TARGET_PLAYER_META.equals(target)) return 1;
+        if ("weather".equals(target)) return 3;
+        if (widthPx <= 0 || heightPx <= 0) return 3;
+        float heightDp = toDp(heightPx, density);
+        float aspect = aspectRatio(widthPx, heightPx);
+        boolean tall = isTallSurface(widthPx, heightPx, density);
+        if ("player".equals(target)) {
+            if (tall) return duet ? 3 : 5;
+            if (heightDp >= 260f && aspect >= 0.75f) return duet ? 2 : 4;
+            return duet ? 2 : 3;
+        }
+        if ("player-full".equals(target)) {
+            if (tall) return duet ? 3 : 5;
+            if (heightDp >= 340f) return duet ? 3 : 4;
+            return duet ? 2 : 3;
+        }
+        return 3;
+    }
+
+    static int minimumSp(String target, boolean creditOutro) {
+        if (creditOutro) return 20;
+        if ("player".equals(target)) return PLAYER_MIN_SP;
+        return MIN_SP;
+    }
+
+    static int maximumSp(String target, boolean creditOutro, int widthPx, float scaledDensity, float cardWidthDp) {
+        return maximumSp(target, creditOutro, widthPx, 0, scaledDensity, scaledDensity, cardWidthDp);
+    }
+
+    static int maximumSp(String target, boolean creditOutro, int widthPx, int heightPx,
+                         float density, float scaledDensity, float cardWidthDp) {
+        if (creditOutro) return 24;
+        if ("weather".equals(target)) return 28;
+        if (TARGET_PLAYER_META.equals(target)) {
+            return AutoCompactPlacement.metadataAllowsSecondary(cardWidthDp) ? 32 : 30;
+        }
+        int minSp = minimumSp(target, false);
+        int base = smoothWidthMaximum(widthPx, scaledDensity);
+        if (heightPx > 0) {
+            float hSp = heightPx / Math.max(1f, scaledDensity);
+            if (isTallSurface(widthPx, heightPx, density)) {
+                if ("player".equals(target)) {
+                    base = Math.max(base, Math.min(TALL_PLAYER_MAX_SP, Math.round(hSp / 7.5f)));
+                } else if ("player-full".equals(target)) {
+                    base = Math.max(base, Math.min(MAX_SP, Math.round(hSp / 7.0f)));
+                }
+            }
+            int heightCeiling = Math.max(minSp, Math.round(hSp * 0.45f));
+            base = Math.min(base, heightCeiling);
+        }
+        return Math.max(minSp, Math.min(MAX_SP, base));
+    }
+
+    /** Soft optical height budget: preserves top/bottom breathing room on tall cards. */
+    static int fitHeightPx(String target, int widthPx, int heightPx, float density) {
+        if (heightPx <= 0) return 0;
+        if (("player".equals(target) || "player-full".equals(target))
+                && isTallSurface(widthPx, heightPx, density)) {
+            return Math.max(1, Math.round(heightPx * TALL_SOFT_HEIGHT_FILL));
+        }
+        return heightPx;
+    }
+
+    /** Vertical separation between stacked duet sections in dp. */
+    static int duetGapDp(String target, int widthPx, int heightPx, float density) {
+        if (TARGET_PLAYER_META.equals(target)) return 4;
+        if (isTallSurface(widthPx, heightPx, density)) return 16;
+        return 12;
+    }
+
+    static float secondaryTextSp(String target, int mainFontSp) {
+        if (TARGET_PLAYER_META.equals(target)) {
+            return Math.max(15f, Math.min(18f, mainFontSp * 0.58f));
+        }
+        if ("player".equals(target)) {
+            return Math.max(18f, Math.min(28f, mainFontSp * 0.56f));
+        }
+        return Math.max(20f, Math.min(32f, mainFontSp * 0.56f));
+    }
+
+    /**
+     * A duet or bounded compact metadata card caps extra rows at one line so the main lyric
+     * stays legible; solo tall player and full-player lines allow up to two secondary lines.
      */
     static int secondaryLineCap(boolean duet) { return duet ? 1 : 2; }
+
+    static int secondaryLineCap(String target, boolean duet) {
+        return (duet || TARGET_PLAYER_META.equals(target)) ? 1 : 2;
+    }
 
     static float dotAlpha(com.eza.spicyex.lyrics.AppliedLine timing, long positionMs, int dot) {
         if (timing == null || dot < 0 || dot >= timing.words.size()) return .35f;
@@ -41,14 +228,27 @@ final class AutoSurfaceFit {
         return widthPx / Math.max(1f, scaledDensity) >= 600 ? MAX_SP : 56;
     }
 
+    /** Smooth width cap avoiding the 24sp cliff between 599dp and 600dp. */
+    static int smoothWidthMaximum(int widthPx, float scaledDensity) {
+        float widthSp = widthPx / Math.max(1f, scaledDensity);
+        if (widthSp <= 420f) return 56;
+        if (widthSp >= 600f) return MAX_SP;
+        return Math.round(56f + (widthSp - 420f) * (MAX_SP - 56f) / 180f);
+    }
+
     static int largestSize(int minimum, int maximum, IntPredicate fits) {
-        if (!fits.test(minimum)) return -1;
+        if (minimum > maximum || !fits.test(minimum)) return -1;
         int low = minimum, high = maximum;
         while (low < high) {
             int middle = (low + high + 1) / 2;
             if (fits.test(middle)) low = middle; else high = middle - 1;
         }
-        return low;
+        int best = low;
+        int probeLimit = Math.min(maximum, low + 2);
+        for (int candidate = low + 1; candidate <= probeLimit; candidate++) {
+            if (fits.test(candidate)) best = candidate;
+        }
+        return best;
     }
 
     /** Prefer language-aware line breaks. An oversized token uses character boundaries. */

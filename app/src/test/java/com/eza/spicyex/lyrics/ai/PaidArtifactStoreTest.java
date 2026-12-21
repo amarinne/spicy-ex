@@ -157,6 +157,25 @@ public class PaidArtifactStoreTest {
                 new String(rows.get(1).valueBytes, StandardCharsets.UTF_8));
     }
 
+    // --- startup orphan cleanup & stale reaping (Bug #1) --------------------
+
+    @Test
+    public void prepareClearsOrphanedReservationsOnlyAfterMigrationSucceeds() {
+        int[] cleared = {0};
+        assertFalse(AIPaidArtifactCache.prepare(() -> false, () -> cleared[0]++));
+        assertEquals(0, cleared[0]);
+
+        assertTrue(AIPaidArtifactCache.prepare(() -> true, () -> cleared[0]++));
+        assertEquals(1, cleared[0]);
+    }
+
+    @Test
+    public void staleReservationCutoffSubtractsSixHours() {
+        long now = 1_700_000_000_000L;
+        assertEquals(now - 6L * 60L * 60L * 1000L,
+                AIPaidArtifactDatabase.staleReservationCutoffMs(now));
+    }
+
     // --- clear generation ---------------------------------------------------
 
     @Test

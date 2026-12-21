@@ -19,7 +19,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class References {
-    private static WeakReference<Activity> currentActivity = new WeakReference<>(null);
+    private static volatile WeakReference<Activity> currentActivity = new WeakReference<>(null);
     // Volatile: Spotify can build PlayerState off the main thread (9.1.88's
     // observe_player_state_on_computation), while the lyrics frame loop reads it on the UI thread.
     public static volatile WeakReference<Object> playerState = new WeakReference<>(null);
@@ -37,7 +37,7 @@ public class References {
      * via their own settings (SEND_TOKEN) whether this value may be sent; capture itself never
      * depends on that choice. Do not assign this field outside the token store.
      */
-    public static String accessToken = "";
+    public static volatile String accessToken = "";
     public static WeakReference<Typeface> beautifulFont = new WeakReference<>(null);
     public static Resources modResources = null;
 
@@ -56,8 +56,9 @@ public class References {
     }
 
     public static void clearCurrentActivity(Activity activity) {
-        Activity current = currentActivity.get();
-        if (current == activity) currentActivity.clear();
+        WeakReference<Activity> ref = currentActivity;
+        Activity current = ref == null ? null : ref.get();
+        if (current == activity) ref.clear();
     }
 
     public static SpotifyTrack getTrackTitle(ClassLoader classLoader, SpotifySymbolResolver symbols) {

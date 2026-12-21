@@ -26,6 +26,7 @@ final class DiagnosticJsonPreviewFormatter {
             JsonObject reportWithoutRawDiagnostics = report.deepCopy();
             reportWithoutRawDiagnostics.remove("rawDiagnostics");
             JsonElement runtimeSettings = raw.get("runtimeSettings");
+            JsonElement ai = raw.get("ai");
             return new Preview(
                     PRETTY_GSON.toJson(reportWithoutRawDiagnostics),
                     stringValue(raw, "diagnosticEventsAndLogs"),
@@ -33,7 +34,10 @@ final class DiagnosticJsonPreviewFormatter {
                     stringValue(raw, "lsposedModuleLines"),
                     runtimeSettings != null && runtimeSettings.isJsonObject()
                             ? PRETTY_GSON.toJson(runtimeSettings)
-                            : "{}"
+                            : "{}",
+                    ai != null && !ai.isJsonNull()
+                            ? PRETTY_GSON.toJson(ai)
+                            : ""
             );
         } catch (RuntimeException ignored) {
             return null;
@@ -53,14 +57,16 @@ final class DiagnosticJsonPreviewFormatter {
         final String crashExcerpt;
         final String lsposedModuleLines;
         final String runtimeSettingsJson;
+        final String aiJson;
 
         Preview(String reportJson, String diagnosticEventsAndLogs, String crashExcerpt,
-                String lsposedModuleLines, String runtimeSettingsJson) {
+                String lsposedModuleLines, String runtimeSettingsJson, String aiJson) {
             this.reportJson = reportJson;
             this.diagnosticEventsAndLogs = diagnosticEventsAndLogs;
             this.crashExcerpt = crashExcerpt;
             this.lsposedModuleLines = lsposedModuleLines;
             this.runtimeSettingsJson = runtimeSettingsJson;
+            this.aiJson = aiJson;
         }
     }
 }

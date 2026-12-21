@@ -23,10 +23,28 @@ public final class SpicyTextDetection {
 
     public static boolean hasRomanizableScript(String text) {
         if (text == null || text.isEmpty()) return false;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x0370) {
+                i++;
+                continue;
+            }
+            int cp;
+            if (Character.isHighSurrogate(c) && i + 1 < len) {
+                char low = text.charAt(i + 1);
+                if (Character.isLowSurrogate(low)) {
+                    cp = Character.toCodePoint(c, low);
+                    i += 2;
+                } else {
+                    cp = c;
+                    i++;
+                }
+            } else {
+                cp = c;
+                i++;
+            }
             if (isRomanizableCodePoint(cp)) return true;
-            i += Character.charCount(cp);
         }
         return false;
     }
@@ -51,7 +69,13 @@ public final class SpicyTextDetection {
     /** True when text contains a letter that still needs a Latin reading, including Thai. */
     public static boolean hasNonLatinLetter(String text) {
         if (text == null || text.isEmpty()) return false;
-        for (int i = 0; i < text.length(); ) {
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x0080) {
+                i++;
+                continue;
+            }
             int cp = text.codePointAt(i);
             if (Character.isLetter(cp)
                     && Character.UnicodeScript.of(cp) != Character.UnicodeScript.LATIN) {
@@ -63,18 +87,7 @@ public final class SpicyTextDetection {
     }
 
     public static boolean hasResidualScript(String text) {
-        if (text == null || text.isEmpty()) return false;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            if (isKana(cp)
-                    || isBopomofo(cp)
-                    || isCjkIdeograph(cp)
-                    || isKorean(cp)
-                    || isCyrillic(cp)
-                    || isGreek(cp)) return true;
-            i += Character.charCount(cp);
-        }
-        return false;
+        return hasRomanizableScript(text);
     }
 
     // Callers pass the whole song's text, once per line or even per word (the romanizer asks for
@@ -115,40 +128,92 @@ public final class SpicyTextDetection {
     }
 
     private static List<Script> detectPresentScriptsUncached(String text, String language, String iso2Language) {
-        ArrayList<Script> present = new ArrayList<>();
+        boolean hasJp = false;
+        boolean hasZh = false;
+        boolean hasKo = false;
+        boolean hasCyrl = false;
+        boolean hasEl = false;
+        int cyrillicRun = 0;
 
-        // Match ProcessLyrics.ts: kana wins over Chinese for mixed kanji/kana Japanese songs.
-        if (hasJapaneseText(text)) {
-            present.add(Script.JAPANESE);
-        } else if (hasChineseText(text)) {
-            present.add(Script.CHINESE);
-        }
-        if (hasKoreanText(text)) present.add(Script.KOREAN);
-        if (hasCyrillicText(text)) present.add(Script.CYRILLIC);
-        if (hasGreekText(text)) present.add(Script.GREEK);
-
-        Script hint = romanizationBranchFromLanguage(language, iso2Language);
-        if (hint != null && !present.contains(hint)) {
-            if (hint == Script.JAPANESE || hint == Script.CHINESE) {
-                if (!present.contains(Script.JAPANESE) && !present.contains(Script.CHINESE)) {
-                    present.add(hint);
+        if (text != null) {
+            int len = text.length();
+            for (int i = 0; i < len; ) {
+                char c = text.charAt(i);
+                if (c < 0x0370) {
+                    cyrillicRun = 0;
+                    i++;
+                    continue;
                 }
-            } else {
-                present.add(hint);
+                int cp;
+                if (Character.isHighSurrogate(c) && i + 1 < len) {
+                    char low = text.charAt(i + 1);
+                    if (Character.isLowSurrogate(low)) {
+                        cp = Character.toCodePoint(c, low);
+                        i += 2;
+                    } else {
+                        cp = c;
+                        i++;
+                    }
+                } else {
+                    cp = c;
+                    i++;
+                }
+                if (isCyrillic(cp)) {
+                    if (!hasCyrl && ++cyrillicRun >= 2) hasCyrl = true;
+                } else {
+                    cyrillicRun = 0;
+                    if (!hasJp && isKana(cp)) {
+                        hasJp = true;
+                    } else if (!hasKo && isKorean(cp)) {
+                        hasKo = true;
+                    } else if (!hasEl && isGreek(cp)) {
+                        hasEl = true;
+                    } else if (!hasJp && !hasZh && (isCjkIdeograph(cp) || isBopomofo(cp))) {
+                        hasZh = true;
+                    }
+                }
+                if (hasJp && hasKo && hasCyrl && hasEl) break;
             }
         }
 
-        ArrayList<Script> ordered = new ArrayList<>();
-        addIfPresent(ordered, present, Script.JAPANESE);
-        addIfPresent(ordered, present, Script.CHINESE);
-        addIfPresent(ordered, present, Script.KOREAN);
-        addIfPresent(ordered, present, Script.CYRILLIC);
-        addIfPresent(ordered, present, Script.GREEK);
+        // Match ProcessLyrics.ts: kana wins over Chinese for mixed kanji/kana Japanese songs.
+        if (hasJp) hasZh = false;
+
+        Script hint = romanizationBranchFromLanguage(language, iso2Language);
+        if (hint != null) {
+            if (hint == Script.JAPANESE) {
+                if (!hasJp && !hasZh) hasJp = true;
+            } else if (hint == Script.CHINESE) {
+                if (!hasJp && !hasZh) hasZh = true;
+            } else if (hint == Script.KOREAN) {
+                hasKo = true;
+            } else if (hint == Script.CYRILLIC) {
+                hasCyrl = true;
+            } else if (hint == Script.GREEK) {
+                hasEl = true;
+            }
+        }
+
+        ArrayList<Script> ordered = new ArrayList<>(5);
+        if (hasJp) ordered.add(Script.JAPANESE);
+        if (hasZh) ordered.add(Script.CHINESE);
+        if (hasKo) ordered.add(Script.KOREAN);
+        if (hasCyrl) ordered.add(Script.CYRILLIC);
+        if (hasEl) ordered.add(Script.GREEK);
         return ordered;
     }
 
     public static boolean itemJapaneseTest(String text) {
-        return containsCodePoint(text, cp -> isKana(cp) || isCjkIdeograph(cp));
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x2E80) { i++; continue; }
+            int cp = text.codePointAt(i);
+            if (isKana(cp) || isCjkIdeograph(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
     }
 
     public static boolean isBopomofo(int cp) {
@@ -156,19 +221,46 @@ public final class SpicyTextDetection {
     }
 
     public static boolean itemChineseTest(String text) {
-        return containsCodePoint(text, cp -> isCjkIdeograph(cp) || isBopomofo(cp));
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x2E80) { i++; continue; }
+            int cp = text.codePointAt(i);
+            if (isCjkIdeograph(cp) || isBopomofo(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
     }
 
     public static boolean itemKoreanTest(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isKorean);
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 0x1100 && isKorean(c)) return true;
+        }
+        return false;
     }
 
     public static boolean itemCyrillicTest(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isCyrillic);
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0400 && isCyrillic(c)) return true;
+        }
+        return false;
     }
 
     public static boolean itemGreekTest(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isGreek);
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0370 && isGreek(c)) return true;
+        }
+        return false;
     }
 
     public static boolean itemDevanagariTest(String text) {
@@ -188,11 +280,26 @@ public final class SpicyTextDetection {
     }
 
     public static boolean hasCjkIdeograph(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isCjkIdeograph);
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x2E80) { i++; continue; }
+            int cp = text.codePointAt(i);
+            if (isCjkIdeograph(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
     }
 
     public static boolean hasKana(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isKana);
+        if (text == null || text.isEmpty()) return false;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c >= 0x3040 && c <= 0x30FF) return true;
+        }
+        return false;
     }
 
     /** Matches the desktop renderer's line contract: the first strong character owns direction. */
@@ -240,10 +347,6 @@ public final class SpicyTextDetection {
         return false;
     }
 
-    private static void addIfPresent(List<Script> out, List<Script> present, Script script) {
-        if (present.contains(script)) out.add(script);
-    }
-
     public static Script scriptFromLanguage(String language, String iso2Language) {
         String lang = language == null ? "" : language.toLowerCase(Locale.ROOT);
         String iso2 = iso2Language == null ? "" : iso2Language.toLowerCase(Locale.ROOT);
@@ -278,38 +381,6 @@ public final class SpicyTextDetection {
                 || iso2.equals("mn");
     }
 
-    private static boolean hasJapaneseText(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isKana);
-    }
-
-    private static boolean hasChineseText(String text) {
-        return itemChineseTest(text);
-    }
-
-    private static boolean hasKoreanText(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isKorean);
-    }
-
-    private static boolean hasGreekText(String text) {
-        return containsCodePoint(text, SpicyTextDetection::isGreek);
-    }
-
-    // Match CyrillicTextTest in fork: requires at least 2 consecutive Cyrillic chars.
-    private static boolean hasCyrillicText(String text) {
-        int consecutive = 0;
-        for (int i = 0; text != null && i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            if (isCyrillic(cp)) {
-                consecutive++;
-                if (consecutive >= 2) return true;
-            } else {
-                consecutive = 0;
-            }
-            i += Character.charCount(cp);
-        }
-        return false;
-    }
-
     private static boolean isRomanizableCodePoint(int cp) {
         return isKana(cp)
                 || isBopomofo(cp)
@@ -324,6 +395,11 @@ public final class SpicyTextDetection {
     }
 
     static boolean isCjkIdeograph(int cp) {
+        if (cp < 0x2E80) return false;
+        if (cp >= 0x4E00 && cp <= 0x9FFF) return true;
+        if (cp >= 0x3400 && cp <= 0x4DBF) return true;
+        if (cp >= 0x3040 && cp <= 0x30FF) return false;
+        if (cp >= 0xAC00 && cp <= 0xD7AF) return false;
         return Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN;
     }
 

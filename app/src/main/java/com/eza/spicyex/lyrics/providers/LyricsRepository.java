@@ -894,15 +894,20 @@ public final class LyricsRepository {
             return;
         }
 
-        if (nativeRetryCount < NATIVE_LYRICS_RETRY_LIMIT && nativeEnabled) {
+        if (nativeRetryCount < NATIVE_LYRICS_RETRY_LIMIT && nativeEnabled && ioScheduler != null) {
             int nextRetry = nativeRetryCount + 1;
             XpLog.log(TAG + " waiting for native lyrics (" + safe(reason) + ") retry=" + nextRetry);
-            ioScheduler.schedule(
-                    () -> fetchNativeThenLrclibWithStatic(context, track, generation, callback, nextRetry,
-                            reason, chain, tokenPresent, nativeEnabled, lrclibEnabled),
-                    NATIVE_LYRICS_RETRY_DELAY_MS,
-                    TimeUnit.MILLISECONDS);
-            return;
+            if (scheduleDelayed(NATIVE_LYRICS_RETRY_DELAY_MS, () -> {
+                try {
+                    fetchNativeThenLrclibWithStatic(context, track, generation, callback, nextRetry,
+                            reason, chain, tokenPresent, nativeEnabled, lrclibEnabled);
+                } catch (Throwable t) {
+                    XpLog.log(TAG + " native retry failed: " + t);
+                    callback.onError(reason + "; native retry failed: " + safe(t.getMessage()));
+                }
+            })) {
+                return;
+            }
         }
 
         chain.nativeMissAfterRetries(reason);
@@ -1470,13 +1475,31 @@ public final class LyricsRepository {
                                        ResultCallback callback, String reason,
                                        LyricsProviderChain chain, boolean tokenPresent,
                                        List<String> urls, int nextIndex, JsonArray merged, boolean hadFailure) {
+        Runnable runVariant = () -> {
+            try {
+                fetchLrclibVariant(context, track, generation, callback,
+                        reason, chain, tokenPresent, urls, nextIndex, merged, hadFailure);
+            } catch (Throwable t) {
+                XpLog.log(TAG + " LRCLIB scheduled variant failed: " + t);
+                reportLrclibTerminalError(context, track, chain, callback,
+                        ProviderFailure.from(t, reason + "; LRCLIB variant failed: " + safe(t.getMessage())));
+            }
+        };
+        if (!scheduleDelayed(LrclibQueryPlanner.FOLLOW_UP_DELAY_MS, runVariant)) {
+            runVariant.run();
+        }
+    }
+
+    /** Schedules a self-guarding retry task; returns false when no scheduler accepts it. */
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private boolean scheduleDelayed(long delayMs, Runnable task) {
+        if (ioScheduler == null) return false;
         try {
-            ioScheduler.schedule(() -> fetchLrclibVariant(context, track, generation, callback,
-                            reason, chain, tokenPresent, urls, nextIndex, merged, hadFailure),
-                    LrclibQueryPlanner.FOLLOW_UP_DELAY_MS, TimeUnit.MILLISECONDS);
-        } catch (Throwable scheduled) {
-            fetchLrclibVariant(context, track, generation, callback, reason, chain, tokenPresent,
-                    urls, nextIndex, merged, hadFailure);
+            ioScheduler.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (Throwable rejected) {
+            XpLog.log(TAG + " delayed schedule failed: " + rejected);
+            return false;
         }
     }
 

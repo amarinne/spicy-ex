@@ -29,20 +29,26 @@ public final class ScriptClassifier {
     /** Strongest script in {@code text}; script order matches the romanization branches. */
     public static ScriptClass classify(String text) {
         if (text == null || text.isEmpty()) return ScriptClass.OTHER;
-        boolean japanese = false;
         boolean korean = false;
         boolean chinese = false;
         boolean cyrillic = false;
         boolean greek = false;
         boolean indic = false;
         boolean latin = false;
-        for (int i = 0; i < text.length(); ) {
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c < 0x80) {
+                i++;
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) latin = true;
+                continue;
+            }
             int cp = text.codePointAt(i);
             i += Character.charCount(cp);
             if (!Character.isLetter(cp)) continue;
             // Scan the whole line: a single kana makes a kanji-heavy line Japanese, so the
             // first character must not decide the script.
-            if (SpicyTextDetection.isKana(cp)) japanese = true;
+            if (SpicyTextDetection.isKana(cp)) return ScriptClass.JAPANESE;
             else if (SpicyTextDetection.isKorean(cp)) korean = true;
             else if (SpicyTextDetection.isCjkIdeograph(cp) || SpicyTextDetection.isBopomofo(cp)) chinese = true;
             else if (SpicyTextDetection.isCyrillic(cp)) cyrillic = true;
@@ -50,7 +56,6 @@ public final class ScriptClassifier {
             else if (isIndic(cp)) indic = true;
             else if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN) latin = true;
         }
-        if (japanese) return ScriptClass.JAPANESE;
         if (korean) return ScriptClass.KOREAN;
         if (chinese) return ScriptClass.CHINESE;
         if (cyrillic) return ScriptClass.CYRILLIC;

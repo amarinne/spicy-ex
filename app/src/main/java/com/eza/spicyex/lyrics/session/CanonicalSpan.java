@@ -22,6 +22,11 @@ public final class CanonicalSpan {
                 .append(Digests.SEP).append(startMs).append(Digests.SEP).append(endMs);
     }
 
+    void updateDigest(Digests.Hasher hasher) {
+        hasher.text(spanId).sep(Digests.SEP).text(text)
+                .sep(Digests.SEP).number(startMs).sep(Digests.SEP).number(endMs);
+    }
+
     String digestPayload() {
         StringBuilder out = new StringBuilder(32);
         appendDigestPayload(out);

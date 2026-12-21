@@ -3,6 +3,7 @@ package com.eza.spicyex.auto;
 import com.eza.spicyex.lyrics.DisplayLayoutGroup;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
@@ -20,11 +21,14 @@ import android.widget.TextView;
 import com.eza.spicyex.lyrics.AppliedLine;
 import com.eza.spicyex.lyrics.render.FrameStyleBatcher;
 import com.eza.spicyex.lyrics.LyricsDocument;
+import com.eza.spicyex.lyrics.render.GlowFlexbox;
 import com.eza.spicyex.lyrics.render.LyricsFrameRenderer;
+import com.eza.spicyex.lyrics.render.LyricsInk;
 import com.eza.spicyex.lyrics.render.LyricsLineViewState;
 import com.eza.spicyex.lyrics.render.LyricsRenderConfig;
 import com.eza.spicyex.lyrics.render.LyricsRowViewFactory;
 import com.eza.spicyex.lyrics.render.LyricsTextFactory;
+import com.eza.spicyex.lyrics.render.SpicyAnimatedTextView;
 import com.eza.spicyex.lyrics.SyllableSegment;
 import com.eza.spicyex.ui.Motion;
 import com.google.android.flexbox.FlexboxLayout;
@@ -54,7 +58,21 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     private final LyricsRowViewFactory factory;
     private final FrameStyleBatcher styles;
     private final LyricsFrameRenderer renderer;
-    private final LyricsRenderConfig config;
+    private final LyricsRenderConfig baseConfig;
+    private LyricsRenderConfig config;
+    private LyricsInk themeInk;
+    private boolean hasComposeInk;
+    private float cardWidthDp;
+    private final AutoCompactPlacement.DragFreeze dragFreeze = new AutoCompactPlacement.DragFreeze();
+    private final Runnable settleDragResize = new Runnable() {
+        @Override public void run() {
+            if (!dragFreeze.settle(SystemClock.elapsedRealtime())) return;
+            if (!isAttachedToWindow() || getWidth() <= 0 || getHeight() <= 0) return;
+            pages = new ArrayList<>(); page = -1; plannedLineFontSp = 0; planned = false; needsSync = true;
+            render(1f / 30f);
+            schedule();
+        }
+    };
     private AppliedLine source, companion;
     private long companionEntranceStarted;
     private int fittedWidth, fittedHeight, fittedSettings;
@@ -62,7 +80,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     private int mountedGeneration = Integer.MIN_VALUE;
     private String contentKey = "";
     private List<int[]> pages = new ArrayList<>();
-    private int page = -1, fontSp, primaryIndex;
+    private int page = -1, fontSp, plannedLineFontSp, primaryIndex;
     private float secondaryTextSp = 24f;
     private boolean active, scheduled, stress, planned, needsSync, showSecondary = true;
     private boolean duet;
@@ -88,13 +106,163 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         factory = new LyricsRowViewFactory(context, new LyricsTextFactory(context, null));
         styles = new FrameStyleBatcher(context);
         renderer = new LyricsFrameRenderer(context, styles);
-        config = LyricsRenderConfig.read(context, null).forAndroidAuto();
+        baseConfig = LyricsRenderConfig.read(context, null).forAndroidAuto();
+        themeInk = LyricsInk.forNightMode(isNightConfiguration(context.getResources().getConfiguration()));
+        config = baseConfig.withInk(themeInk);
         int font = context.getResources().getIdentifier("google_sans", "font", context.getPackageName());
         if (font != 0) try {
             nativeTypeface = Typeface.create(context.getResources().getFont(font), 400, false);
             fontFamily = "Android Auto Google Sans";
         } catch (android.content.res.Resources.NotFoundException ignored) { }
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+    }
+
+    @Override public void setTag(Object tag) {
+        super.setTag(tag);
+        float density = getResources().getDisplayMetrics().density;
+        if (AutoSurfaceFit.TARGET_PLAYER_META.equals(tag)) {
+            int vertical = Math.round(2 * density);
+            setPadding(0, vertical, 0, vertical);
+        } else {
+            int padding = Math.round(12 * density);
+            setPadding(padding, padding, padding, padding);
+        }
+        if (rowHost != null && rowHost.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            ((FrameLayout.LayoutParams) rowHost.getLayoutParams()).gravity = isCompactMetadata()
+                    ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER;
+        }
+    }
+
+    /** Apply live theme ink from Gearhead's active Compose color scheme without losing playback state. */
+    public void setThemeInk(LyricsInk next) {
+        if (next == null) return;
+        hasComposeInk = true;
+        applyThemeInk(next);
+    }
+
+    /** Record the parent compact media card width in dp (decides wide vs narrow metadata secondary). */
+    public void setCardWidthDp(float widthDp) {
+        if (Float.isNaN(widthDp) || widthDp <= 0f) return;
+        if (Math.abs(widthDp - cardWidthDp) < 1f) return;
+        boolean hadSecondary = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()), cardWidthDp);
+        cardWidthDp = widthDp;
+        boolean hasSecondary = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()), cardWidthDp);
+        if (isCompactMetadata() && hadSecondary != hasSecondary) {
+            pages = new ArrayList<>(); page = -1; plannedLineFontSp = 0; planned = false; needsSync = true;
+            if (active && isAttachedToWindow()) render(1f / 30f);
+        }
+    }
+
+    public LyricsInk currentThemeInk() { return themeInk; }
+
+    @Override protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (newConfig == null) return;
+        boolean night = isNightConfiguration(newConfig);
+        // Always follow UI_MODE_NIGHT_MASK when no live Compose scheme is active, and also
+        // preemptively flip polarity if Day<->Night switched before Compose recomposed.
+        if (!hasComposeInk || themeInk.light == night) {
+            applyThemeInk(LyricsInk.forNightMode(night));
+        }
+    }
+
+    static boolean isNightConfiguration(Configuration config) {
+        if (config == null) return true;
+        int mode = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode != Configuration.UI_MODE_NIGHT_NO;
+    }
+
+    private void applyThemeInk(LyricsInk next) {
+        if (next == null || next.equals(themeInk)) return;
+        themeInk = next;
+        config = baseConfig.withInk(next);
+        for (SectionSlot slot : slots) {
+            if (slot.currentRow != null) {
+                recolorMountedRow(slot.currentRow, slot.mounted, slot.nonLyric, next);
+            }
+            if (slot.hasMounted() && !slot.nonLyric) {
+                LyricsLineViewState.requestFrame(slot.mounted);
+            }
+        }
+        for (DepartingRow row : departing) {
+            if (row.view != null) recolorMountedRow(row.view, null, false, next);
+        }
+        if (active && isAttachedToWindow() && isShown() && !creditOutro && !interlude) {
+            long pos = sample == null ? 0 : position();
+            for (SectionSlot slot : slots) {
+                if (!slot.hasMounted() || slot.nonLyric || slot.host.getVisibility() != View.VISIBLE) continue;
+                renderer.applySynced(slot.document, SINGLE_INDEX, slot.host, config, pos, 0, 1f / 30f, false);
+            }
+        }
+        invalidate();
+    }
+
+    private static void recolorMountedRow(View row, AppliedLine line, boolean nonLyric, LyricsInk ink) {
+        if (row == null || ink == null) return;
+        if (nonLyric) {
+            recolorPlainSubtree(row, ink.primaryColor);
+            return;
+        }
+        int mainColor = (line != null && line.bgLine) ? ink.backgroundVocalColor : ink.primaryColor;
+        if (row instanceof LinearLayout && ((LinearLayout) row).getOrientation() == LinearLayout.VERTICAL) {
+            ViewGroup group = (ViewGroup) row;
+            if (group.getChildCount() > 0) {
+                recolorMainSubtree(group.getChildAt(0), mainColor, ink);
+            }
+            for (int i = 1; i < group.getChildCount(); i++) {
+                recolorSecondarySubtree(group.getChildAt(i), ink.secondaryColor, ink);
+            }
+            return;
+        }
+        recolorMainSubtree(row, mainColor, ink);
+    }
+
+    private static void recolorPlainSubtree(View view, int color) {
+        if (view instanceof TextView) ((TextView) view).setTextColor(color);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) recolorPlainSubtree(group.getChildAt(i), color);
+        }
+    }
+
+    private static void recolorMainSubtree(View view, int color, LyricsInk ink) {
+        if (view instanceof GlowFlexbox) {
+            ((GlowFlexbox) view).setLineShadowSuppressed(!ink.lineShadowEnabled);
+        }
+        if (view instanceof SpicyAnimatedTextView) {
+            SpicyAnimatedTextView animated = (SpicyAnimatedTextView) view;
+            animated.setTextColor(color);
+            animated.setThemeInk(ink);
+        } else if (view instanceof TextView) {
+            ((TextView) view).setTextColor(color);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) recolorMainSubtree(group.getChildAt(i), color, ink);
+        }
+    }
+
+    private static void recolorSecondarySubtree(View view, int color, LyricsInk ink) {
+        if (view instanceof SpicyAnimatedTextView) {
+            SpicyAnimatedTextView animated = (SpicyAnimatedTextView) view;
+            animated.setTextColor(color);
+            animated.setThemeInk(ink);
+        } else if (view instanceof TextView) {
+            ((TextView) view).setTextColor(color);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) recolorSecondarySubtree(group.getChildAt(i), color, ink);
+        }
+    }
+
+    private boolean isCompactMetadata() {
+        return AutoSurfaceFit.TARGET_PLAYER_META.equals(getTag());
+    }
+
+    private boolean isDashboardSurface() {
+        Object tag = getTag();
+        return "weather".equals(tag) || "player".equals(tag) || AutoSurfaceFit.TARGET_PLAYER_META.equals(tag);
     }
 
     public void update(Bundle value) {
@@ -141,7 +309,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
                 source = decoded; companion = decodedCompanion;
                 dotTiming = interlude && !musicNote
                         ? com.eza.spicyex.lyrics.render.LyricTimeline.createAppliedDotRow(decoded.startMs, decoded.endMs, false) : null;
-                pages = new ArrayList<>(); page = -1; planned = false; needsSync = true;
+                pages = new ArrayList<>(); page = -1; plannedLineFontSp = 0; planned = false; needsSync = true;
             }
         }
         active = true;
@@ -169,7 +337,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         boolean incomingDuet = decodedCompanion != null;
         if ((mountedCount == 2) != incomingDuet) return false;
 
-        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()));
+        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()), cardWidthDp,
+                width, height, getResources().getDisplayMetrics().density);
         boolean checkReading = secondaryAllowed && AutoDisplaySettings.showReading(currentSample);
         boolean checkTranslation = secondaryAllowed && AutoDisplaySettings.showTranslation(currentSample);
         AutoDuetLayout.DuetSectionId primaryId = sectionId(generation, currentSample,
@@ -200,6 +369,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         List<AutoDuetLayout.DuetSectionId> order = AutoDuetLayout.assignDuetSlots(
                 Arrays.asList(primaryId, companionId), duetSlots);
         boolean companionFirst = !primaryId.equals(order.get(0));
+        // Compact metadata keeps the main singer on top at main size; a role swap needs a fresh fit.
+        if (companionFirst && !AutoSurfaceFit.companionMayLead(String.valueOf(getTag()))) return false;
         int targetPrimarySlot = companionFirst ? 1 : 0;
         int targetCompanionSlot = companionFirst ? 0 : 1;
 
@@ -315,23 +486,23 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         // Report the box before fitting: a resize must clear an earlier "this box fits nothing".
         // The weather surface has its own native size observer; mixing both would flap.
         AndroidAutoPrototype.surfaceMeasured(String.valueOf(getTag()), width, height);
-        int minimum = creditOutro ? 20 : "player".equals(getTag()) ? 40 : AutoSurfaceFit.MIN_SP;
-        int maximum = creditOutro ? 24 : "weather".equals(getTag()) ? 28
-                : AutoSurfaceFit.comfortableMaximum(width, getResources().getDisplayMetrics().scaledDensity);
-        if (!planned) plan(minimum, maximum, width, height);
+        String targetTag = String.valueOf(getTag());
+        float density = getResources().getDisplayMetrics().density;
+        float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        if (!planned) plan(width, height, density, scaledDensity);
         planned = true;
         if (pages.isEmpty()) {
             companionEntranceStarted = 0;
-            AndroidAutoPrototype.rejectSurface(String.valueOf(getTag()), sampleKey(sample), width, height, creditOutro);
+            AndroidAutoPrototype.rejectSurface(targetTag, sampleKey(sample), width, height, creditOutro);
             finishFades();
             clearAllSlots();
-            stage.removeAllViews(); rowHost = null; fontSp = 0; page = -1; needsSync = false;
+            stage.removeAllViews(); rowHost = null; fontSp = 0; plannedLineFontSp = 0; page = -1; needsSync = false;
             duet = false; duetSlots = new ArrayList<>();
             return;
         }
         int offset = sourceOffset(source, position());
         int selected = AutoSurfaceFit.pageAt(pages, offset);
-        if (selected != page || needsSync) syncSlots(selected, minimum, maximum, width, height);
+        if (selected != page || needsSync) syncSlots(selected, width, height, density, scaledDensity);
         updateDeferredSlots();
         if (!creditOutro && !interlude) {
             long pos = position();
@@ -348,35 +519,46 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     }
 
     /**
-     * Choose the render mode before paging. A duet scene keeps both sung lines first and caps
-     * each section's extra rows to one line; only an unfittable scene returns the primary alone,
-     * where the extra line resumes its normal budget.
+     * Choose the render mode before paging without leaking retained duet sizes into page splits.
+     * A duet scene keeps both sung lines first; tall compact cards show optional secondary rows
+     * only when the entire lyric stays single-page above the compact secondary main-size floor.
      */
-    private void plan(int minimum, int maximum, int width, int height) {
+    private void plan(int width, int height, float density, float scaledDensity) {
+        String targetTag = String.valueOf(getTag());
+        plannedLineFontSp = 0;
         if (creditOutro) {
             companion = null; duet = false;
-            showSecondary = true; secondaryCap = AutoSurfaceFit.secondaryLineCap(false);
-            pages = fits(source, minimum, width, height)
+            AutoSurfaceFit.FitBudget budget = AutoSurfaceFit.budget(targetTag, true, width, height,
+                    density, scaledDensity, cardWidthDp, false);
+            showSecondary = true; secondaryCap = budget.secondaryLineCap;
+            pages = fits(source, budget.minimumSp, width, budget.hardHeightPx, budget.maxMainLines)
                     ? Collections.singletonList(new int[]{0, source.text.length()}) : Collections.emptyList();
             return;
         }
         List<FitAttempt> attempts = new ArrayList<>();
-        boolean secondarySurfaces = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()));
+        boolean secondarySurfaces = AutoSurfaceFit.secondaryAllowed(targetTag, cardWidthDp, width, height, density);
         if (companion != null) {
-            if (secondarySurfaces) attempts.add(new FitAttempt(true, true));
+            if (secondarySurfaces && AutoSurfaceFit.duetKeepsSecondary(targetTag)) attempts.add(new FitAttempt(true, true));
             attempts.add(new FitAttempt(true, false));
         }
         if (secondarySurfaces) attempts.add(new FitAttempt(false, true));
         attempts.add(new FitAttempt(false, false));
         for (FitAttempt attempt : attempts) {
             AppliedLine partner = attempt.duet ? companion : null;
-            int cap = AutoSurfaceFit.secondaryLineCap(attempt.duet);
+            AutoSurfaceFit.FitBudget budget = AutoSurfaceFit.budget(targetTag, false, width, height,
+                    density, scaledDensity, cardWidthDp, attempt.duet);
+            int planMinSp = attempt.secondary && !attempt.duet && "player".equals(targetTag)
+                    ? budget.secondaryMinMainSp : budget.minimumSp;
+            int companionSp = AutoSurfaceFit.companionSp(targetTag, planMinSp);
             List<int[]> candidate = AutoSurfaceFit.pages(source.text, source.displayLayoutGroups,
-                    (start, end) -> sceneFits(slice(source, start, end), partner, minimum, width, height,
-                            attempt.secondary, cap));
+                    (start, end) -> sceneFitsExplicit(slice(source, start, end), planMinSp, partner, companionSp,
+                            width, budget.hardHeightPx, attempt.secondary, budget.secondaryLineCap,
+                            budget.maxMainLines, budget.duetGapPx));
             if (candidate.isEmpty()) continue;
+            // On tall compact cards, drop optional secondary rows if they would force pagination.
+            if (attempt.secondary && !attempt.duet && "player".equals(targetTag) && candidate.size() > 1) continue;
             duet = attempt.duet; showSecondary = attempt.secondary;
-            secondaryCap = cap; pages = candidate;
+            secondaryCap = budget.secondaryLineCap; pages = candidate;
             if (!attempt.duet) companion = null;
             return;
         }
@@ -388,19 +570,80 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
      * Reconciles each visual slot independently against the target primary and duet sections so
      * continuing or repeated lines never rebuild or crossfade when their partner changes.
      */
-    private void syncSlots(int selected, int minimum, int maximum, int width, int height) {
+    private void syncSlots(int selected, int width, int height, float density, float scaledDensity) {
         page = selected;
         needsSync = false;
         int[] range = pages.get(page);
         boolean nonLyric = creditOutro || interlude || stress;
         AppliedLine primarySlice = slice(source, range[0], range[1]);
         AppliedLine partner = duet && companion != null && !nonLyric ? companion : null;
-        int selectedSize = AutoSurfaceFit.largestSize(minimum, maximum,
-                size -> sceneFits(primarySlice, partner, size, width, height, showSecondary, secondaryCap));
-        selectedSize = Math.max(minimum, selectedSize);
-        fontSp = partner == null ? selectedSize : retainedDuetSize(primarySlice, false, selectedSize, width, height);
-        int companionSize = partner == null ? selectedSize
-                : retainedDuetSize(partner, true, selectedSize, width, height);
+        String targetTag = String.valueOf(getTag());
+        AutoSurfaceFit.FitBudget budget = AutoSurfaceFit.budget(targetTag, creditOutro, width, height,
+                density, scaledDensity, cardWidthDp, partner != null);
+
+        int companionSize;
+        if (partner == null) {
+            if (pages.size() > 1 && plannedLineFontSp >= budget.minimumSp
+                    && width == fittedWidth && height == fittedHeight
+                    && fittedSettings == AutoDisplaySettings.signature(sample)
+                    && mountedGeneration == sample.getInt("generation", Integer.MIN_VALUE)) {
+                fontSp = plannedLineFontSp;
+            } else {
+                int selectedSize = fitAllPages(budget, width, budget.fitHeightPx);
+                if (selectedSize < 0 && budget.fitHeightPx < budget.hardHeightPx) {
+                    selectedSize = fitAllPages(budget, width, budget.hardHeightPx);
+                }
+                fontSp = Math.max(budget.minimumSp, selectedSize);
+                if (pages.size() > 1) plannedLineFontSp = fontSp;
+            }
+            companionSize = fontSp;
+        } else {
+            int pRetained = retainedDuetSize(primarySlice, false, budget.minimumSp, budget.maximumSp,
+                    width, height, density);
+            int cMin = AutoSurfaceFit.companionSp(targetTag, budget.minimumSp);
+            int cMax = AutoSurfaceFit.companionSp(targetTag, budget.maximumSp);
+            int cRetained = retainedDuetSize(partner, true, cMin, cMax, width, height, density);
+            if (pRetained > 0 && cRetained > 0 && sceneFitsExplicit(primarySlice, pRetained, partner, cRetained,
+                    width, budget.hardHeightPx, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx)) {
+                fontSp = pRetained;
+                companionSize = cRetained;
+            } else if (pRetained > 0 && sceneFitsExplicit(primarySlice, pRetained, partner, cMin,
+                    width, budget.hardHeightPx, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx)) {
+                fontSp = pRetained;
+                int cBest = AutoSurfaceFit.largestSize(cMin, cMax, cs -> sceneFitsExplicit(
+                        primarySlice, pRetained, partner, cs, width, budget.fitHeightPx,
+                        showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                if (cBest < 0 && budget.fitHeightPx < budget.hardHeightPx) {
+                    cBest = AutoSurfaceFit.largestSize(cMin, cMax, cs -> sceneFitsExplicit(
+                            primarySlice, pRetained, partner, cs, width, budget.hardHeightPx,
+                            showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                }
+                companionSize = Math.max(cMin, cBest);
+            } else if (cRetained > 0 && sceneFitsExplicit(primarySlice, budget.minimumSp, partner, cRetained,
+                    width, budget.hardHeightPx, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx)) {
+                companionSize = cRetained;
+                int pBest = AutoSurfaceFit.largestSize(budget.minimumSp, budget.maximumSp, ps -> sceneFitsExplicit(
+                        primarySlice, ps, partner, cRetained, width, budget.fitHeightPx,
+                        showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                if (pBest < 0 && budget.fitHeightPx < budget.hardHeightPx) {
+                    pBest = AutoSurfaceFit.largestSize(budget.minimumSp, budget.maximumSp, ps -> sceneFitsExplicit(
+                            primarySlice, ps, partner, cRetained, width, budget.hardHeightPx,
+                            showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                }
+                fontSp = Math.max(budget.minimumSp, pBest);
+            } else {
+                int selectedSize = AutoSurfaceFit.largestSize(budget.minimumSp, budget.maximumSp, s -> sceneFitsExplicit(
+                        primarySlice, s, partner, AutoSurfaceFit.companionSp(targetTag, s),
+                        width, budget.fitHeightPx, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                if (selectedSize < 0 && budget.fitHeightPx < budget.hardHeightPx) {
+                    selectedSize = AutoSurfaceFit.largestSize(budget.minimumSp, budget.maximumSp, s -> sceneFitsExplicit(
+                            primarySlice, s, partner, AutoSurfaceFit.companionSp(targetTag, s),
+                            width, budget.hardHeightPx, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx));
+                }
+                fontSp = Math.max(budget.minimumSp, selectedSize);
+                companionSize = AutoSurfaceFit.companionSp(targetTag, fontSp);
+            }
+        }
 
         int generation = sample.getInt("generation", Integer.MIN_VALUE);
         AutoDuetLayout.DuetSectionId primaryId = nonLyric ? null
@@ -414,7 +657,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
                 List<AutoDuetLayout.DuetSectionId> order = AutoDuetLayout.assignDuetSlots(
                         Arrays.asList(primaryId, companionId), duetSlots);
                 duetSlots = new ArrayList<>(order);
-                companionFirst = !primaryId.equals(order.get(0));
+                companionFirst = AutoSurfaceFit.companionMayLead(String.valueOf(getTag()))
+                        && !primaryId.equals(order.get(0));
             }
         } else {
             duetSlots = primaryId == null ? new ArrayList<>() : new ArrayList<>(Collections.singletonList(primaryId));
@@ -439,7 +683,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         boolean sameSurface = width == fittedWidth && height == fittedHeight
                 && fittedSettings == AutoDisplaySettings.signature(sample)
                 && mountedGeneration == generation;
-        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()));
+        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(targetTag, cardWidthDp, width, height, density);
         boolean checkReading = secondaryAllowed && AutoDisplaySettings.showReading(sample);
         boolean checkTranslation = secondaryAllowed && AutoDisplaySettings.showTranslation(sample);
         boolean animate = hadAnyMounted && Motion.animationsEnabled() && !immediateEntrance();
@@ -454,11 +698,19 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
             if (slots[1].host.getParent() == rowHost) rowHost.removeView(slots[1].host);
         }
 
-        // Attach slot 1 host when entering a duet scene.
-        if (targets[1] != null && slots[1].host.getParent() != rowHost) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = Math.round(4 * getResources().getDisplayMetrics().density);
-            rowHost.addView(slots[1].host, lp);
+        // Attach slot 1 host when entering a duet scene and keep its gap synced to the current budget.
+        if (targets[1] != null) {
+            if (slots[1].host.getParent() != rowHost) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.topMargin = budget.duetGapPx;
+                rowHost.addView(slots[1].host, lp);
+            } else if (slots[1].host.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) slots[1].host.getLayoutParams();
+                if (lp.topMargin != budget.duetGapPx) {
+                    lp.topMargin = budget.duetGapPx;
+                    slots[1].host.setLayoutParams(lp);
+                }
+            }
         }
 
         for (int i = 0; i < 2; i++) {
@@ -507,7 +759,8 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         rowHost = new LinearLayout(getContext());
         rowHost.setOrientation(LinearLayout.VERTICAL);
         rowHost.addView(slots[0].host, new LinearLayout.LayoutParams(-1, -2));
-        stage.addView(rowHost, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        int gravity = isCompactMetadata() ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER;
+        stage.addView(rowHost, new FrameLayout.LayoutParams(-1, -2, gravity));
     }
 
     private boolean replaceSlot(SectionSlot slot, SectionSpec target, boolean animate, boolean duetScene) {
@@ -860,30 +1113,38 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
     }
 
     private View build(AppliedLine line, int size, boolean secondary, int cap) {
+        LyricsInk ink = themeInk == null ? LyricsInk.DARK : themeInk;
         if (creditOutro) {
             TextView credit = new TextView(getContext());
             credit.setText(creditText(sample, "\n"));
-            credit.setTextSize(secondaryTextSp); credit.setTextColor(android.graphics.Color.WHITE);
-            credit.setTypeface(nativeTypeface); credit.setGravity(Gravity.CENTER);
+            float creditSp = Math.max(20f, Math.min(24f, secondaryTextSp));
+            credit.setTextSize(creditSp); credit.setTextColor(ink.primaryColor);
+            credit.setTypeface(nativeTypeface);
+            credit.setGravity(isCompactMetadata() ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
             return credit;
         }
         if (musicNote) {
             TextView note = new TextView(getContext());
-            note.setText("♪"); note.setTextSize(size * 2); note.setTextColor(android.graphics.Color.WHITE);
-            note.setTypeface(nativeTypeface); note.setGravity(Gravity.CENTER);
+            note.setText("♪"); note.setTextSize(isCompactMetadata() ? size : size * 2);
+            note.setTextColor(ink.primaryColor);
+            note.setTypeface(nativeTypeface);
+            note.setGravity(isCompactMetadata() ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
             return note;
         }
         if (interlude) {
             LinearLayout dots = new LinearLayout(getContext());
-            dots.setOrientation(LinearLayout.HORIZONTAL); dots.setGravity(Gravity.CENTER);
+            dots.setOrientation(LinearLayout.HORIZONTAL);
+            dots.setGravity(isCompactMetadata() ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
             for (int i = 0; i < 3; i++) {
                 TextView dot = new TextView(getContext());
-                dot.setText("•"); dot.setTextSize(size * 2); dot.setTextColor(android.graphics.Color.WHITE);
+                dot.setText("•"); dot.setTextSize(isCompactMetadata() ? size : size * 2);
+                dot.setTextColor(ink.primaryColor);
                 dot.setTypeface(nativeTypeface); dot.setGravity(Gravity.CENTER);
                 dots.addView(dot, new LinearLayout.LayoutParams(-2, -2));
             }
             return dots;
         }
+        boolean compactMeta = isCompactMetadata();
         LyricsRowViewFactory.Options options = new LyricsRowViewFactory.Options();
         options.adaptiveTextSizeEnabled = false;
         options.textSizeMultiplier = size / 28f;
@@ -893,21 +1154,36 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         // Word-timed rows sweep each word on its own timing (owner, 2026-11-12: the broad
         // sentence wave looked jagged). Line-timed rows keep the soft sentence sweep.
         options.continuousSentenceFill = line.syntheticWords || line.words.isEmpty();
-        options.showRomanization = secondary && AutoDisplaySettings.showReading(sample);
-        options.showJapaneseRomaji = options.showRomanization;
-        options.showTranslation = secondary && AutoDisplaySettings.showTranslation(sample); options.translationBright = true;
+        boolean wantReading = secondary && AutoDisplaySettings.showReading(sample);
+        boolean wantTranslation = secondary && AutoDisplaySettings.showTranslation(sample);
+        if (compactMeta && wantReading && wantTranslation) {
+            // Bounded compact metadata cards fit at most one secondary line alongside the main line.
+            if (!LyricsRowViewFactory.displayTranslation(line).isEmpty()) wantReading = false;
+            else wantTranslation = false;
+        }
+        options.showRomanization = wantReading;
+        options.showJapaneseRomaji = wantReading;
+        options.showTranslation = wantTranslation; options.translationBright = true;
         options.staticSecondaryText = true;
         options.attachTransliterationToWords = false;
         options.adaptiveSectioningEnabled = true;
         options.horizontalSafetyPadding = false;
+        options.ink = ink;
+        // Android Auto disables word bounce and glow blur, so mobile bounce clearance is dead space.
+        options.compactVerticalPadding = true;
         LinearLayout row = factory.build(line, options, null);
-        center(row);
+        if (compactMeta) alignStart(row); else center(row);
         applyNativeTypeface(row, line.syntheticWords || line.words.isEmpty());
-        // Secondary rows have a stable readable size and a bounded reserve on small cards.
+        // Secondary rows scale proportionally with main text while staying bounded.
+        float secSp = AutoSurfaceFit.secondaryTextSp(String.valueOf(getTag()), size);
+        int secTopMargin = Math.round((compactMeta ? 2 : 6) * getResources().getDisplayMetrics().density);
         for (int i = 1; i < row.getChildCount(); i++) if (row.getChildAt(i) instanceof TextView) {
             TextView text = (TextView) row.getChildAt(i);
-            text.setTextSize(Math.max(20, Math.min(24, size * .72f)));
+            text.setTextSize(secSp);
             text.setMaxLines(cap); text.setEllipsize(TextUtils.TruncateAt.END);
+            if (text.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) text.getLayoutParams()).topMargin = secTopMargin;
+            }
         }
         return row;
     }
@@ -930,56 +1206,86 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) center(((ViewGroup) view).getChildAt(i));
     }
 
-    private boolean fits(AppliedLine value, int size, int width, int height) {
+    private static void alignStart(View view) {
+        if (view instanceof TextView) ((TextView) view).setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        if (view instanceof LinearLayout) ((LinearLayout) view).setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        if (view instanceof FlexboxLayout) ((FlexboxLayout) view).setJustifyContent(JustifyContent.FLEX_START);
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) alignStart(((ViewGroup) view).getChildAt(i));
+    }
+
+    private boolean fits(AppliedLine value, int size, int width, int height, int maxLines) {
         AppliedLine trial = slice(value, 0, value.text.length());
         View row = build(trial, size);
         int used = measure(row, width);
-        boolean fits = used <= height && mainFits(mainOf(row), width);
+        boolean fits = used <= height && mainFits(mainOf(row), width, maxLines);
         LyricsLineViewState.clear(trial, stage, null);
         return fits;
     }
 
-    /** A continuing or repeated duet section retains its size while a newcomer fits remaining space. */
-    private int retainedDuetSize(AppliedLine line, boolean partner, int fallback, int width, int height) {
+    /** Find one uniform font size that fits every page of the current line to prevent mid-line jumps. */
+    private int fitAllPages(AutoSurfaceFit.FitBudget budget, int width, int limitHeight) {
+        return AutoSurfaceFit.largestSize(budget.minimumSp, budget.maximumSp, size -> {
+            for (int[] range : pages) {
+                if (!sceneFitsExplicit(slice(source, range[0], range[1]), size, null, size,
+                        width, limitHeight, showSecondary, secondaryCap, budget.maxMainLines, budget.duetGapPx)) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }
+
+    /**
+     * Returns the retained font size (clamped to [minSp, maxSp]) for a continuing or repeated duet
+     * section in an unchanged surface, or 0 when no valid size can be retained.
+     */
+    private int retainedDuetSize(AppliedLine line, boolean partner, int minSp, int maxSp,
+                                 int width, int height, float density) {
         int generation = sample.getInt("generation", Integer.MIN_VALUE);
         if (activeSlotCount() != 2 || width != fittedWidth || height != fittedHeight
                 || fittedSettings != AutoDisplaySettings.signature(sample)
-                || mountedGeneration != generation) return fallback;
+                || mountedGeneration != generation) return 0;
         Bundle row = partner ? sample.getBundle("duet") : sample;
         AutoDuetLayout.DuetSectionId id = sectionId(generation, row,
                 row == null ? -1 : row.getInt("lineIndex", -1));
         String signature = contentSignature(line);
+        // Compact metadata sizes by role, so a slot keeps its size only in the same role.
+        boolean roleBound = !AutoSurfaceFit.companionMayLead(String.valueOf(getTag()));
         for (SectionSlot slot : slots) {
-            if (!slot.hasMounted() || slot.nonLyric) continue;
-            if (id != null && id.equals(slot.id) && signature.equals(slot.signature)) return slot.fontSp;
+            if (!slot.hasMounted() || slot.nonLyric || roleBound && slot.isCompanion != partner) continue;
+            if (id != null && id.equals(slot.id) && signature.equals(slot.signature)) {
+                return Math.max(minSp, Math.min(maxSp, slot.fontSp));
+            }
         }
-        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()));
+        boolean secondaryAllowed = AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()), cardWidthDp,
+                width, height, density);
         boolean checkReading = secondaryAllowed && AutoDisplaySettings.showReading(sample);
         boolean checkTranslation = secondaryAllowed && AutoDisplaySettings.showTranslation(sample);
         AppliedLine full = partner ? companion : source;
         for (SectionSlot slot : slots) {
-            if (!slot.hasMounted() || slot.nonLyric) continue;
-            if (AutoRepeatedLine.sameRenderedLine(slot.source, full, checkReading, checkTranslation))
-                return slot.fontSp;
+            if (!slot.hasMounted() || slot.nonLyric || roleBound && slot.isCompanion != partner) continue;
+            if (AutoRepeatedLine.sameRenderedLine(slot.source, full, checkReading, checkTranslation)) {
+                return Math.max(minSp, Math.min(maxSp, slot.fontSp));
+            }
         }
-        return fallback;
+        return 0;
     }
 
-    /** Fit both sections without resizing an unchanged section in an unchanged surface. */
-    private boolean sceneFits(AppliedLine page, AppliedLine partner, int size, int width, int height,
-                              boolean secondary, int cap) {
+    /** Fit one or two sections at explicit font sizes against the shared geometry budget. */
+    private boolean sceneFitsExplicit(AppliedLine page, int primarySize, AppliedLine partner, int companionSize,
+                                      int width, int height, boolean secondary, int cap,
+                                      int maxLines, int duetGapPx) {
         AppliedLine trial = slice(page, 0, page.text.length());
-        int primarySize = partner == null ? size : retainedDuetSize(page, false, size, width, height);
         View row = build(trial, primarySize, secondary, cap);
         int used = measure(row, width);
-        boolean fits = used <= height && mainFits(mainOf(row), width);
+        boolean fits = used <= height && mainFits(mainOf(row), width, maxLines);
         LyricsLineViewState.clear(trial, stage, null);
         if (!fits) return false;
         if (partner == null) return true;
         AppliedLine other = slice(partner, 0, partner.text.length());
-        View companionRow = build(other, retainedDuetSize(partner, true, size, width, height), secondary, cap);
-        used += Math.round(4 * getResources().getDisplayMetrics().density) + measure(companionRow, width);
-        fits = mainFits(mainOf(companionRow), width);
+        View companionRow = build(other, companionSize, secondary, cap);
+        used += duetGapPx + measure(companionRow, width);
+        fits = mainFits(mainOf(companionRow), width, maxLines);
         LyricsLineViewState.clear(other, stage, null);
         return fits && used <= height;
     }
@@ -991,22 +1297,22 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         return row.getMeasuredHeight();
     }
 
-    private boolean mainFits(View view, int width) {
+    private boolean mainFits(View view, int width, int maxLines) {
         if (view.getMeasuredWidth() > width) return false;
-        if (view instanceof com.eza.spicyex.lyrics.render.GlowFlexbox
-                && ((com.eza.spicyex.lyrics.render.GlowFlexbox) view).sentenceVisualLineCount() > 3) return false;
+        if (view instanceof GlowFlexbox
+                && ((GlowFlexbox) view).sentenceVisualLineCount() > maxLines) return false;
         if (view instanceof TextView) {
             TextView text = (TextView) view;
             android.text.Layout layout = text.getLayout();
             if (layout != null && layout.getLineCount() > 0) {
-                if (layout.getLineCount() > Math.min(creditOutro ? 12 : 3, text.getMaxLines())) return false;
+                if (layout.getLineCount() > Math.min(maxLines, text.getMaxLines())) return false;
                 if (layout.getLineEnd(layout.getLineCount() - 1) < text.getText().length()) return false;
                 for (int i = 0; i < layout.getLineCount(); i++) if (layout.getLineWidth(i) > width + 1) return false;
             }
         }
-        if (view instanceof FlexboxLayout && ((FlexboxLayout) view).getFlexLines().size() > 3) return false;
+        if (view instanceof FlexboxLayout && ((FlexboxLayout) view).getFlexLines().size() > maxLines) return false;
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
-            if (!mainFits(((ViewGroup) view).getChildAt(i), width)) return false;
+            if (!mainFits(((ViewGroup) view).getChildAt(i), width, maxLines)) return false;
         return true;
     }
 
@@ -1201,11 +1507,21 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         result.putBoolean("duet", duet && sections == 2);
         result.putInt("duetSections", sections);
         result.putInt("duetPrimaryIndex", primaryIndex);
+        result.putInt("companionFontSp", companionSlot == null || companionSlot.mounted == null ? 0 : companionSlot.fontSp);
         result.putBoolean("duetDeferred", companionSlot != null && companionSlot.mounted != null
                 && companionSlot.mounted.startMs > position());
         result.putString("duetPolicy", duet ? secondaryCap == 1 ? "Two sections, one secondary line each" : "Two sections"
                 : companion == null ? "Solo" : "Solo fallback, duet did not fit");
-        result.putString("displayPolicy", AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag())) ? "Full with fitting secondary rows" : "Main only");
+        int innerW = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
+        int innerH = Math.max(0, getHeight() - getPaddingTop() - getPaddingBottom());
+        result.putString("displayPolicy", AutoSurfaceFit.secondaryAllowed(String.valueOf(getTag()), cardWidthDp,
+                innerW, innerH, getResources().getDisplayMetrics().density)
+                ? (isCompactMetadata() ? "Compact metadata with optional secondary" : "Full with fitting secondary rows")
+                : "Main only");
+        result.putBoolean("themeLight", themeInk != null && themeInk.light);
+        result.putString("themePrimary", themeInk == null ? "-" : "#" + Integer.toHexString(themeInk.primaryColor));
+        result.putFloat("cardWidthDp", cardWidthDp);
+        result.putBoolean("dragFrozen", dragFreeze.isFrozen());
         result.putLong("frameCount", frames); result.putBoolean("syntheticStress", stress);
         result.putDouble("drawMeanMs", frames == 0 ? 0 : totalNanos / 1_000_000.0 / frames); result.putDouble("drawMaxMs", maxNanos / 1_000_000.0);
         return result;
@@ -1213,8 +1529,20 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        if (w <= 0 || h <= 0) {
+            removeCallbacks(settleDragResize);
+            dragFreeze.reset();
+            stop();
+            return;
+        }
+        if (isDashboardSurface() && dragFreeze.onResize(
+                hasMountedPrimary() && fittedWidth > 0 && fittedHeight > 0, w, h, SystemClock.elapsedRealtime())) {
+            removeCallbacks(settleDragResize);
+            postDelayed(settleDragResize, AutoCompactPlacement.DRAG_SETTLE_MS);
+            return;
+        }
         // A replacement view also starts at 0x0. Only the owner's measured box can rearm a fit.
-        pages = new ArrayList<>(); page = -1; planned = false; needsSync = true;
+        pages = new ArrayList<>(); page = -1; plannedLineFontSp = 0; planned = false; needsSync = true;
         render(1f / 30f); schedule();
     }
     @Override protected void onMeasure(int width, int height) {
@@ -1240,10 +1568,12 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         }
     }
     @Override protected void onDetachedFromWindow() {
+        removeCallbacks(settleDragResize);
+        dragFreeze.reset();
         stop();
         clearAllSlots();
         companion = null; duet = false; duetSlots = new ArrayList<>();
-        stage.removeAllViews(); rowHost = null; page = -1; needsSync = false;
+        stage.removeAllViews(); rowHost = null; page = -1; plannedLineFontSp = 0; needsSync = false;
         artwork = null;
         super.onDetachedFromWindow();
     }

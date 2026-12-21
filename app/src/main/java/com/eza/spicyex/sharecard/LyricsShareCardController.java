@@ -131,6 +131,7 @@ public final class LyricsShareCardController {
     private final SharedPreferences prefs;
     private final SettingsUiStrings strings;
     private View overlay;
+    private volatile int sheetSession;
     private FrameLayout cardHost;
     /** The card on screen: its artwork/chrome layer and, above it, the lyric text layer. */
     private FrameLayout currentCard;
@@ -272,6 +273,8 @@ public final class LyricsShareCardController {
         codePlayed = false;
         codeFailed = false;
         overlay = buildPreview();
+        final View expectedOverlay = overlay;
+        final int expectedSession = ++sheetSession;
         overlay.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {
                 main.post(() -> {
@@ -294,9 +297,14 @@ public final class LyricsShareCardController {
         if (snapshot != null) {
             // Off the main thread; the card redraws with it as soon as it is ready.
             RENDER.execute(() -> {
+                if (sheetSession != expectedSession) return;
                 Bitmap frame = snapshot.render(W, H);
                 main.post(() -> {
-                    if (overlay == null || frame == null) return;
+                    if (frame == null) return;
+                    if (!SnapshotSessionGate.accepts(overlay, expectedOverlay, sheetSession, expectedSession)) {
+                        frame.recycle();
+                        return;
+                    }
                     lyricsBackground = frame;
                     if (backdrop == Backdrop.COLOR) {
                         render(Transition.FADE);
@@ -1077,6 +1085,7 @@ public final class LyricsShareCardController {
     public void dismiss() {
         stopWatchingOrgAccess();
         generation++;
+        sheetSession++;
         clearCapture();
         if (overlay != null) reportSheet(false, false);
         if (overlay != null && overlay.getParent() instanceof ViewGroup) {
@@ -1801,13 +1810,20 @@ public final class LyricsShareCardController {
          *  able to follow a pull, so the tap that closed it from outside is handled here. */
         Runnable onEmptyTap;
         private boolean childTook;
-        private android.view.VelocityTracker velocity;
+        private final VelocitySlot<android.view.VelocityTracker> velocity =
+                new VelocitySlot<>(android.view.VelocityTracker::obtain, android.view.VelocityTracker::recycle);
         private float downRawX, downRawY, lastRawY, pull;
         private boolean dragging, fromOutsideList, blocked, childLocked, disallowRequested;
 
         PullSheet(Context context) {
             super(context);
             touchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            velocity.recycle();
+            super.onDetachedFromWindow();
         }
 
         @Override
@@ -1828,56 +1844,65 @@ public final class LyricsShareCardController {
         public boolean dispatchTouchEvent(android.view.MotionEvent event) {
             int action = event.getActionMasked();
             float rawY = event.getRawY();
+            boolean endTouch = action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL;
             trackVelocity(event, action == android.view.MotionEvent.ACTION_DOWN);
-            if (action == android.view.MotionEvent.ACTION_DOWN) {
-                dragging = false;
-                pull = 0f;
-                downRawX = event.getRawX();
-                downRawY = lastRawY = rawY;
-                blocked = inside(excluded, event.getRawX(), rawY);
-                fromOutsideList = !inside(scroller, event.getRawX(), rawY);
-                disallowRequested = false;
-                childTook = super.dispatchTouchEvent(event);
-                childLocked = disallowRequested;
-                return true;
-            }
-            if (action == android.view.MotionEvent.ACTION_UP && !dragging && !childTook && onEmptyTap != null
-                    && Math.hypot(event.getRawX() - downRawX, rawY - downRawY) < touchSlop) {
-                onEmptyTap.run();
-                return true;
-            }
-            float dy = rawY - lastRawY;
-            lastRawY = rawY;
-            if (dragging) {
-                if (action == android.view.MotionEvent.ACTION_MOVE) {
-                    setTranslationY(Math.max(0f, getTranslationY() + dy));
-                    progress();
-                } else if (action == android.view.MotionEvent.ACTION_UP
-                        || action == android.view.MotionEvent.ACTION_CANCEL) {
+            try {
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
                     dragging = false;
-                    settle(action == android.view.MotionEvent.ACTION_UP ? releaseVelocity() : 0f);
-                }
-                return true;
-            }
-            if (action == android.view.MotionEvent.ACTION_MOVE && !blocked && !childLocked) {
-                boolean listAtTop = scroller == null || !scroller.canScrollVertically(-1);
-                if ((fromOutsideList || listAtTop) && dy > 0f) {
-                    pull += dy;
-                } else if (dy < 0f || !listAtTop) {
                     pull = 0f;
-                }
-                float sideways = Math.abs(event.getRawX() - downRawX);
-                if (pull > touchSlop && sideways < Math.abs(rawY - downRawY)) {
-                    dragging = true;
-                    animate().cancel();
-                    android.view.MotionEvent cancel = android.view.MotionEvent.obtain(event);
-                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
+                    downRawX = event.getRawX();
+                    downRawY = lastRawY = rawY;
+                    blocked = inside(excluded, event.getRawX(), rawY);
+                    fromOutsideList = !inside(scroller, event.getRawX(), rawY);
+                    disallowRequested = false;
+                    childTook = super.dispatchTouchEvent(event);
+                    childLocked = disallowRequested;
                     return true;
                 }
+                if (action == android.view.MotionEvent.ACTION_UP && !dragging && !childTook && onEmptyTap != null
+                        && Math.hypot(event.getRawX() - downRawX, rawY - downRawY) < touchSlop) {
+                    velocity.recycle();
+                    onEmptyTap.run();
+                    return true;
+                }
+                float dy = rawY - lastRawY;
+                lastRawY = rawY;
+                if (dragging) {
+                    if (action == android.view.MotionEvent.ACTION_MOVE) {
+                        setTranslationY(Math.max(0f, getTranslationY() + dy));
+                        progress();
+                    } else if (endTouch) {
+                        dragging = false;
+                        float releaseVel = action == android.view.MotionEvent.ACTION_UP
+                                ? releaseVelocity() : 0f;
+                        velocity.recycle();
+                        settle(releaseVel);
+                    }
+                    return true;
+                }
+                if (action == android.view.MotionEvent.ACTION_MOVE && !blocked && !childLocked) {
+                    boolean listAtTop = scroller == null || !scroller.canScrollVertically(-1);
+                    if ((fromOutsideList || listAtTop) && dy > 0f) {
+                        pull += dy;
+                    } else if (dy < 0f || !listAtTop) {
+                        pull = 0f;
+                    }
+                    float sideways = Math.abs(event.getRawX() - downRawX);
+                    if (pull > touchSlop && sideways < Math.abs(rawY - downRawY)) {
+                        dragging = true;
+                        animate().cancel();
+                        android.view.MotionEvent cancel = android.view.MotionEvent.obtain(event);
+                        cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                        return true;
+                    }
+                }
+                return super.dispatchTouchEvent(event);
+            } finally {
+                if (endTouch) velocity.recycle();
             }
-            return super.dispatchTouchEvent(event);
         }
 
         private float travel() {
@@ -1918,17 +1943,60 @@ public final class LyricsShareCardController {
         }
 
         private void trackVelocity(android.view.MotionEvent event, boolean reset) {
-            if (velocity == null) velocity = android.view.VelocityTracker.obtain();
-            if (reset) velocity.clear();
+            android.view.VelocityTracker tracker = velocity.obtain();
+            if (reset) tracker.clear();
             android.view.MotionEvent screen = android.view.MotionEvent.obtain(event);
             screen.setLocation(event.getRawX(), event.getRawY());
-            velocity.addMovement(screen);
+            tracker.addMovement(screen);
             screen.recycle();
         }
 
         private float releaseVelocity() {
-            velocity.computeCurrentVelocity(1000);
-            return velocity.getYVelocity();
+            android.view.VelocityTracker tracker = velocity.peek();
+            if (tracker == null) return 0f;
+            tracker.computeCurrentVelocity(1000);
+            return tracker.getYVelocity();
+        }
+    }
+
+    /** Lifecycle owner for PullSheet's native VelocityTracker pool entry. */
+    static final class VelocitySlot<T> {
+        private final java.util.function.Supplier<T> obtainFn;
+        private final java.util.function.Consumer<T> recycleFn;
+        private T active;
+
+        VelocitySlot(java.util.function.Supplier<T> obtainFn, java.util.function.Consumer<T> recycleFn) {
+            this.obtainFn = obtainFn;
+            this.recycleFn = recycleFn;
+        }
+
+        T obtain() {
+            if (active == null) active = obtainFn.get();
+            return active;
+        }
+
+        T peek() {
+            return active;
+        }
+
+        void recycle() {
+            T current = active;
+            if (current != null) {
+                active = null;
+                recycleFn.accept(current);
+            }
+        }
+    }
+
+    /** Guards async background snapshots against overwriting a dismissed or reopened share sheet. */
+    static final class SnapshotSessionGate {
+        private SnapshotSessionGate() {}
+
+        static boolean accepts(Object currentOverlay, Object expectedOverlay,
+                               int currentSession, int expectedSession) {
+            return expectedOverlay != null
+                    && currentOverlay == expectedOverlay
+                    && currentSession == expectedSession;
         }
     }
 

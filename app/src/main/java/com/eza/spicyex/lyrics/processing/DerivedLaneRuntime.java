@@ -66,6 +66,8 @@ final class DerivedLaneRuntime {
     private final Poster poster;
     private final AiSettingsSource settingsSource;
     private final TagCanceller tagCanceller;
+    /** Guards coordinated updates to {@link #activeTag} and {@link #aiSignal}. */
+    private final Object stateLock = new Object();
     /** Retires earlier runs of this lane: only the newest sequence may publish. */
     private final AtomicLong laneSequence = new AtomicLong();
     /** Call tag of the run currently allowed to publish; empty when the lane is idle. */
@@ -91,32 +93,59 @@ final class DerivedLaneRuntime {
         return settingsSource.create(context);
     }
 
-    /** Claims a new run sequence and cancels any previous run's tagged HTTP requests. */
+    /** Claims a new run sequence and cancels any previous run's tagged HTTP and AI requests. */
     DerivedLayerRun beginAndRetire(LyricsDocument workerSnapshot) {
-        DerivedLayerRun run = DerivedLayerRun.begin(context, kind, workerSnapshot, laneSequence);
-        String retired = activeTag;
-        activeTag = run.tag;
+        final DerivedLayerRun run;
+        final String retired;
+        final AiSignal retiredSignal;
+        synchronized (stateLock) {
+            run = DerivedLayerRun.begin(context, kind, workerSnapshot, laneSequence);
+            retired = activeTag;
+            activeTag = run.tag;
+            retiredSignal = aiSignal;
+            aiSignal = null;
+        }
         if (!retired.isEmpty()) tagCanceller.cancel(http, retired);
+        if (retiredSignal != null) retiredSignal.abort("superseded");
         return run;
     }
 
     /** Retires the current run and aborts its in-flight HTTP and AI requests. */
     void cancelActive() {
-        laneSequence.incrementAndGet();
-        String retired = activeTag;
-        activeTag = "";
+        final String retired;
+        final AiSignal retiredSignal;
+        synchronized (stateLock) {
+            laneSequence.incrementAndGet();
+            retired = activeTag;
+            activeTag = "";
+            retiredSignal = aiSignal;
+            aiSignal = null;
+        }
         if (!retired.isEmpty()) tagCanceller.cancel(http, retired);
-        AiSignal signal = aiSignal;
-        aiSignal = null;
-        if (signal != null) signal.abort("track_change");
+        if (retiredSignal != null) retiredSignal.abort("track_change");
     }
 
     /** Arms cancellation, live-state tracking, and diagnostics for an AI attempt. */
     AiAttempt beginAiAttempt(DerivedLayerRun run, String providerId, boolean allowProviderRequest) {
         AiSignal signal = new AiSignal();
-        aiSignal = signal;
+        AiSignal replacedSignal = null;
+        boolean accepted;
+        synchronized (stateLock) {
+            accepted = run != null && run.isNewest();
+            if (accepted) {
+                replacedSignal = aiSignal;
+                aiSignal = signal;
+                if (allowProviderRequest) {
+                    AiRequestLiveState.begin(kind, run.canonicalDigest(), run.tag);
+                }
+            }
+        }
+        if (!accepted) {
+            signal.abort("superseded");
+            return new AiAttempt(signal, null);
+        }
+        if (replacedSignal != null) replacedSignal.abort("superseded");
         if (allowProviderRequest) {
-            AiRequestLiveState.begin(kind, run.canonicalDigest(), run.tag);
             Diagnostics.event(aiComponent, "request_started",
                     Diagnostics.context("provider", providerId));
         }

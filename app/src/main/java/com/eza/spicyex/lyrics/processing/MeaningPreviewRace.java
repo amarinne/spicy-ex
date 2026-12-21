@@ -46,6 +46,7 @@ final class MeaningPreviewRace {
     /** Guards the at-most-once preliminary publication. */
     private boolean preliminaryOffered;
     private MeaningArtifact googleArtifact;
+    private MeaningArtifact aiArtifact;
     private LayerFailure aiFailure = LayerFailure.NONE;
 
     MeaningPreviewRace() {
@@ -75,7 +76,11 @@ final class MeaningPreviewRace {
         if (completionSettled) return Outcome.none();
         if (aiSettled) {
             completionSettled = true;
-            return Outcome.complete(googleArtifact, aiFailure);
+            MeaningArtifact selected = base == null
+                    ? (googleArtifact != null ? googleArtifact : aiArtifact)
+                    : MeaningDisplaySelector.selectWithFallback(
+                            base, requiredRows, aiArtifact, googleArtifact);
+            return Outcome.complete(selected, aiFailure);
         }
         if (!usable || preliminaryOffered || aiStreaming) return Outcome.none();
         preliminaryOffered = true;
@@ -116,22 +121,26 @@ final class MeaningPreviewRace {
     synchronized Outcome onAiSettled(MeaningArtifact artifact, LayerFailure failure) {
         if (aiSettled || completionSettled) return Outcome.none();
         aiSettled = true;
-        if (artifact != null && !artifact.isEmpty()) {
-            MeaningArtifact selected = base == null ? artifact
-                    : MeaningDisplaySelector.selectWithFallback(
-                            base, requiredRows, artifact, googleArtifact);
-            completionSettled = true;
-            return Outcome.complete(selected, LayerFailure.NONE);
-        }
+        aiArtifact = artifact != null && !artifact.isEmpty() ? artifact : null;
         aiFailure = failure == null ? LayerFailure.NONE : failure;
+        if (aiArtifact != null) {
+            MeaningArtifact completeAi = base == null
+                    ? (aiArtifact.partial ? null : aiArtifact)
+                    : MeaningDisplaySelector.select(base, requiredRows, aiArtifact, null);
+            if (completeAi != null) {
+                completionSettled = true;
+                return Outcome.complete(completeAi, LayerFailure.NONE);
+            }
+        }
         if (!googleSettled) return Outcome.none();
         completionSettled = true;
-        // A Google artifact that landed first stays visible; the AI failure still reports so the
-        // review panel can explain why the screen shows Google while the sparkle reads red.
-        if (googleSucceeded && googleArtifact != null) {
-            return Outcome.complete(googleArtifact, aiFailure);
-        }
-        return Outcome.complete(null, aiFailure);
+        // Both children have settled and AI did not produce a complete usable artifact. Pick the
+        // best available fallback while still reporting the AI failure for review/diagnostics.
+        MeaningArtifact selected = base == null
+                ? (googleSucceeded && googleArtifact != null ? googleArtifact : aiArtifact)
+                : MeaningDisplaySelector.selectWithFallback(
+                        base, requiredRows, aiArtifact, googleArtifact);
+        return Outcome.complete(selected, aiFailure);
     }
 
     /** The one final decision: what to fold into the session, and which failure to report. */

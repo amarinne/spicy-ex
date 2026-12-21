@@ -83,12 +83,70 @@ public class AutoCompositionRecoveryTest {
 
     @Test public void aConnectionResetStaysBoundedAndDoesNotGrowTheComposerSet() throws Exception {
         AutoCompositionRecovery recovery = recovery();
+        java.util.List<Composer> retained = new java.util.ArrayList<>();
         for (int i = 0; i < 20; i++) {
             Composer composer = new Composer(); composer.committed = new Table(new Scope());
+            retained.add(composer);
             recovery.remember(composer);
         }
         for (int i = 0; i < 5; i++) { recovery.reset(); recovery.recover(); }
         assertEquals(40, recovery.compositions);
         assertEquals(40, recovery.scopes);
+        assertFalse(retained.isEmpty());
+    }
+
+    @Test public void clearedWeakReferencesDoNotSaturateCapAndRecoveredDoesNotPinComposers() throws Exception {
+        AutoCompositionRecovery recovery = recovery();
+        java.lang.ref.WeakReference<Composer> firstRef = null;
+        for (int i = 0; i < 10; i++) {
+            Composer ephemeral = new Composer();
+            ephemeral.committed = new Table(new Scope());
+            if (i == 0) firstRef = new java.lang.ref.WeakReference<>(ephemeral);
+            recovery.remember(ephemeral);
+            recovery.recover();
+        }
+        for (int attempt = 0; attempt < 30 && firstRef.get() != null; attempt++) {
+            System.gc();
+            Thread.sleep(15L);
+        }
+        assertNull("recovered set must not strongly pin recovered composers", firstRef.get());
+
+        Scope freshScope = new Scope();
+        Composer fresh = new Composer();
+        fresh.committed = new Table(freshScope);
+        recovery.remember(fresh);
+        recovery.recover();
+        assertEquals("new composer must be accepted after dead WeakReferences are pruned", 1, freshScope.calls);
+    }
+
+    @Test public void concurrentRememberAndRecoverDoNotThrow() throws Exception {
+        AutoCompositionRecovery recovery = recovery();
+        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread writer = new Thread(() -> {
+            try {
+                for (int i = 0; i < 5000 && failure.get() == null; i++) {
+                    Composer c = new Composer();
+                    c.committed = new Table(new Scope());
+                    recovery.remember(c);
+                }
+            } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+            } finally {
+                running.set(false);
+            }
+        });
+        writer.start();
+        try {
+            while (running.get() && failure.get() == null) {
+                recovery.recover();
+                recovery.reset();
+            }
+        } catch (Throwable t) {
+            failure.compareAndSet(null, t);
+        } finally {
+            writer.join(5000);
+        }
+        assertNull(failure.get());
     }
 }

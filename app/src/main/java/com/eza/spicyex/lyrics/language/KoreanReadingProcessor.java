@@ -19,16 +19,46 @@ import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingUnitKind;
 public final class KoreanReadingProcessor {
     private KoreanReadingProcessor() {}
 
-    private static List<String> alignPieces(List<String> pieces, String display) {
-        List<String> aligned = new ArrayList<>();
+    static List<String> alignPieces(List<String> pieces, String display) {
+        int count = pieces.size();
+        List<String> aligned = new ArrayList<>(count);
         int cursor = 0;
-        for (String piece : pieces) {
-            int found = piece.isEmpty() ? cursor : display.indexOf(piece, cursor);
+        int displayLen = display.length();
+        for (int i = 0; i < count; i++) {
+            String piece = pieces.get(i);
+            if (piece.isEmpty()) {
+                aligned.add("");
+                continue;
+            }
+            if (piece.length() == 1 && Character.isWhitespace(piece.charAt(0))) {
+                char ws = piece.charAt(0);
+                if (cursor < displayLen && display.charAt(cursor) == ws) {
+                    aligned.add(piece);
+                    cursor++;
+                    continue;
+                }
+                if (cursor > 0 && cursor < displayLen && display.charAt(cursor) == '-'
+                        && (i + 1 >= count || !"-".equals(pieces.get(i + 1)))) {
+                    aligned.add("-");
+                    cursor++;
+                    continue;
+                }
+                if (SpicyRomanizer.isRegexSpace(ws)) {
+                    if (cursor < displayLen && display.charAt(cursor) == ' ') {
+                        aligned.add(" ");
+                        cursor++;
+                    } else {
+                        aligned.add("");
+                    }
+                    continue;
+                }
+            }
+            int found = display.indexOf(piece, cursor);
             if (found < 0) return new ArrayList<>(pieces);
-            aligned.add(display.substring(cursor, found) + piece);
+            aligned.add(found == cursor ? piece : display.substring(cursor, found) + piece);
             cursor = found + piece.length();
         }
-        if (cursor < display.length() && !aligned.isEmpty()) {
+        if (cursor < displayLen && !aligned.isEmpty()) {
             int last = aligned.size() - 1;
             aligned.set(last, aligned.get(last) + display.substring(cursor));
         }
@@ -70,15 +100,16 @@ public final class KoreanReadingProcessor {
 
     public static ReadingAnnotation annotate(CanonicalLine canonical, KoreanDisplayMode mode) {
         KoreanDisplayMode effective = mode == null ? KoreanDisplayMode.RR_STANDARD : mode;
-        List<String> pieces = SpicyRomanizer.romanizeKoreanDisplayPieces(canonical.text, effective);
-        String display = SpicyRomanizer.romanizeKoreanForDisplay(canonical.text, effective).display;
-        List<String> aligned = alignPieces(pieces, display);
+        SpicyRomanizer.KoreanRomanizeResult result = SpicyRomanizer.romanizeKoreanForDisplay(canonical.text, effective);
+        List<String> aligned = alignPieces(result.syllablePieces, result.display);
+        int alignedSize = aligned.size();
         List<ReadingUnit> units = new ArrayList<>();
         for (int index = 0; index < canonical.spanMappings.size(); index++) {
             CanonicalSpanMapping mapping = canonical.spanMappings.get(index);
             int previousEnd = index > 0 ? canonical.spanMappings.get(index - 1).canonicalRange.endCp : 0;
             StringBuilder text = new StringBuilder();
-            for (int cp = previousEnd; cp < mapping.canonicalRange.endCp; cp++) text.append(aligned.get(cp));
+            int limit = Math.min(mapping.canonicalRange.endCp, alignedSize);
+            for (int cp = previousEnd; cp < limit; cp++) text.append(aligned.get(cp));
             String source = CodePointRanges.slice(canonical.text, mapping.canonicalRange);
             units.add(new ReadingUnit(mapping.canonicalRange, text.toString(), kindFor(source),
                     groupAt(canonical.text, mapping.canonicalRange.startCp),

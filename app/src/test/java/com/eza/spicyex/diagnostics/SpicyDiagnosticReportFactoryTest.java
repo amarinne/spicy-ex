@@ -120,6 +120,46 @@ public class SpicyDiagnosticReportFactoryTest {
         assertEquals(0L, com.eza.spicyex.xposed.platform.XpLog.frameworkVersionCode());
     }
 
+    @Test
+    public void interruptedCaptureWithMissingDescriptionProducesValidDraft() {
+        com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore.FinishedCapture capture =
+                new com.eza.spicyex.diagnostics.telemetry.DiagnosticCaptureStore.FinishedCapture(
+                        "R1-00000000000000000000000002",
+                        "timing",
+                        "",
+                        1_700_000_000_000L,
+                        1_700_000_005_000L,
+                        "interrupted",
+                        true,
+                        false,
+                        "{\"component\":\"lyrics\"}\n"
+                );
+        String resolved = SpicyDiagnosticReportFactory.resolvedCapturedDescription(capture);
+        assertTrue(DiagnosticReportContract.validDescription(resolved));
+
+        SpicySetupCheckPolicy.Result checks = SpicySetupCheckPolicy.resolve(
+                new SpicySetupCheckPolicy.Input(
+                        true, true, "lsposed", true, true,
+                        "visible", true, true, false, "disabled", true));
+        JsonObject product = minimalDraft().getAsJsonObject("productMetadata");
+        product.addProperty("captureInterrupted", true);
+        JsonObject ai = new JsonObject();
+        ai.addProperty("enabled", false);
+
+        SpicyDiagnosticReportFactory.Draft draft = SpicyDiagnosticReportFactory.assembleDraft(
+                null, capture.reportId, capture.category, resolved, capture,
+                new JsonObject(), checks, product, ai);
+
+        assertNotNull(draft);
+        assertEquals(resolved, draft.description);
+        JsonObject parsed = com.google.gson.JsonParser.parseString(draft.json).getAsJsonObject();
+        assertTrue(parsed.getAsJsonObject("productMetadata").get("captureInterrupted").getAsBoolean());
+        assertTrue(parsed.getAsJsonObject("capture").get("interrupted").getAsBoolean());
+        assertEquals("interrupted", parsed.getAsJsonObject("capture").get("outcome").getAsString());
+        assertEquals("{\"component\":\"lyrics\"}\n",
+                parsed.getAsJsonObject("rawDiagnostics").get("diagnosticEventsAndLogs").getAsString());
+    }
+
     private static JsonObject minimalDraft() {
         JsonObject root = new JsonObject();
         root.addProperty("envelopeVersion", 1);

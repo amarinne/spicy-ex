@@ -32,6 +32,38 @@ final class AiKeystoreCipher implements AiCredentialStore.Cipher {
     private static final int GCM_TAG_BITS = 128;
     private static final int IV_BYTES = 12;
     private static final String SEPARATOR = ":";
+    private static final Object KEY_LOCK = new Object();
+
+    interface KeyBackend {
+        SecretKey load() throws Exception;
+        SecretKey generate() throws Exception;
+    }
+
+    private static final KeyBackend ANDROID_BACKEND = new KeyBackend() {
+        @Override
+        public SecretKey load() throws Exception {
+            KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
+            keyStore.load(null);
+            KeyStore.Entry entry = keyStore.getEntry(KEY_ALIAS, null);
+            return entry instanceof KeyStore.SecretKeyEntry
+                    ? ((KeyStore.SecretKeyEntry) entry).getSecretKey() : null;
+        }
+
+        @Override
+        public SecretKey generate() throws Exception {
+            KeyGenerator generator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
+            generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    // Deliberately not user-authentication-bound: the key is read on a background
+                    // thread while lyrics load, with no UI to prompt from and no user present.
+                    .setUserAuthenticationRequired(false)
+                    .build());
+            return generator.generateKey();
+        }
+    };
 
     @Override
     public String encrypt(String plaintext) {
@@ -68,9 +100,11 @@ final class AiKeystoreCipher implements AiCredentialStore.Cipher {
     @Override
     public void clear() {
         try {
-            KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
-            keyStore.load(null);
-            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS);
+            synchronized (KEY_LOCK) {
+                KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
+                keyStore.load(null);
+                if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS);
+            }
         } catch (Throwable failure) {
             Diagnostics.event("AiKeystoreCipher", "clear:" + failure.getClass().getSimpleName());
         }
@@ -78,22 +112,15 @@ final class AiKeystoreCipher implements AiCredentialStore.Cipher {
 
     /** The existing key, or a new one. Generated on first use so no key exists until one is needed. */
     private static SecretKey key() throws Exception {
-        KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
-        keyStore.load(null);
-        KeyStore.Entry entry = keyStore.getEntry(KEY_ALIAS, null);
-        if (entry instanceof KeyStore.SecretKeyEntry) {
-            return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+        return key(ANDROID_BACKEND);
+    }
+
+    static SecretKey key(KeyBackend backend) throws Exception {
+        synchronized (KEY_LOCK) {
+            SecretKey existing = backend.load();
+            if (existing != null) return existing;
+            return backend.generate();
         }
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                // Deliberately not user-authentication-bound: the key is read on a background
-                // thread while lyrics load, with no UI to prompt from and no user present.
-                .setUserAuthenticationRequired(false)
-                .build());
-        return generator.generateKey();
     }
 
     private static String encode(byte[] value) {

@@ -3,13 +3,12 @@ package com.eza.spicyex.lyrics.language;
 import com.eza.spicyex.lyrics.ChineseCharacterForm;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Text guess of whether a Chinese song is sung in Cantonese or Mandarin ({@code tone-rhyme-v6}).
@@ -108,19 +107,22 @@ public final class ChineseSongGuess {
 
     public static Result guess(List<String> lines) {
         List<String> accepted = cleanLines(lines);
-        Set<Character> markers = new LinkedHashSet<>();
-        List<RhymeKey> keys = new ArrayList<>(accepted.size());
-        List<String> hans = new ArrayList<>(accepted.size());
-        List<String> lookups = new ArrayList<>(accepted.size());
-        for (String line : accepted) {
-            for (int i = 0; i < line.length(); i++) {
-                if (CANTONESE_MARKERS.indexOf(line.charAt(i)) >= 0) markers.add(line.charAt(i));
+        int markerMask = 0;
+        int acceptedSize = accepted.size();
+        List<RhymeKey> keys = new ArrayList<>(acceptedSize);
+        List<ToneLine> toneLines = new ArrayList<>(acceptedSize);
+        for (int idx = 0; idx < acceptedSize; idx++) {
+            String line = accepted.get(idx);
+            for (int i = 0, len = line.length(); i < len; i++) {
+                int m = CANTONESE_MARKERS.indexOf(line.charAt(i));
+                if (m >= 0) markerMask |= (1 << m);
             }
             String han = hanOf(line);
             String lookup = ChineseCharacterConverter.cantoneseLookupForm(han);
-            hans.add(han);
-            lookups.add(lookup);
             keys.add(rhymeKey(han, lookup));
+            if (han.length() >= TONE_MIN_LINE_LENGTH) {
+                toneLines.add(new ToneLine(han, lookup));
+            }
         }
         int cantoneseOnly = 0, mandarinOnly = 0, rhymePairs = 0, sharedJyutping = 0, sharedMandarin = 0;
         for (int distance = 1; distance <= 2; distance++) {
@@ -138,12 +140,12 @@ public final class ChineseSongGuess {
         }
         double jyutpingZ = zScore(sharedJyutping, rhymePairs, JYUTPING_CHANCE_COLLISION);
         double mandarinZ = zScore(sharedMandarin, rhymePairs, MANDARIN_CHANCE_COLLISION);
-        int pairScale = Math.max(1, 2 * accepted.size() - 3);
+        int pairScale = Math.max(1, 2 * acceptedSize - 3);
         double rhymeExcl = (cantoneseOnly - mandarinOnly) / Math.sqrt(pairScale);
-        int markerCount = markers.size();
-        List<ToneLine> toneLines = buildToneLines(hans, lookups);
-        double toneExcess = sameLengthToneExcess(toneLines);
-        double crossToneExcess = crossLengthToneExcess(toneLines);
+        int markerCount = Integer.bitCount(markerMask);
+        double[] excesses = bothToneExcesses(toneLines);
+        double toneExcess = excesses[0];
+        double crossToneExcess = excesses[1];
         double logit = WEIGHT_RHYME_Z * (jyutpingZ - mandarinZ)
                 + WEIGHT_RHYME_EXCL * rhymeExcl
                 + WEIGHT_TONE_EXCESS * toneExcess
@@ -152,10 +154,10 @@ public final class ChineseSongGuess {
                 + WEIGHT_BIAS;
         double probability = 1.0 / (1.0 + Math.exp(-logit));
         String language = markerCount >= CANTONESE_MARKER_THRESHOLD ? YUE
-                : accepted.size() < MIN_DECISION_LINES ? null
+                : acceptedSize < MIN_DECISION_LINES ? null
                 : probability > DECISION_HIGH ? YUE
                 : probability < DECISION_LOW ? CMN : null;
-        return new Result(language, accepted.size(), cantoneseOnly, mandarinOnly, markerCount,
+        return new Result(language, acceptedSize, cantoneseOnly, mandarinOnly, markerCount,
                 jyutpingZ, mandarinZ, toneExcess, crossToneExcess, probability);
     }
 
@@ -395,57 +397,17 @@ public final class ChineseSongGuess {
 
     private static int[] toneClasses(String han, String lookup) {
         int[] tones = new int[han.length()];
-        java.util.Arrays.fill(tones, -1);
-        int index = 0;
-        for (JyutpingRomanizer.Segment segment : JyutpingRomanizer.walkWithLookupForm(han, lookup, false).segments) {
-            String reading = segment.reading;
-            if (reading != null && !reading.isEmpty()) {
-                int segLen = segment.length;
-                if (segLen == 1) {
-                    int s = 0, e = reading.length();
-                    while (s < e && reading.charAt(s) <= ' ') s++;
-                    while (e > s && reading.charAt(e - 1) <= ' ') e--;
-                    boolean single = s < e;
-                    for (int p = s; p < e && single; p++) {
-                        if (Character.isWhitespace(reading.charAt(p))) single = false;
-                    }
-                    if (single && index < tones.length) {
-                        tones[index] = toneClassChar(reading.charAt(e - 1));
-                    }
-                } else {
-                    // Count whitespace-delimited syllables without regex split.
-                    int count = 0;
-                    int p = 0, rLen = reading.length();
-                    while (p < rLen) {
-                        while (p < rLen && Character.isWhitespace(reading.charAt(p))) p++;
-                        if (p >= rLen) break;
-                        while (p < rLen && !Character.isWhitespace(reading.charAt(p))) p++;
-                        count++;
-                    }
-                    if (count == segLen) {
-                        int k = 0;
-                        p = 0;
-                        while (p < rLen && index + k < tones.length) {
-                            while (p < rLen && Character.isWhitespace(reading.charAt(p))) p++;
-                            if (p >= rLen) break;
-                            while (p < rLen && !Character.isWhitespace(reading.charAt(p))) p++;
-                            tones[index + k] = toneClassChar(reading.charAt(p - 1));
-                            k++;
-                        }
-                    }
-                }
-            }
-            index += segment.length;
-        }
+        Arrays.fill(tones, -1);
+        JyutpingRomanizer.fillToneClasses(han, lookup, tones);
         return tones;
     }
 
     private static final class ToneLine {
-        final String han;
+        final char[] chars;
         final int[] tones;
 
         ToneLine(String han, String lookup) {
-            this.han = han;
+            this.chars = han.toCharArray();
             this.tones = toneClasses(han, lookup);
         }
     }
@@ -460,15 +422,6 @@ public final class ChineseSongGuess {
         return lines;
     }
 
-    private static List<ToneLine> buildToneLines(List<String> hans, List<String> lookups) {
-        List<ToneLine> lines = new ArrayList<>(hans.size());
-        for (int i = 0; i < hans.size(); i++) {
-            String han = hans.get(i);
-            if (han.length() >= TONE_MIN_LINE_LENGTH) lines.add(new ToneLine(han, lookups.get(i)));
-        }
-        return lines;
-    }
-
     /**
      * Upper-half mean of per-line tone excess among same-length lines. Each line takes its best
      * forward partner agreement minus its best reversed partner agreement across the length group;
@@ -476,7 +429,7 @@ public final class ChineseSongGuess {
      * diluting strong verse parallelism.
      */
     static double toneExcess(List<String> hans) {
-        return sameLengthToneExcess(buildToneLines(hans));
+        return bothToneExcesses(buildToneLines(hans))[0];
     }
 
     /**
@@ -485,85 +438,120 @@ public final class ChineseSongGuess {
      * pickup syllables, backing-vocal echoes, or uneven provider line splits.
      */
     static double crossToneExcess(List<String> hans) {
-        return crossLengthToneExcess(buildToneLines(hans));
+        return bothToneExcesses(buildToneLines(hans))[1];
     }
 
-    private static double sameLengthToneExcess(List<ToneLine> toneLines) {
-        Map<Integer, List<ToneLine>> groups = new LinkedHashMap<>();
-        for (ToneLine line : toneLines) {
-            groups.computeIfAbsent(line.han.length(), length -> new ArrayList<>()).add(line);
-        }
-        List<Double> diffs = new ArrayList<>();
-        for (List<ToneLine> group : groups.values()) {
-            if (group.size() < 2) continue;
-            for (ToneLine line : group) {
-                double best = 0, reversed = 0;
-                int len = line.han.length();
-                for (ToneLine partner : group) {
-                    if (partner == line || sameCharacterRatio(line.han, 0, partner.han, 0, len) > 0.6) continue;
-                    best = Math.max(best, toneAgreement(line.tones, 0, line.han, partner.tones, 0, partner.han, len, false));
-                    reversed = Math.max(reversed, toneAgreement(line.tones, 0, line.han, partner.tones, 0, partner.han, len, true));
-                }
-                diffs.add(best - reversed);
-            }
-        }
-        return topHalfMean(diffs);
-    }
+    /**
+     * Computes both same-length and cross-length tone excess in one unordered {@code i < j} pass
+     * (all agreement metrics are symmetric in {@code (a, b)}).
+     */
+    private static double[] bothToneExcesses(List<ToneLine> toneLines) {
+        int n = toneLines.size();
+        if (n < 2) return new double[]{0.0, 0.0};
+        double[] sameBest = new double[n];
+        double[] sameRev = new double[n];
+        boolean[] hasSameLenPeer = new boolean[n];
+        double[] crossBest = new double[n];
+        double[] crossRev = new double[n];
+        boolean[] hasCrossPartner = new boolean[n];
 
-    private static double crossLengthToneExcess(List<ToneLine> toneLines) {
-        List<Double> diffs = new ArrayList<>();
-        for (int i = 0; i < toneLines.size(); i++) {
-            ToneLine line = toneLines.get(i);
-            int li = line.han.length();
-            double best = 0, reversed = 0;
-            boolean hadPartner = false;
-            for (int j = 0; j < toneLines.size(); j++) {
-                if (i == j) continue;
-                ToneLine partner = toneLines.get(j);
-                int lj = partner.han.length();
-                int diff = Math.abs(li - lj);
+        for (int i = 0; i < n; i++) {
+            ToneLine a = toneLines.get(i);
+            char[] ac = a.chars;
+            int[] at = a.tones;
+            int li = ac.length;
+            for (int j = i + 1; j < n; j++) {
+                ToneLine b = toneLines.get(j);
+                char[] bc = b.chars;
+                int lj = bc.length;
+                int diff = li >= lj ? li - lj : lj - li;
                 if (diff > CROSS_TONE_MAX_LEN_DIFF) continue;
-                int width = Math.min(li, lj);
-                for (int shift = 0; shift <= diff; shift++) {
-                    int oi = li > lj ? shift : 0;
-                    int oj = lj > li ? shift : 0;
-                    if (sameCharacterRatio(line.han, oi, partner.han, oj, width) > 0.6) continue;
-                    hadPartner = true;
-                    best = Math.max(best, toneAgreement(line.tones, oi, line.han, partner.tones, oj, partner.han, width, false));
-                    reversed = Math.max(reversed, toneAgreement(line.tones, oi, line.han, partner.tones, oj, partner.han, width, true));
+                int[] bt = b.tones;
+                if (diff == 0) {
+                    hasSameLenPeer[i] = true;
+                    hasSameLenPeer[j] = true;
+                    if (sameCharacterRatio(ac, 0, bc, 0, li) > 0.6) continue;
+                    double fwd = toneAgreement(at, 0, ac, bt, 0, bc, li, false);
+                    double rev = toneAgreement(at, 0, ac, bt, 0, bc, li, true);
+                    if (fwd > sameBest[i]) sameBest[i] = fwd;
+                    if (rev > sameRev[i]) sameRev[i] = rev;
+                    if (fwd > sameBest[j]) sameBest[j] = fwd;
+                    if (rev > sameRev[j]) sameRev[j] = rev;
+                    hasCrossPartner[i] = true;
+                    hasCrossPartner[j] = true;
+                    if (fwd > crossBest[i]) crossBest[i] = fwd;
+                    if (rev > crossRev[i]) crossRev[i] = rev;
+                    if (fwd > crossBest[j]) crossBest[j] = fwd;
+                    if (rev > crossRev[j]) crossRev[j] = rev;
+                } else {
+                    int width = li < lj ? li : lj;
+                    for (int shift = 0; shift <= diff; shift++) {
+                        int oi = li > lj ? shift : 0;
+                        int oj = lj > li ? shift : 0;
+                        if (sameCharacterRatio(ac, oi, bc, oj, width) > 0.6) continue;
+                        hasCrossPartner[i] = true;
+                        hasCrossPartner[j] = true;
+                        double fwd = toneAgreement(at, oi, ac, bt, oj, bc, width, false);
+                        double rev = toneAgreement(at, oi, ac, bt, oj, bc, width, true);
+                        if (fwd > crossBest[i]) crossBest[i] = fwd;
+                        if (rev > crossRev[i]) crossRev[i] = rev;
+                        if (fwd > crossBest[j]) crossBest[j] = fwd;
+                        if (rev > crossRev[j]) crossRev[j] = rev;
+                    }
                 }
             }
-            if (hadPartner) diffs.add(best - reversed);
         }
-        return topHalfMean(diffs);
+
+        double[] sameDiffs = new double[n];
+        int sameCount = 0;
+        double[] crossDiffs = new double[n];
+        int crossCount = 0;
+        for (int i = 0; i < n; i++) {
+            if (hasSameLenPeer[i]) sameDiffs[sameCount++] = sameBest[i] - sameRev[i];
+            if (hasCrossPartner[i]) crossDiffs[crossCount++] = crossBest[i] - crossRev[i];
+        }
+        return new double[]{topHalfMean(sameDiffs, sameCount), topHalfMean(crossDiffs, crossCount)};
     }
 
-    private static double topHalfMean(List<Double> diffs) {
-        if (diffs.isEmpty()) return 0;
-        java.util.Collections.sort(diffs, java.util.Collections.reverseOrder());
-        int take = (diffs.size() + 1) / 2;
+    private static double topHalfMean(double[] diffs, int count) {
+        if (count == 0) return 0;
+        Arrays.sort(diffs, 0, count);
+        int take = (count + 1) / 2;
         double sum = 0;
-        for (int i = 0; i < take; i++) sum += diffs.get(i);
+        for (int i = count - 1; i >= count - take; i--) sum += diffs[i];
         return sum / take;
     }
 
-    private static double toneAgreement(int[] tones, int oa, String han,
-                                        int[] partner, int ob, String partnerHan,
+    private static double toneAgreement(int[] tones, int oa, char[] han,
+                                        int[] partner, int ob, char[] partnerHan,
                                         int width, boolean reversed) {
         int matches = 0, compared = 0;
-        for (int i = 0; i < width; i++) {
-            int j = reversed ? (ob + width - 1 - i) : (ob + i);
-            if (han.charAt(oa + i) == partnerHan.charAt(j) || tones[oa + i] < 0 || partner[j] < 0) continue;
-            compared++;
-            if (tones[oa + i] == partner[j]) matches++;
+        if (reversed) {
+            int endB = ob + width - 1;
+            for (int i = 0; i < width; i++) {
+                int j = endB - i;
+                int ta = tones[oa + i];
+                int tb = partner[j];
+                if (ta < 0 || tb < 0 || han[oa + i] == partnerHan[j]) continue;
+                compared++;
+                if (ta == tb) matches++;
+            }
+        } else {
+            for (int i = 0; i < width; i++) {
+                int ta = tones[oa + i];
+                int tb = partner[ob + i];
+                if (ta < 0 || tb < 0 || han[oa + i] == partnerHan[ob + i]) continue;
+                compared++;
+                if (ta == tb) matches++;
+            }
         }
         return compared >= 3 ? (double) matches / compared : 0;
     }
 
-    private static double sameCharacterRatio(String han, int oa, String partnerHan, int ob, int width) {
+    private static double sameCharacterRatio(char[] han, int oa, char[] partnerHan, int ob, int width) {
         if (width <= 0) return 1;
         int same = 0;
-        for (int i = 0; i < width; i++) if (han.charAt(oa + i) == partnerHan.charAt(ob + i)) same++;
+        for (int i = 0; i < width; i++) if (han[oa + i] == partnerHan[ob + i]) same++;
         return (double) same / width;
     }
 }

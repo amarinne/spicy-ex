@@ -15,7 +15,10 @@ import org.xml.sax.InputSource;
 
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
+import com.eza.spicyex.lyrics.SyllableCanonicalizer;
 import com.eza.spicyex.lyrics.SyllableSegment;
+import com.eza.spicyex.lyrics.reading.CodePointRanges;
+import com.eza.spicyex.lyrics.reading.ReadingModels.CanonicalLine;
 
 import static com.eza.spicyex.lyrics.LyricUtils.cleanInvisibles;
 import static com.eza.spicyex.lyrics.LyricUtils.isBlank;
@@ -85,16 +88,17 @@ public final class AmllTtmlParser {
 
         NodeList paragraphs = root.getElementsByTagName("p");
         boolean anyTimedWords = false;
+        boolean anyTimedLines = false;
         for (int i = 0; i < paragraphs.getLength(); i++) {
             LyricsLine line = parseParagraph((Element) paragraphs.item(i), i);
             if (line == null) continue;
             if (!line.syllables.isEmpty()) anyTimedWords = true;
+            if (line.startMs > 0 || line.endMs > 0) anyTimedLines = true;
             doc.lines.add(line);
         }
         if (doc.lines.isEmpty()) throw new IllegalStateException("TTML has no lyric lines");
         if (doc.startTimeMs <= 0) doc.startTimeMs = doc.lines.get(0).startMs;
-        doc.type = anyTimedWords ? "Word" : doc.lines.get(0).startMs > 0 || doc.lines.get(0).endMs > 0
-                ? "Line" : "Static";
+        doc.type = anyTimedWords ? "Word" : anyTimedLines ? "Line" : "Static";
         return doc;
     }
 
@@ -186,20 +190,21 @@ public final class AmllTtmlParser {
                     if (translationLang.isEmpty()) translationLang = span.getAttribute("xml:lang");
                     continue;
                 }
+                if ("x-roman".equals(role)) {
+                    continue;
+                }
                 String word = span.getTextContent();
-                if (span.hasAttribute("begin") && !isBlank(word)) {
+                String cleanedRaw = CodePointRanges.cleanInvisiblesPreserveEdges(word);
+                if (span.hasAttribute("begin") && !isBlank(cleanedRaw)) {
                     SyllableSegment seg = new SyllableSegment();
                     seg.spanId = String.valueOf(segments.size());
-                    seg.text = cleanInvisibles(word).trim();
-                    seg.sourceText = word;
+                    seg.text = cleanedRaw.trim();
+                    seg.sourceText = cleanedRaw;
                     seg.startMs = parseTime(span.getAttribute("begin"), startMs);
                     seg.endMs = parseTime(span.getAttribute("end"), endMs);
                     if (seg.endMs <= seg.startMs) seg.endMs = seg.startMs + 1;
                     seg.totalMs = Math.max(0, seg.endMs - seg.startMs);
-                    seg.canonicalStartCp = text.length();
-                    seg.boundaryAfter = true;
                     text.append(word);
-                    seg.canonicalEndCp = text.length();
                     segments.add(seg);
                 } else {
                     text.append(word);
@@ -208,6 +213,12 @@ public final class AmllTtmlParser {
         }
         String lineText = cleanInvisibles(text.toString()).trim();
         if (lineText.isEmpty()) return null;
+        if (!segments.isEmpty()) {
+            CanonicalLine canonical = SyllableCanonicalizer.canonicalize(
+                    "amll-" + index + "-" + Math.max(0, startMs), lineText, segments);
+            String displayed = SyllableCanonicalizer.displayText(canonical, segments);
+            if (!displayed.isEmpty()) lineText = displayed;
+        }
         LyricsLine line = new LyricsLine();
         line.text = lineText;
         line.startMs = Math.max(0, startMs);

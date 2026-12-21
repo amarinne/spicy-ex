@@ -173,6 +173,84 @@ final class LyricsLayoutEditController {
 
         /** The live Random dialog's state, including pending choices and the persisted pool. */
         String agentRandomPoolStatus();
+
+        /**
+         * Tears down listeners, pending callbacks, and chip visibility overrides during shell
+         * stop without clearing {@link LyricsLayoutEditorReopenPolicy}.
+         */
+        void detachForStop();
+    }
+
+    /** Tracks session teardown state and pending layout-listener cleanups (JVM-testable). */
+    static final class SessionLifecycle {
+        private boolean closed;
+        private final java.util.List<Runnable> pendingCleanups = new java.util.ArrayList<>();
+
+        boolean isClosed() {
+            return closed;
+        }
+
+        boolean isActive(boolean attached) {
+            return !closed && attached;
+        }
+
+        void trackCleanup(Runnable cleanup) {
+            if (cleanup == null) return;
+            if (closed) {
+                cleanup.run();
+                return;
+            }
+            pendingCleanups.add(cleanup);
+        }
+
+        void untrackCleanup(Runnable cleanup) {
+            pendingCleanups.remove(cleanup);
+        }
+
+        boolean beginTeardown() {
+            if (closed) return false;
+            closed = true;
+            if (!pendingCleanups.isEmpty()) {
+                java.util.List<Runnable> snapshot = new java.util.ArrayList<>(pendingCleanups);
+                pendingCleanups.clear();
+                for (Runnable cleanup : snapshot) {
+                    try {
+                        cleanup.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Tears down listeners and callbacks when the overlay detaches from its window without
+         * mutating the parent ViewGroup while ViewGroup.dispatchDetachedFromWindow is iterating,
+         * and leaving the overlay in its parent so stop() still records reopen state.
+         */
+        void onWindowDetached(Runnable teardownResources) {
+            if (beginTeardown() && teardownResources != null) {
+                teardownResources.run();
+            }
+        }
+
+        /** Tears down during shell stop and detaches the overlay from its parent outside dispatch. */
+        void detachForStop(Runnable teardownResources, Runnable removeFromParent) {
+            if (beginTeardown() && teardownResources != null) {
+                teardownResources.run();
+            }
+            if (removeFromParent != null) {
+                removeFromParent.run();
+            }
+        }
+
+        /** Explicit user close: tear down resources, remove overlay, and notify the host once. */
+        void close(Runnable teardownResources, Runnable removeFromParent, Runnable notifyHost) {
+            if (!beginTeardown()) return;
+            if (teardownResources != null) teardownResources.run();
+            if (removeFromParent != null) removeFromParent.run();
+            if (notifyHost != null) notifyHost.run();
+        }
     }
 
     /**
@@ -459,6 +537,9 @@ final class LyricsLayoutEditController {
         /** Outline -> real view it is tracing. Re-synced every frame by {@link #syncCaptures()}. */
         private final java.util.List<CaptureBinding> captureBindings = new java.util.ArrayList<>();
         private ViewTreeObserver.OnPreDrawListener captureSyncListener;
+        private ViewTreeObserver captureSyncObserver;
+        private final SessionLifecycle lifecycle = new SessionLifecycle();
+        private View.OnAttachStateChangeListener overlayAttachListener;
         /** Set while the corner handle is being dragged: the outline is then driven by the drag
          *  itself and must not be pulled back to the real artwork, which does not resize until the
          *  settings write propagates. */
@@ -623,9 +704,17 @@ final class LyricsLayoutEditController {
             handle.setLayoutParams(lp);
         }
 
+        private boolean isInactive() {
+            return !lifecycle.isActive(overlay.getParent() != null);
+        }
+
         private void startCaptureSync() {
-            if (captureSyncListener != null) return;
+            if (captureSyncListener != null || lifecycle.isClosed()) return;
             captureSyncListener = () -> {
+                if (isInactive()) {
+                    stopCaptureSync();
+                    return true;
+                }
                 try {
                     syncCaptures();
                 } catch (Throwable ignored) {
@@ -633,14 +722,26 @@ final class LyricsLayoutEditController {
                 }
                 return true;
             };
-            overlay.getViewTreeObserver().addOnPreDrawListener(captureSyncListener);
+            captureSyncObserver = overlay.getViewTreeObserver();
+            if (captureSyncObserver != null && captureSyncObserver.isAlive()) {
+                captureSyncObserver.addOnPreDrawListener(captureSyncListener);
+            }
         }
 
         private void stopCaptureSync() {
-            if (captureSyncListener == null) return;
-            ViewTreeObserver observer = overlay.getViewTreeObserver();
-            if (observer.isAlive()) observer.removeOnPreDrawListener(captureSyncListener);
+            ViewTreeObserver.OnPreDrawListener listener = captureSyncListener;
+            ViewTreeObserver saved = captureSyncObserver;
             captureSyncListener = null;
+            captureSyncObserver = null;
+            if (listener != null) {
+                if (saved != null && saved.isAlive()) {
+                    saved.removeOnPreDrawListener(listener);
+                }
+                ViewTreeObserver current = overlay.getViewTreeObserver();
+                if (current != null && current != saved && current.isAlive()) {
+                    current.removeOnPreDrawListener(listener);
+                }
+            }
             captureBindings.clear();
         }
 
@@ -704,7 +805,9 @@ final class LyricsLayoutEditController {
                     // dependent rows follow, and refresh the captures after a delay so they
                     // re-align with the real views once the ambient layer has settled.
                     Session.this.rebuildAfterEdit(editorElement(element));
-                    Session.this.overlay.postDelayed(Session.this::refreshAllCaptures, 300);
+                    Session.this.overlay.postDelayed(() -> {
+                        if (!Session.this.isInactive()) Session.this.refreshAllCaptures();
+                    }, 300);
                 }
 
                 @Override public void chromeChanged() {
@@ -759,6 +862,7 @@ final class LyricsLayoutEditController {
             writer.put(setting, value);
             cardConfigDirty = true;
             overlay.post(() -> {
+                if (isInactive()) return;
                 if (applyPreferences != null) applyPreferences.run();
                 // applyPreferences() only *requests* a layout pass (requestLayout() never runs
                 // synchronously) - reading the frame's geometry immediately after it, as
@@ -780,28 +884,58 @@ final class LyricsLayoutEditController {
          *  still-mid-transition pass used to read a stale intermediate rect - the capture outline
          *  then froze there while the real view kept animating to its final spot. */
         private void afterNextLayout(Runnable action) {
+            if (action == null || isInactive()) return;
             ViewTreeObserver observer = overlay.getViewTreeObserver();
             boolean[] done = {false};
             int[] generation = {0};
             ViewTreeObserver.OnGlobalLayoutListener[] listenerRef =
                     new ViewTreeObserver.OnGlobalLayoutListener[1];
-            listenerRef[0] = () -> {
-                if (done[0]) return;
-                int mine = ++generation[0];
-                overlay.postOnAnimation(() -> overlay.postOnAnimation(() -> {
-                    if (done[0] || generation[0] != mine) return;
-                    done[0] = true;
-                    if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listenerRef[0]);
-                    action.run();
-                }));
-            };
-            if (observer.isAlive()) observer.addOnGlobalLayoutListener(listenerRef[0]);
-            overlay.postDelayed(() -> {
-                if (done[0]) return;
+            Runnable[] fallbackRef = new Runnable[1];
+            Runnable[] cleanupRef = new Runnable[1];
+            cleanupRef[0] = () -> {
                 done[0] = true;
-                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listenerRef[0]);
-                action.run();
-            }, 150L);
+                lifecycle.untrackCleanup(cleanupRef[0]);
+                if (listenerRef[0] != null) {
+                    if (observer != null && observer.isAlive()) {
+                        observer.removeOnGlobalLayoutListener(listenerRef[0]);
+                    }
+                    ViewTreeObserver live = overlay.getViewTreeObserver();
+                    if (live != null && live != observer && live.isAlive()) {
+                        live.removeOnGlobalLayoutListener(listenerRef[0]);
+                    }
+                }
+                if (fallbackRef[0] != null) {
+                    overlay.removeCallbacks(fallbackRef[0]);
+                }
+            };
+            listenerRef[0] = () -> {
+                if (done[0] || isInactive()) {
+                    cleanupRef[0].run();
+                    return;
+                }
+                int mine = ++generation[0];
+                overlay.postOnAnimation(() -> {
+                    if (done[0] || generation[0] != mine || isInactive()) {
+                        if (isInactive()) cleanupRef[0].run();
+                        return;
+                    }
+                    overlay.postOnAnimation(() -> {
+                        if (done[0] || generation[0] != mine) return;
+                        boolean active = !isInactive();
+                        cleanupRef[0].run();
+                        if (active) action.run();
+                    });
+                });
+            };
+            fallbackRef[0] = () -> {
+                if (done[0]) return;
+                boolean active = !isInactive();
+                cleanupRef[0].run();
+                if (active) action.run();
+            };
+            lifecycle.trackCleanup(cleanupRef[0]);
+            if (observer != null && observer.isAlive()) observer.addOnGlobalLayoutListener(listenerRef[0]);
+            overlay.postDelayed(fallbackRef[0], 150L);
         }
 
         void start() {
@@ -853,11 +987,14 @@ final class LyricsLayoutEditController {
             // bitmap creation.
             if (!demoActive && enableDemoData != null) {
                 demoActive = true;
-                overlay.post(() -> overlay.post(() -> {
-                    if (demoActive && overlay.getParent() != null && enableDemoData != null) {
-                        enableDemoData.run();
-                    }
-                }));
+                overlay.post(() -> {
+                    if (isInactive()) return;
+                    overlay.post(() -> {
+                        if (demoActive && !isInactive() && enableDemoData != null) {
+                            enableDemoData.run();
+                        }
+                    });
+                });
             }
 
             optionsCard.setOrientation(LinearLayout.VERTICAL);
@@ -969,22 +1106,66 @@ final class LyricsLayoutEditController {
                 refreshBackButton();
                 if (startInCardMode) setCardMode(true);
             });
+            overlayAttachListener = new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {
+                    if (captureSyncListener != null) {
+                        ViewTreeObserver live = overlay.getViewTreeObserver();
+                        if (live != null && live.isAlive()) captureSyncObserver = live;
+                    }
+                }
+
+                @Override public void onViewDetachedFromWindow(View v) {
+                    // Never removeView() during ViewGroup.dispatchDetachedFromWindow: mutating
+                    // parent children mid-loop throws NPE on siblings and also hides the overlay
+                    // from NativeSpicyShellView.stop() before reopen policy is recorded.
+                    lifecycle.onWindowDetached(() -> teardownResources(false));
+                }
+            };
+            overlay.addOnAttachStateChangeListener(overlayAttachListener);
             startCaptureSync();
+        }
+
+        @Override
+        public void detachForStop() {
+            lifecycle.detachForStop(() -> teardownResources(false), this::removeOverlayFromParent);
         }
 
         private void close() {
             LyricsLayoutEditorReopenPolicy.clear();
+            lifecycle.close(
+                    () -> teardownResources(true),
+                    this::removeOverlayFromParent,
+                    this::notifyHostClosed);
+        }
+
+        private void teardownResources(boolean notifyHost) {
+            if (overlayAttachListener != null) {
+                overlay.removeOnAttachStateChangeListener(overlayAttachListener);
+                overlayAttachListener = null;
+            }
             stopCaptureSync();
+            overlay.animate().cancel();
             overlay.removeCallbacks(cardFrame);
-            if (disableDemoData != null) {
+            if (notifyHost && disableDemoData != null) {
                 demoActive = false;
                 disableDemoData.run();
+            } else {
+                demoActive = false;
             }
             if (skipChip != null && skipChip.restoreVisibility != null) skipChip.restoreVisibility.run();
             if (followChip != null && followChip.restoreVisibility != null) followChip.restoreVisibility.run();
-            cleanupCustomFontsExcept(store.get(Settings.LYRICS_FONT_CUSTOM_PATH));
-            ViewGroup parent = (ViewGroup) overlay.getParent();
+            if (notifyHost) {
+                cleanupCustomFontsExcept(store.get(Settings.LYRICS_FONT_CUSTOM_PATH));
+            }
+        }
+
+        private void removeOverlayFromParent() {
+            ViewGroup parent = overlay.getParent() instanceof ViewGroup
+                    ? (ViewGroup) overlay.getParent() : null;
             if (parent != null) parent.removeView(overlay);
+        }
+
+        private void notifyHostClosed() {
             if (onClosed != null) onClosed.run();
             // The overlay's own scrim sat over the real chrome row the whole time it was open;
             // make sure it (and the settings cog on it) is actually visible again afterward
@@ -1311,6 +1492,7 @@ final class LyricsLayoutEditController {
             }
             cardConfigDirty = true;
             overlay.post(() -> {
+                if (isInactive()) return;
                 if (applyPreferences != null) applyPreferences.run();
                 afterNextLayout(() -> {
                     refreshArtwork();
@@ -1564,7 +1746,11 @@ final class LyricsLayoutEditController {
                             // Re-apply for real, then let the per-frame capture sync settle the
                             // outline onto wherever the artwork actually ended up - no rebuild
                             // needed, and no window where the outline shows the old size.
-                            if (applyPreferences != null) overlay.post(applyPreferences);
+                            if (applyPreferences != null) {
+                                overlay.post(() -> {
+                                    if (!isInactive()) applyPreferences.run();
+                                });
+                            }
                             selectElement(Element.ARTWORK, false);
                             return true;
                         }
@@ -2622,7 +2808,7 @@ final class LyricsLayoutEditController {
         }
 
         private void stepCardPreview() {
-            if (!cardMode || overlay.getParent() == null || cardPreview == null || cardDocument == null) return;
+            if (isInactive() || !cardMode || cardPreview == null || cardDocument == null) return;
             long now = android.os.SystemClock.uptimeMillis();
             float dt = cardLastFrameMs == 0L ? 1f / 60f : Math.min(0.08f, (now - cardLastFrameMs) / 1000f);
             cardLastFrameMs = now;
@@ -2660,7 +2846,9 @@ final class LyricsLayoutEditController {
             } catch (Throwable t) {
                 com.eza.spicyex.xposed.platform.XpLog.log("[SpicyLayoutEditor] card preview failed: " + t);
             }
-            overlay.postOnAnimation(cardFrame);
+            if (!isInactive() && cardMode) {
+                overlay.postOnAnimation(cardFrame);
+            }
         }
 
         private String cardSegmentRomanizedText(com.eza.spicyex.lyrics.AppliedLine line,
@@ -3718,7 +3906,7 @@ final class LyricsLayoutEditController {
             for (int i = 0; i < SYSTEM_FONTS.length; i++) {
                 popup.getMenu().add(0, i, i, SYSTEM_FONTS[i]);
             }
-            popup.getMenu().add(1, 100, 100, rows.s("font_pick_file", "Pick file..."));
+            popup.getMenu().add(1, 100, 100, rows.s("font_pick_file", "Pick file"));
             popup.setOnMenuItemClickListener(item -> {
                 if (item.getItemId() == 100) {
                     pickFontFile();
@@ -3757,7 +3945,7 @@ final class LyricsLayoutEditController {
                         if (path == null) {
                             android.widget.Toast.makeText(activity, rows.s("font_pick_failed",
                                     "Couldn't read that font file"), android.widget.Toast.LENGTH_SHORT).show();
-                        } else if (overlay.getParent() != null) {
+                        } else if (!isInactive()) {
                             commitCustomFont(path);
                         } else {
                             // Settings save immediately, so a picker result remains authoritative

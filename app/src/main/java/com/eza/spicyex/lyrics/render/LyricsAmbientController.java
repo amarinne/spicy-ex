@@ -52,7 +52,7 @@ public final class LyricsAmbientController {
     private final SpotifyPlusConfig config;
 
     private final MeshGradientDrawable pageBackground;
-    private AmbientBackgroundLayer animatedBackground;
+    private volatile AmbientBackgroundLayer animatedBackground;
     private FrameLayout animatedParent;
     private AmbientShaderEffect effect = AmbientShaderEffect.DEFAULT;
     // Fullscreen and PiP can recreate their controllers without changing the playing song.
@@ -508,13 +508,16 @@ public final class LyricsAmbientController {
 
     /** The lyrics background as a still image, or null when it is not the animated texture. */
     public android.graphics.Bitmap snapshotBackground(int width, int height) {
-        if (!animatedBackgroundSupported()) return null;
-        return ((AmbientArtworkBackgroundView) animatedBackground).snapshot(width, height);
+        return snapshotLayer(animatedBackground, Build.VERSION.SDK_INT, width, height);
     }
 
-    private boolean animatedBackgroundSupported() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && animatedBackground instanceof AmbientArtworkBackgroundView;
+    static android.graphics.Bitmap snapshotLayer(AmbientBackgroundLayer layer, int sdkInt,
+                                                 int width, int height) {
+        if (sdkInt < Build.VERSION_CODES.TIRAMISU
+                || !(layer instanceof AmbientArtworkBackgroundView)) {
+            return null;
+        }
+        return ((AmbientArtworkBackgroundView) layer).snapshot(width, height);
     }
 
     private void updateAnimatedBackgroundArt(String imageId, RunningState runningState) {

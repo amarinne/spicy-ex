@@ -705,11 +705,11 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
         // Everything about how the lyrics screen and the now-playing card look is edited on the
         // screen itself; tap behaviour and transition feel stay in the ordinary settings rows.
         rows.actionRow(card, Kind.ALIGN_VERTICAL_DISTRIBUTE_CENTER,
-                uiStrings.get("settings_layout_editor", "Layout editor…"),
+                uiStrings.get("settings_layout_editor", "Layout editor"),
                 v -> openEditor(EDITOR_LYRICS));
         card.getChildAt(card.getChildCount() - 1).setTag(TAG_LAYOUT_EDITOR_ACTION);
         rows.actionRow(card, Kind.ALIGN_VERTICAL_DISTRIBUTE_CENTER,
-                uiStrings.get("settings_card_editor", "Now playing card editor…"),
+                uiStrings.get("settings_card_editor", "Now playing card editor"),
                 v -> openEditor(EDITOR_CARD));
         card.getChildAt(card.getChildCount() - 1).setTag(TAG_CARD_EDITOR_ACTION);
     }

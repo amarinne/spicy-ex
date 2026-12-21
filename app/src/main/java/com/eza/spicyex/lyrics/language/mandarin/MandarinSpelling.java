@@ -28,10 +28,46 @@ public final class MandarinSpelling {
     private static final List<String> VELAR = Arrays.asList("g", "k", "h");
 
     private static final int SPELL_CACHE_LIMIT = 4096;
+    private static final int LETTERS_CACHE_LIMIT = 1024;
     private static final ConcurrentHashMap<String, String> CACHE_TONED = new ConcurrentHashMap<>(1024);
     private static final ConcurrentHashMap<String, String> CACHE_PLAIN = new ConcurrentHashMap<>(512);
+    /** Immutable 8-slot [tone 0..7] spelling rows keyed by canonical letters (zero concat). */
+    private static final ConcurrentHashMap<String, String[]> LETTERS_TONED = new ConcurrentHashMap<>(512);
+    private static final ConcurrentHashMap<String, String[]> LETTERS_PLAIN = new ConcurrentHashMap<>(512);
 
     private MandarinSpelling() {
+    }
+
+    /** Zero-concatenation spelling for canonical {@code (letters, tone)} where {@code tone in 0..7}. */
+    static String spell(String letters, int tone, boolean tones) {
+        if (letters == null || letters.isEmpty() || tone < 0 || tone > 7) {
+            return spell((letters == null ? "" : letters) + tone, tones);
+        }
+        ConcurrentHashMap<String, String[]> cache = tones ? LETTERS_TONED : LETTERS_PLAIN;
+        String[] row = cache.get(letters);
+        if (row != null) return row[tone];
+        row = new String[8];
+        if (!tones) {
+            String full = computeSpell(letters + "1", false);
+            String neut = computeSpell(letters + "0", false);
+            row[0] = neut;
+            row[5] = neut;
+            row[6] = neut;
+            row[7] = neut;
+            row[1] = full;
+            row[2] = full;
+            row[3] = full;
+            row[4] = full;
+        } else {
+            for (int t = 0; t <= 7; t++) {
+                row[t] = t == 5 ? row[0] : computeSpell(letters + t, true);
+            }
+        }
+        if (cache.size() < LETTERS_CACHE_LIMIT) {
+            String[] prev = cache.putIfAbsent(letters, row);
+            if (prev != null) return prev[tone];
+        }
+        return row[tone];
     }
 
     /** Spell one numbered syllable ({@code zhong1}, {@code de6}, {@code nü3}). */

@@ -13,9 +13,27 @@ public final class AutoPrototypePolicy {
      */
     public static boolean shouldRecoverWeather(boolean active, boolean spotify, long connectionEmissions,
                                                boolean weatherScopeObserved, long readySinceMs, long now) {
-        if (!active || !spotify || connectionEmissions > 0) return false;
+        return shouldRecoverWeather(active, spotify, connectionEmissions, weatherScopeObserved,
+                readySinceMs, now, false);
+    }
+
+    /**
+     * Treat an absent weather card (e.g. {@code PORTRAIT_SHORT} single-card Cielo dashboard)
+     * separately from a missed weather composition so no recovery scans run while weather is absent.
+     */
+    public static boolean shouldRecoverWeather(boolean active, boolean spotify, long connectionEmissions,
+                                               boolean weatherScopeObserved, long readySinceMs, long now,
+                                               boolean weatherCardAbsent) {
+        if (!active || !spotify || connectionEmissions > 0 || weatherCardAbsent) return false;
         if (!weatherScopeObserved) return true;
         return readySinceMs > 0 && now >= readySinceMs && now - readySinceMs >= WEATHER_RECOVERY_GRACE_MS;
+    }
+    /** A seen weather card or a read dashboard list decides; card dispatches are the fallback. */
+    static boolean weatherCardAbsent(boolean weatherSeen, boolean dashboardListObserved,
+                                     boolean weatherInList, boolean otherCardDispatched) {
+        if (weatherSeen) return false;
+        if (dashboardListObserved) return !weatherInList;
+        return otherCardDispatched;
     }
     public static boolean suppressFullProgress(boolean takeover, boolean spotify, float contentHeightDp) {
         return takeover && spotify && contentHeightDp > 0 && contentHeightDp <= 400;
@@ -31,11 +49,21 @@ public final class AutoPrototypePolicy {
         return ready && (hasSyncedLyrics || stress || !nativeWithoutLyrics);
     }
     public static boolean suppressCompactThumbnail(boolean playerReady, boolean spotify, boolean weatherVisible) {
-        return playerReady && spotify && !weatherVisible;
+        return suppressCompactThumbnail(playerReady, spotify, weatherVisible, true);
+    }
+
+    public static boolean suppressCompactThumbnail(boolean playerReady, boolean spotify,
+                                                   boolean weatherVisible, boolean artworkSlotOwned) {
+        return playerReady && spotify && !weatherVisible && artworkSlotOwned;
     }
 
     public static boolean suppressCompactBadge(boolean playerReady, boolean spotify, boolean weatherVisible) {
-        return playerReady && spotify && !weatherVisible;
+        return suppressCompactBadge(playerReady, spotify, weatherVisible, true);
+    }
+
+    public static boolean suppressCompactBadge(boolean playerReady, boolean spotify,
+                                               boolean weatherVisible, boolean artworkSlotOwned) {
+        return playerReady && spotify && !weatherVisible && artworkSlotOwned;
     }
     public static boolean fresh(long sampledAt, long now) {
         return sampledAt > 0 && sampledAt <= now && now - sampledAt < MAX_AGE_MS;

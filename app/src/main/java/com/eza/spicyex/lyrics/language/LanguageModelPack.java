@@ -131,7 +131,6 @@ public final class LanguageModelPack {
         if (BuildConfig.LANGUAGE_MODEL_PACK_URL.isEmpty()) { fail("NO_DOWNLOAD_URL"); return; }
         if (BuildConfig.LANGUAGE_MODEL_PACK_SHA256.isEmpty()) { fail("NO_SHA256"); return; }
         if (isReady()) return;
-        transientStatus = new DownloadStatus(Phase.DOWNLOADING, 0, "");
         prefetch();
     }
 
@@ -178,6 +177,7 @@ public final class LanguageModelPack {
         synchronized (LanguageModelPack.class) {
             if (downloadStarted || isReady()) return;
             downloadStarted = true;
+            transientStatus = new DownloadStatus(Phase.DOWNLOADING, 0, "");
         }
         try {
             executor.execute(() -> {
@@ -233,6 +233,8 @@ public final class LanguageModelPack {
         File root = new File(parent, "language-models-" + VERSION);
         File staging = new File(parent, root.getName() + ".partial");
         File previous = new File(parent, root.getName() + ".previous");
+        Throwable primary = null;
+        IOException cleanupFailure = null;
         try {
             // A killed process can leave temporary files or a parked root. Restore the
             // latter before retrying; never discard the only surviving install.
@@ -263,13 +265,30 @@ public final class LanguageModelPack {
                 if (!isReady(root)) activate(staging, root, previous, renamer);
             }
             removeRetired(parent);
+        } catch (Throwable failure) {
+            primary = failure;
+            throw failure;
         } finally {
-            try { deleteRecursively(archive); }
-            finally { deleteRecursively(staging); }
+            try {
+                deleteRecursively(archive);
+            } catch (IOException e) {
+                cleanupFailure = e;
+            }
+            try {
+                deleteRecursively(staging);
+            } catch (IOException e) {
+                if (cleanupFailure == null) cleanupFailure = e;
+                else cleanupFailure.addSuppressed(e);
+            }
+            if (cleanupFailure != null && primary != null) {
+                primary.addSuppressed(cleanupFailure);
+            }
         }
+        if (cleanupFailure != null) throw cleanupFailure;
         transientStatus = new DownloadStatus(Phase.READY, 100, "");
         JapaneseReadingEngine.shared().trimMemory();
         LanguageDetectorManager.shared().trimMemory();
+        MandarinReadings.reset();
         Runnable listener = readyListener;
         if (listener != null) listener.run();
     }
@@ -287,15 +306,22 @@ public final class LanguageModelPack {
     private static void activate(File staging, File root, File previous, Renamer renamer) throws IOException {
         boolean parked = root.exists();
         if (parked && !renamer.rename(root, previous)) throw new IOException("RENAME");
-        boolean activated = false;
         try {
             checkInterrupted();
             if (!renamer.rename(staging, root)) throw new IOException("RENAME");
-            activated = true;
-        } finally {
-            if (!activated && parked && !renamer.rename(previous, root)) throw new IOException("RECOVERY");
+        } catch (Throwable primary) {
+            if (parked && !renamer.rename(previous, root)) {
+                primary.addSuppressed(new IOException("RECOVERY"));
+            }
+            throw primary;
         }
-        if (parked) deleteRecursively(previous);
+        if (parked) {
+            try {
+                deleteRecursively(previous);
+            } catch (IOException ignored) {
+                // Staging is already live at root; a leftover previous root is cleaned on the next install.
+            }
+        }
     }
 
     private static void unzip(File archive, File destination) throws IOException {

@@ -380,6 +380,65 @@ public class LanguageModelPackF6RecoveryTest {
         assertFalse(LanguageModelPack.isReady());
     }
 
+    @Test public void interruptAfterParkingWithFailingRollbackPreservesPrimaryException() throws Exception {
+        incompleteRoot();
+        java.io.InterruptedIOException failure = assertThrows(java.io.InterruptedIOException.class, () ->
+                LanguageModelPack.downloadAndInstall(parent, hash(goodZip), this::downloadGood, (from, to) -> {
+                    if (from.equals(root)) {
+                        boolean moved = from.renameTo(to);
+                        Thread.currentThread().interrupt();
+                        return moved;
+                    }
+                    return false;
+                }));
+        assertTrue(Thread.currentThread().isInterrupted());
+        assertEquals(1, failure.getSuppressed().length);
+        assertEquals("RECOVERY", failure.getSuppressed()[0].getMessage());
+        Thread.interrupted();
+    }
+
+    @Test public void cleanupFailureDuringSha256FailurePreservesSha256PrimaryException() throws Exception {
+        File archive = new File(parent, "language-models.v2.zip.part");
+        IOException failure = null;
+        try {
+            failure = assertThrows(IOException.class, () ->
+                    LanguageModelPack.downloadAndInstall(parent, hash(goodZip), target -> {
+                        Files.write(target.toPath(), "bad-archive".getBytes(StandardCharsets.UTF_8));
+                        assertTrue(parent.setWritable(false));
+                    }, File::renameTo));
+        } finally {
+            parent.setWritable(true);
+            if (archive.exists()) archive.delete();
+        }
+        assertNotNull(failure);
+        assertEquals("SHA256", failure.getMessage());
+        assertTrue("cleanup error should be attached as suppressed", failure.getSuppressed().length >= 1);
+    }
+
+    @Test public void nonDeletablePreviousAfterActivationStillNotifiesReady() throws Exception {
+        incompleteRoot();
+        File lockedDir = new File(root, "locked-sub");
+        assertTrue(lockedDir.mkdir());
+        File lockedFile = new File(lockedDir, "pinned");
+        Files.write(lockedFile.toPath(), new byte[]{1});
+        AtomicInteger notified = new AtomicInteger();
+        LanguageModelPack.setReadyListener(notified::incrementAndGet);
+        try {
+            LanguageModelPack.downloadAndInstall(parent, hash(goodZip), this::downloadGood, (from, to) -> {
+                boolean moved = from.renameTo(to);
+                if (moved && from.equals(root)) {
+                    new File(previous, "locked-sub").setWritable(false);
+                }
+                return moved;
+            });
+            assertTrue(LanguageModelPack.isReady());
+            assertEquals(LanguageModelPack.Phase.READY, LanguageModelPack.status().phase);
+            assertEquals(1, notified.get());
+        } finally {
+            new File(previous, "locked-sub").setWritable(true);
+        }
+    }
+
     private static String[] withMandarin(String... japaneseAndDetector) {
         java.util.List<String> all = new java.util.ArrayList<>(java.util.Arrays.asList(japaneseAndDetector));
         all.addAll(com.eza.spicyex.lyrics.language.mandarin.MandarinReader.packPaths());

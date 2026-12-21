@@ -264,11 +264,42 @@ public final class SpicyJapaneseChineseProcessor {
         }
     }
 
+    private static final int PINYIN_BMP_START = 0x3400;
+    private static final int PINYIN_BMP_END = 0xA000;
+
     private static final class PinyinTrieNode {
-        final Map<Integer, PinyinTrieNode> children = new HashMap<>();
-        String reading;
-        String plainReading;
-        String tonedReading;
+        final int[] keys;
+        final PinyinTrieNode[] children;
+        final PinyinTrieNode[] rootBmp;
+        final String reading;
+        volatile String plainReading;
+        volatile String tonedReading;
+
+        PinyinTrieNode(int[] keys, PinyinTrieNode[] children, PinyinTrieNode[] rootBmp, String reading) {
+            this.keys = keys;
+            this.children = children;
+            this.rootBmp = rootBmp;
+            this.reading = reading;
+        }
+
+        PinyinTrieNode step(int cp) {
+            if (rootBmp != null && cp >= PINYIN_BMP_START && cp < PINYIN_BMP_END) {
+                return rootBmp[cp - PINYIN_BMP_START];
+            }
+            int[] k = keys;
+            if (k == null) return null;
+            int len = k.length;
+            if (len <= 8) {
+                for (int i = 0; i < len; i++) {
+                    int key = k[i];
+                    if (key == cp) return children[i];
+                    if (key > cp) return null;
+                }
+                return null;
+            }
+            int idx = java.util.Arrays.binarySearch(k, cp);
+            return idx < 0 ? null : children[idx];
+        }
 
         String formatted(boolean tones) {
             if (tones) {
@@ -288,6 +319,33 @@ public final class SpicyJapaneseChineseProcessor {
         }
     }
 
+    private static final class PinyinBuilderNode {
+        HashMap<Integer, PinyinBuilderNode> children;
+        String reading;
+
+        PinyinTrieNode compact(boolean isRoot) {
+            if (children == null || children.isEmpty()) {
+                return new PinyinTrieNode(null, null, null, reading);
+            }
+            int size = children.size();
+            int[] keys = new int[size];
+            int p = 0;
+            for (Integer k : children.keySet()) keys[p++] = k;
+            java.util.Arrays.sort(keys);
+            PinyinTrieNode[] nodes = new PinyinTrieNode[size];
+            PinyinTrieNode[] bmp = isRoot ? new PinyinTrieNode[PINYIN_BMP_END - PINYIN_BMP_START] : null;
+            for (int i = 0; i < size; i++) {
+                int key = keys[i];
+                PinyinTrieNode child = children.get(key).compact(false);
+                nodes[i] = child;
+                if (bmp != null && key >= PINYIN_BMP_START && key < PINYIN_BMP_END) {
+                    bmp[key - PINYIN_BMP_START] = child;
+                }
+            }
+            return new PinyinTrieNode(keys, nodes, bmp, reading);
+        }
+    }
+
     private static final class PinyinPhraseMatch {
         final int endIndex;
         final PinyinTrieNode node;
@@ -304,7 +362,9 @@ public final class SpicyJapaneseChineseProcessor {
     private static final String[] PINYIN_CHAR_TONED = new String[PINYIN_CACHE_END - PINYIN_CACHE_START];
 
     private static volatile PinyinTrieNode pinyinPhraseTrie;
-    private static final Map<String, String> KANA = new HashMap<>();
+    private static final String[] HIRA_SINGLE = new String[96];
+    private static final String[][] HIRA_DIGRAPH = new String[96][8];
+    private static final boolean[][] HIRA_FOREIGN_DIGRAPH = new boolean[96][8];
     private static final HanyuPinyinOutputFormat PINYIN_FORMAT = new HanyuPinyinOutputFormat();
     private static final HanyuPinyinOutputFormat PINYIN_FORMAT_NUMBERED = new HanyuPinyinOutputFormat();
     private static final HanyuPinyinOutputFormat PINYIN_FORMAT_TONED = new HanyuPinyinOutputFormat();
@@ -608,9 +668,9 @@ public final class SpicyJapaneseChineseProcessor {
         while (pos < end) {
             int cp = sourceText.codePointAt(pos);
             int cpLen = Character.charCount(cp);
-            String ch = sourceText.substring(pos, pos + cpLen);
-            FuriganaSegment segment = furiganaSegmentAt(furigana, pos);
-            if (isKanjiChar(ch) && segment != null && segment.start >= start && segment.end <= end
+            boolean kanji = isCjkCodePoint(cp);
+            FuriganaSegment segment = kanji ? furiganaSegmentAt(furigana, pos) : null;
+            if (kanji && segment != null && segment.start >= start && segment.end <= end
                     && segment.start <= pos && segment.end > pos) {
                 if (pos == segment.start) {
                     reading.append(Kana.toHiragana(segment.reading));
@@ -619,8 +679,10 @@ public final class SpicyJapaneseChineseProcessor {
                 pos = Math.min(end, segment.end);
                 continue;
             }
-            if (isKanjiChar(ch)) return null;
-            if (isKanaChar(ch)) reading.append(Kana.toHiragana(ch));
+            if (kanji) return null;
+            if ((cp >= 0x3040 && cp <= 0x309F) || cp == 'ー') {
+                reading.append((char) cp);
+            }
             pos += cpLen;
         }
         return usedProvider ? reading.toString() : null;
@@ -660,10 +722,12 @@ public final class SpicyJapaneseChineseProcessor {
      * (render planning, segment romanization) must use this overload.
      */
     public static List<String> romanizeJapaneseSyllables(JapaneseReading reading, List<String> syllableTexts) {
-        ArrayList<String> out = new ArrayList<>();
-        if (syllableTexts == null) return out;
-        for (int i = 0; i < syllableTexts.size(); i++) out.add("");
-        if (reading == null || reading.groups.isEmpty() || syllableTexts.isEmpty()) return out;
+        if (syllableTexts == null) return new ArrayList<>();
+        if (reading == null || reading.groups.isEmpty() || syllableTexts.isEmpty()) {
+            ArrayList<String> out = new ArrayList<>(syllableTexts.size());
+            for (int i = 0; i < syllableTexts.size(); i++) out.add("");
+            return out;
+        }
         return mapGroupsToSyllables(reading.sourceText, reading.groups, syllableTexts);
     }
 
@@ -700,29 +764,57 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static List<String> mapGroupsToSyllables(String sourceText, List<ReadingGroup> groups,
                                                      List<String> syllableTexts) {
-        ArrayList<String> out = new ArrayList<>();
-        for (int i = 0; i < syllableTexts.size(); i++) out.add("");
+        int sylCount = syllableTexts.size();
+        ArrayList<String> out = new ArrayList<>(sylCount);
+        int sourceLen = sourceText.length();
+        int groupCount = groups.size();
+        int groupCursor = 0;
         int syllPos = 0;
-        for (int si = 0; si < syllableTexts.size(); si++) {
-            String syllableText = Normalizer.normalize(safe(syllableTexts.get(si)), Normalizer.Form.NFKC);
-            while (syllPos < sourceText.length() && Character.isWhitespace(sourceText.charAt(syllPos))) syllPos++;
+        StringBuilder romaji = null;
+        for (int si = 0; si < sylCount; si++) {
+            String rawSyl = safe(syllableTexts.get(si));
+            String syllableText = isFastNfkcIdentity(rawSyl) || Normalizer.isNormalized(rawSyl, Normalizer.Form.NFKC)
+                    ? rawSyl : Normalizer.normalize(rawSyl, Normalizer.Form.NFKC);
+            while (syllPos < sourceLen && Character.isWhitespace(sourceText.charAt(syllPos))) syllPos++;
             int syllStart = syllPos;
-            int syllEnd = Math.min(sourceText.length(), syllStart + syllableText.length());
+            int syllEnd = Math.min(sourceLen, syllStart + syllableText.length());
             syllPos = syllEnd;
 
-            StringBuilder romaji = new StringBuilder();
-            for (ReadingGroup group : groups) {
+            while (groupCursor < groupCount && groups.get(groupCursor).end <= syllStart) {
+                groupCursor++;
+            }
+            String single = null;
+            int matched = 0;
+            for (int gi = groupCursor; gi < groupCount; gi++) {
+                ReadingGroup group = groups.get(gi);
+                if (group.start >= syllEnd) break;
                 if (isBlank(group.romaji)) continue;
-                if (group.end <= syllStart || group.start >= syllEnd) continue; // no overlap
+                if (group.end <= syllStart) continue;
                 // Emit each full-line analysis group once, at the provider chunk where it begins.
                 // Continuation chunks stay blank, so provider timing cannot split morphology
                 // (殺/した -> koroshita, not satsu/shita or koroshi/ta).
                 if (group.start >= syllStart) {
-                    if (romaji.length() > 0) romaji.append(' ');
-                    romaji.append(group.romaji);
+                    if (matched == 0) {
+                        single = group.romaji;
+                    } else {
+                        if (romaji == null) romaji = new StringBuilder(32);
+                        if (matched == 1) {
+                            romaji.setLength(0);
+                            romaji.append(single);
+                        }
+                        if (romaji.length() > 0) romaji.append(' ');
+                        romaji.append(group.romaji);
+                    }
+                    matched++;
                 }
             }
-            out.set(si, normalizeSpaces(romaji.toString()));
+            if (matched == 0) {
+                out.add("");
+            } else if (matched == 1) {
+                out.add(normalizeSpaces(single));
+            } else {
+                out.add(normalizeSpaces(romaji.toString()));
+            }
         }
         return out;
     }
@@ -774,11 +866,27 @@ public final class SpicyJapaneseChineseProcessor {
                 part -> romanizeChineseBase(part, mode, tones, style));
     }
 
+    private static boolean isFastNfkcIdentity(String s) {
+        for (int i = 0, len = s.length(); i < len; i++) {
+            char c = s.charAt(i);
+            if ((c >= 0x20 && c <= 0x7E)
+                    || (c >= 0x4E00 && c <= 0x9FFF)
+                    || (c >= 0x3041 && c <= 0x3096)
+                    || (c >= 0x30A1 && c <= 0x30FA)
+                    || c == 0x30FC
+                    || (c >= 0xAC00 && c <= 0xD7A3)) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
     private static String romanizeChineseBase(String text, String mode, boolean tones, ChineseOutputStyle style) {
         boolean isJyutping;
-        if ("pinyin".equals(mode)) {
+        if ("pinyin".equals(mode) || "pinyin-eza".equals(mode)) {
             isJyutping = false;
-        } else if ("jyutping".equals(mode) || "cantonese".equals(mode)) {
+        } else if ("jyutping".equals(mode) || "jyutping-eza".equals(mode) || "cantonese".equals(mode)) {
             isJyutping = true;
         } else {
             String effectiveMode = mode == null ? "" : mode.toLowerCase(Locale.ROOT)
@@ -801,6 +909,10 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static String convertPinyinSegments(String text, boolean tones) {
         if (isBlank(text)) return text;
+        if (text.length() == 1) {
+            com.eza.spicyex.lyrics.language.mandarin.MandarinReader reader = MandarinReadings.reader();
+            return reader == null ? text : reader.renderSingleCharEza(text, tones);
+        }
         MandarinReadingLine line = MandarinReadings.read(text);
         if (line == null) return text;
         return MandarinEza.render(line, tones);
@@ -808,47 +920,12 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static String convertJyutpingSegments(String text, boolean tones) {
         if (isBlank(text)) return text;
-        // The public conversion path below shares the exact dictionary/trie walk and appends
-        // passthrough code points without ever examining their digits.
-        StringBuilder out = new StringBuilder();
-        boolean lastReading = false;
-        JyutpingRomanizer.TrieWalk walk = JyutpingRomanizer.walk(text);
-        for (JyutpingRomanizer.Segment segment : walk.segments) {
-            if (segment.reading != null) {
-                if (out.length() > 0 && lastReading) out.append(' ');
-                out.append(EzaChineseRomanizer.cantonese(segment.reading, tones));
-                lastReading = true;
-            } else {
-                if (out.length() > 0 && lastReading && segment.codePoint < 128 && Character.isLetterOrDigit(segment.codePoint)) out.append(' ');
-                out.appendCodePoint(segment.codePoint);
-                lastReading = false;
-            }
-        }
-        return normalizeSpaces(out.toString());
+        return JyutpingRomanizer.romanizeEza(text, tones);
     }
 
     private static String stripJyutpingSegments(String text) {
         if (isBlank(text)) return text;
-        StringBuilder out = new StringBuilder();
-        boolean lastReading = false;
-        JyutpingRomanizer.TrieWalk walk = JyutpingRomanizer.walk(text);
-        for (JyutpingRomanizer.Segment segment : walk.segments) {
-            if (segment.reading != null) {
-                if (out.length() > 0 && lastReading) out.append(' ');
-                String[] syllables = segment.reading.trim().split("\\s+");
-                for (int i = 0; i < syllables.length; i++) {
-                    if (i > 0) out.append(' ');
-                    out.append(syllables[i].replaceAll("[1-9]$", ""));
-                }
-                lastReading = true;
-            } else {
-                if (out.length() > 0 && lastReading && segment.codePoint >= 0
-                        && segment.codePoint < 128 && Character.isLetterOrDigit(segment.codePoint)) out.append(' ');
-                out.appendCodePoint(segment.codePoint);
-                lastReading = false;
-            }
-        }
-        return normalizeSpaces(out.toString());
+        return JyutpingRomanizer.romanizeStripped(text);
     }
 
     private static List<Entry> buildEntries(String sourceText) {
@@ -1086,101 +1163,134 @@ public final class SpicyJapaneseChineseProcessor {
         return entries;
     }
 
+    private static boolean isBmpOnly(String text) {
+        if (text == null) return true;
+        for (int i = 0, n = text.length(); i < n; i++) {
+            if (Character.isHighSurrogate(text.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private static int cpCountPrefix(String text, int utf16End, boolean bmpOnly) {
+        if (bmpOnly) return utf16End;
+        return text.codePointCount(0, utf16End);
+    }
+
     private static JapaneseReadingPolicyModels.ReadingContext buildReadingContext(
             String rawSourceText, String sourceText, AnalysisText analysisText, List<Entry> entries,
             List<FuriganaSegment> providerFurigana,
             List<JapaneseReadingPolicyModels.BoundaryEvidence> explicitBoundaries) {
-        ArrayList<JapaneseReadingPolicyModels.ReadingTokenEvidence> tokens = new ArrayList<>();
-        for (Entry entry : entries) {
-            ArrayList<JapaneseReadingPolicyModels.ReadingCandidate> candidates = new ArrayList<>();
+        boolean bmpOnly = isBmpOnly(sourceText);
+        int srcLen = sourceText.length();
+        int entryCount = entries.size();
+        ArrayList<JapaneseReadingPolicyModels.ReadingTokenEvidence> tokens = new ArrayList<>(entryCount);
+        boolean hasPos4 = false;
+        boolean hasLemma = false;
+        boolean hasPron = false;
+        for (int ei = 0; ei < entryCount; ei++) {
+            Entry entry = entries.get(ei);
+            String tid = tokenId(entry);
+            ArrayList<JapaneseReadingPolicyModels.ReadingCandidate> candidates = new ArrayList<>(2);
             if (!isBlank(entry.dictionaryReadingKana)) {
                 candidates.add(new JapaneseReadingPolicyModels.ReadingCandidate(
-                        tokenId(entry) + ":" + entry.dictionaryReadingSource, entry.dictionaryReadingKana,
+                        tid + ":" + entry.dictionaryReadingSource, entry.dictionaryReadingKana,
                         entry.dictionaryReadingSource, "accepted"));
             } else {
                 candidates.add(new JapaneseReadingPolicyModels.ReadingCandidate(
-                        tokenId(entry) + ":passthrough", entry.surface, "passthrough", "accepted"));
+                        tid + ":passthrough", entry.surface, "passthrough", "accepted"));
             }
             if (entry.providerValidated && !isBlank(entry.readingKana)) {
                 candidates.add(new JapaneseReadingPolicyModels.ReadingCandidate(
-                        tokenId(entry) + ":provider", entry.readingKana, "provider", "accepted"));
+                        tid + ":provider", entry.readingKana, "provider", "accepted"));
             }
             if (!isBlank(entry.ruleId) && !isBlank(entry.readingKana)) {
                 candidates.add(new JapaneseReadingPolicyModels.ReadingCandidate(
-                        tokenId(entry) + ":rule:" + entry.ruleId, entry.readingKana,
+                        tid + ":rule:" + entry.ruleId, entry.readingKana,
                         "reviewed-policy", "accepted"));
             }
             Token token = entry.token;
+            String pos1 = token == null ? null : safe(token.getPartOfSpeechLevel1());
+            String pos2 = token == null ? null : safe(token.getPartOfSpeechLevel2());
+            String pos3 = token == null ? null : safe(token.getPartOfSpeechLevel3());
+            String pos4 = token == null ? null : safe(token.getPartOfSpeechLevel4());
+            String lemma = token == null ? null : safe(token.getLemma());
+            String writtenBase = token == null ? null : safe(token.getWrittenBaseForm());
+            String lemmaReading = token == null ? null : Kana.toHiragana(safe(token.getLemmaReadingForm()));
+            String pron = token == null ? null : safe(token.getPronunciation());
+            String conjType = token == null ? null : safe(token.getConjugationType());
+            String conjForm = token == null ? null : safe(token.getConjugationForm());
+            if (!hasPos4 && pos4 != null && !isBlank(pos4)) hasPos4 = true;
+            if (!hasLemma && lemma != null && !isBlank(lemma)) hasLemma = true;
+            if (!hasPron && pron != null && !isBlank(pron)) hasPron = true;
+            int safeStart = Math.max(0, Math.min(entry.start, srcLen));
+            int safeEnd = Math.max(safeStart, Math.min(entry.end, srcLen));
             tokens.add(new JapaneseReadingPolicyModels.ReadingTokenEvidence(
-                    tokenId(entry), entry.surface, codePointRange(entry, entry.start, entry.end),
-                    token == null ? null : safe(token.getPartOfSpeechLevel1()),
-                    token == null ? null : safe(token.getPartOfSpeechLevel2()),
-                    token == null ? null : safe(token.getPartOfSpeechLevel3()),
-                    token == null ? null : safe(token.getPartOfSpeechLevel4()),
-                    token == null ? null : safe(token.getLemma()),
-                    token == null ? null : safe(token.getWrittenBaseForm()),
-                    null,
-                    token == null ? null : Kana.toHiragana(safe(token.getLemmaReadingForm())),
-                    token == null ? null : safe(token.getPronunciation()),
-                    token == null ? null : safe(token.getConjugationType()),
-                    token == null ? null : safe(token.getConjugationForm()), candidates));
+                    tid, entry.surface,
+                    new JapaneseReadingPolicyModels.CodePointRange(
+                            cpCountPrefix(sourceText, safeStart, bmpOnly),
+                            cpCountPrefix(sourceText, safeEnd, bmpOnly)),
+                    pos1, pos2, pos3, pos4, lemma, writtenBase, null,
+                    lemmaReading, pron, conjType, conjForm, candidates));
         }
 
-        ArrayList<JapaneseReadingPolicyModels.BoundaryEvidence> boundaries = new ArrayList<>();
+        ArrayList<JapaneseReadingPolicyModels.BoundaryEvidence> boundaries = new ArrayList<>(entryCount + 4);
         boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(0, "line", "hard", null));
         boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(
-                sourceText.codePointCount(0, sourceText.length()), "line", "hard", null));
-        if (analysisText != null) {
+                cpCountPrefix(sourceText, srcLen, bmpOnly), "line", "hard", null));
+        if (analysisText != null && !analysisText.boundaryOffsets.isEmpty()) {
             for (Integer analysisOffset : analysisText.boundaryOffsets) {
                 int displayOffset = analysisText.originalStart(analysisOffset);
                 boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(
-                        sourceText.codePointCount(0, Math.max(0, Math.min(displayOffset, sourceText.length()))),
+                        cpCountPrefix(sourceText, Math.max(0, Math.min(displayOffset, srcLen)), bmpOnly),
                         "authored-whitespace", "soft", null));
             }
         }
-        for (int i = 1; i < entries.size(); i++) {
+        for (int i = 1; i < entryCount; i++) {
             Entry previous = entries.get(i - 1);
             Entry current = entries.get(i);
-            if (current.start > previous.end) {
-                String gap = sourceText.substring(previous.end, current.start);
-                if (gap.trim().isEmpty()) {
-                    boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(
-                            sourceText.codePointCount(0, current.start),
-                            "authored-whitespace", "hard", null));
-                }
+            if (current.start > previous.end && isBlankRange(sourceText, previous.end, current.start)) {
+                boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(
+                        cpCountPrefix(sourceText, current.start, bmpOnly),
+                        "authored-whitespace", "hard", null));
             }
         }
-        for (Entry entry : entries) {
-            if (entry.surface != null && entry.surface.matches("^[。、？！…・「」『』（）().?!,]+$")) {
+        for (int i = 0; i < entryCount; i++) {
+            Entry entry = entries.get(i);
+            if (isPunctuationSurface(entry.surface)) {
                 boundaries.add(new JapaneseReadingPolicyModels.BoundaryEvidence(
-                        sourceText.codePointCount(0, Math.max(0, Math.min(entry.start, sourceText.length()))),
+                        cpCountPrefix(sourceText, Math.max(0, Math.min(entry.start, srcLen)), bmpOnly),
                         "punctuation", "hard", null));
             }
         }
 
-        ArrayList<JapaneseReadingPolicyModels.ProviderReadingEvidence> providerEvidence = new ArrayList<>();
-        if (providerFurigana != null) {
+        ArrayList<JapaneseReadingPolicyModels.ProviderReadingEvidence> providerEvidence =
+                providerFurigana == null || providerFurigana.isEmpty()
+                        ? new ArrayList<>(0) : new ArrayList<>(providerFurigana.size());
+        if (providerFurigana != null && !providerFurigana.isEmpty()) {
             ArrayList<FuriganaSegment> sorted = new ArrayList<>(providerFurigana);
             sorted.sort((a, b) -> Integer.compare(a.start, b.start));
             for (int i = 0; i < sorted.size(); i++) {
                 FuriganaSegment segment = sorted.get(i);
                 Entry owner = null;
-                for (Entry entry : entries) {
+                for (int ei = 0; ei < entryCount; ei++) {
+                    Entry entry = entries.get(ei);
                     if (segment.start >= entry.start && segment.end <= entry.end) {
                         owner = entry;
                         break;
                     }
                 }
+                String provId = "provider-" + i;
                 boolean accepted = owner != null && owner.providerValidated
-                        && owner.providerEvidenceIds.contains("provider-" + i);
+                        && owner.providerEvidenceIds.contains(provId);
                 boolean matched = owner != null && owner.providerMatched
-                        && owner.providerEvidenceIds.contains("provider-" + i);
-                int safeStart = Math.max(0, Math.min(segment.start, sourceText.length()));
-                int safeEnd = Math.max(safeStart, Math.min(segment.end, sourceText.length()));
+                        && owner.providerEvidenceIds.contains(provId);
+                int safeStart = Math.max(0, Math.min(segment.start, srcLen));
+                int safeEnd = Math.max(safeStart, Math.min(segment.end, srcLen));
                 providerEvidence.add(new JapaneseReadingPolicyModels.ProviderReadingEvidence(
-                        "provider-" + i, "provider-ruby",
+                        provId, "provider-ruby",
                         new JapaneseReadingPolicyModels.CodePointRange(
-                                sourceText.codePointCount(0, safeStart), sourceText.codePointCount(0, safeEnd)),
+                                cpCountPrefix(sourceText, safeStart, bmpOnly),
+                                cpCountPrefix(sourceText, safeEnd, bmpOnly)),
                         accepted && owner != null ? tokenId(owner) + ":provider" : null,
                         Kana.toHiragana(segment.reading), accepted ? "accepted" : "rejected",
                         accepted ? "provider-ruby-validated"
@@ -1190,12 +1300,14 @@ public final class SpicyJapaneseChineseProcessor {
         }
 
         if (explicitBoundaries != null) {
-            for (JapaneseReadingPolicyModels.BoundaryEvidence boundary : explicitBoundaries) {
+            for (int i = 0, n = explicitBoundaries.size(); i < n; i++) {
+                JapaneseReadingPolicyModels.BoundaryEvidence boundary = explicitBoundaries.get(i);
                 if (boundary != null) boundaries.add(boundary);
             }
         }
         java.util.TreeMap<String, JapaneseReadingPolicyModels.BoundaryEvidence> uniqueBoundaries = new java.util.TreeMap<>();
-        for (JapaneseReadingPolicyModels.BoundaryEvidence boundary : boundaries) {
+        for (int i = 0, n = boundaries.size(); i < n; i++) {
+            JapaneseReadingPolicyModels.BoundaryEvidence boundary = boundaries.get(i);
             String key = boundary.offset + ":" + boundary.kind;
             JapaneseReadingPolicyModels.BoundaryEvidence existing = uniqueBoundaries.get(key);
             if (existing == null || ("hard".equals(boundary.strength) && !"hard".equals(existing.strength))) {
@@ -1204,26 +1316,31 @@ public final class SpicyJapaneseChineseProcessor {
         }
         boundaries = new ArrayList<>(uniqueBoundaries.values());
 
-        ArrayList<String> capabilities = new ArrayList<>();
+        boolean hasAuthoredBoundaries = false;
+        boolean hasProviderBoundaries = false;
+        for (int i = 0, n = boundaries.size(); i < n; i++) {
+            String kind = boundaries.get(i).kind;
+            if ("authored-whitespace".equals(kind)) hasAuthoredBoundaries = true;
+            else if ("provider-fragment".equals(kind)) hasProviderBoundaries = true;
+        }
+        ArrayList<String> capabilities = new ArrayList<>(7);
         capabilities.add("source-display-map");
-        if (entries.stream().anyMatch(entry -> entry.token != null
-                && !isBlank(entry.token.getPartOfSpeechLevel4()))) capabilities.add("pos1-4");
-        if (entries.stream().anyMatch(entry -> entry.token != null && !isBlank(entry.token.getLemma()))) {
-            capabilities.add("lemma");
-        }
-        if (entries.stream().anyMatch(entry -> entry.token != null && !isBlank(entry.token.getPronunciation()))) {
-            capabilities.add("pronunciation");
-        }
-        if (boundaries.stream().anyMatch(boundary -> "authored-whitespace".equals(boundary.kind))) {
-            capabilities.add("authored-boundaries");
-        }
-        if (boundaries.stream().anyMatch(boundary -> "provider-fragment".equals(boundary.kind))) {
-            capabilities.add("provider-boundaries");
-        }
+        if (hasPos4) capabilities.add("pos1-4");
+        if (hasLemma) capabilities.add("lemma");
+        if (hasPron) capabilities.add("pronunciation");
+        if (hasAuthoredBoundaries) capabilities.add("authored-boundaries");
+        if (hasProviderBoundaries) capabilities.add("provider-boundaries");
         if (providerFurigana != null && !providerFurigana.isEmpty()) capabilities.add("provider-readings");
         return new JapaneseReadingPolicyModels.ReadingContext(
                 sourceText, rawSourceText, tokens, boundaries, providerEvidence,
                 Collections.emptyList(), capabilities);
+    }
+
+    private static boolean isBlankRange(String text, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (text.charAt(i) > ' ') return false;
+        }
+        return true;
     }
 
     private static AnalysisText analysisTextForJapanese(String sourceText) {
@@ -1234,11 +1351,16 @@ public final class SpicyJapaneseChineseProcessor {
             String sourceText,
             List<JapaneseReadingPolicyModels.BoundaryEvidence> explicitBoundaries) {
         if (isBlank(sourceText)) return new AnalysisText(sourceText, null);
-        java.util.HashSet<Integer> softWhitespace = new java.util.HashSet<>();
-        int codePointLength = sourceText.codePointCount(0, sourceText.length());
-        if (explicitBoundaries != null) for (JapaneseReadingPolicyModels.BoundaryEvidence boundary : explicitBoundaries) {
+        if (explicitBoundaries == null || explicitBoundaries.isEmpty()) {
+            return identityAnalysisText(sourceText);
+        }
+        java.util.HashSet<Integer> softWhitespace = null;
+        int codePointLength = -1;
+        for (int bi = 0, bn = explicitBoundaries.size(); bi < bn; bi++) {
+            JapaneseReadingPolicyModels.BoundaryEvidence boundary = explicitBoundaries.get(bi);
             if (boundary == null || !"inferred-soft".equals(boundary.kind)
                     || !"soft".equals(boundary.strength)) continue;
+            if (codePointLength < 0) codePointLength = sourceText.codePointCount(0, sourceText.length());
             int codePointOffset = Math.max(0, Math.min(boundary.offset, codePointLength));
             int cursor = sourceText.offsetByCodePoints(0, codePointOffset);
             while (cursor > 0) {
@@ -1246,11 +1368,22 @@ public final class SpicyJapaneseChineseProcessor {
                 if (!Character.isWhitespace(previous)) break;
                 cursor -= Character.charCount(previous);
                 if (hasJapaneseBeforeAndAfter(sourceText, cursor, cursor + Character.charCount(previous))) {
+                    if (softWhitespace == null) softWhitespace = new java.util.HashSet<>();
                     softWhitespace.add(cursor);
                 }
             }
         }
+        if (softWhitespace == null || softWhitespace.isEmpty()) {
+            return identityAnalysisText(sourceText);
+        }
         return buildJapaneseAnalysisText(sourceText, softWhitespace);
+    }
+
+    private static AnalysisText identityAnalysisText(String sourceText) {
+        int len = sourceText.length();
+        int[] map = new int[len];
+        for (int i = 0; i < len; i++) map[i] = i;
+        return new AnalysisText(sourceText, map, Collections.emptySet());
     }
 
     /**
@@ -1346,7 +1479,7 @@ public final class SpicyJapaneseChineseProcessor {
                 continue;
             }
             char resolved = 0;
-            if (i < lemmaYomi.length() && pron.substring(0, i).equals(lemmaYomi.substring(0, i))) {
+            if (i < lemmaYomi.length() && pron.regionMatches(0, lemmaYomi, 0, i)) {
                 resolved = lemmaYomi.charAt(i);
             }
             if (resolved == 0) resolved = orthographicLongVowel(i > 0 ? pron.charAt(i - 1) : 0);
@@ -1361,7 +1494,8 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static char orthographicLongVowel(char prevKatakana) {
         char hira = Kana.hiragana(prevKatakana);
-        String mapped = KANA.get(String.valueOf(hira));
+        int idx = hira - 0x3040;
+        String mapped = (idx >= 0 && idx < HIRA_SINGLE.length) ? HIRA_SINGLE[idx] : null;
         if (mapped == null || mapped.isEmpty()) return 0;
         switch (mapped.charAt(mapped.length() - 1)) {
             case 'a': return 'ア';
@@ -1844,8 +1978,34 @@ public final class SpicyJapaneseChineseProcessor {
         return left != null && right != null && left.end == right.start && !right.hardBoundaryBefore;
     }
 
+    private static boolean isPunctuationChar(char c) {
+        switch (c) {
+            case '。': case '、': case '？': case '！': case '…': case '・':
+            case '「': case '」': case '『': case '』': case '（': case '）':
+            case '(': case ')': case '.': case '?': case '!': case ',':
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static boolean isPunctuationSurface(String surface) {
-        return surface != null && surface.matches("^[。、？！…・「」『』（）().?!,]+$");
+        if (surface == null || surface.isEmpty()) return false;
+        for (int i = 0, n = surface.length(); i < n; i++) {
+            if (!isPunctuationChar(surface.charAt(i))) return false;
+        }
+        return true;
+    }
+
+    private static boolean isPunctuationOrSpaceSurface(String surface) {
+        if (surface == null || surface.isEmpty()) return false;
+        for (int i = 0, n = surface.length(); i < n; i++) {
+            char c = surface.charAt(i);
+            if (!isPunctuationChar(c) && c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\u000B') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static final class IchiFollowingAllomorph {
@@ -1927,7 +2087,7 @@ public final class SpicyJapaneseChineseProcessor {
             PinyinTrieNode cursor = phrases;
             for (int j = i; j < len; ) {
                 int cp = text.codePointAt(j);
-                cursor = cursor.children.get(cp);
+                cursor = cursor.step(cp);
                 if (cursor == null) break;
                 j += Character.charCount(cp);
                 if (cursor.reading != null) {
@@ -2007,29 +2167,39 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static PinyinTrieNode buildPinyinPhraseTrie() {
-        PinyinTrieNode root = new PinyinTrieNode();
-        String[] rows = PinyinPhraseData.data().split("\\n");
-        for (String row : rows) {
-            if (row == null || row.trim().isEmpty()) continue;
-            int eq = row.indexOf('=');
-            if (eq <= 0 || eq >= row.length() - 1) continue;
-            String phrase = row.substring(0, eq);
-            String reading = row.substring(eq + 1).trim();
-            if (reading.isEmpty()) continue;
-            PinyinTrieNode node = root;
-            for (int i = 0; i < phrase.length();) {
-                int cp = phrase.codePointAt(i);
-                PinyinTrieNode next = node.children.get(cp);
-                if (next == null) {
-                    next = new PinyinTrieNode();
-                    node.children.put(cp, next);
+        PinyinBuilderNode root = new PinyinBuilderNode();
+        String data = PinyinPhraseData.data();
+        int len = data.length();
+        int pos = 0;
+        while (pos < len) {
+            int nl = data.indexOf('\n', pos);
+            int end = nl < 0 ? len : nl;
+            int eq = data.indexOf('=', pos);
+            if (eq > pos && eq < end - 1) {
+                int rStart = eq + 1;
+                while (rStart < end && data.charAt(rStart) <= ' ') rStart++;
+                int rEnd = end;
+                while (rEnd > rStart && data.charAt(rEnd - 1) <= ' ') rEnd--;
+                if (rEnd > rStart) {
+                    String reading = data.substring(rStart, rEnd);
+                    PinyinBuilderNode node = root;
+                    for (int i = pos; i < eq; ) {
+                        int cp = data.codePointAt(i);
+                        if (node.children == null) node.children = new HashMap<>(4);
+                        PinyinBuilderNode next = node.children.get(cp);
+                        if (next == null) {
+                            next = new PinyinBuilderNode();
+                            node.children.put(cp, next);
+                        }
+                        node = next;
+                        i += Character.charCount(cp);
+                    }
+                    node.reading = reading;
                 }
-                node = next;
-                i += Character.charCount(cp);
             }
-            node.reading = reading;
+            pos = nl < 0 ? len : nl + 1;
         }
-        return root;
+        return root.compact(true);
     }
 
     private static PinyinPhraseMatch matchPinyinPhrase(PinyinTrieNode root, String text, int startIndex) {
@@ -2038,7 +2208,7 @@ public final class SpicyJapaneseChineseProcessor {
         int readingEnd = startIndex;
         for (int i = startIndex; i < text.length();) {
             int cp = text.codePointAt(i);
-            node = node.children.get(cp);
+            node = node.step(cp);
             if (node == null) break;
             i += Character.charCount(cp);
             if (node.reading != null) {
@@ -2253,47 +2423,70 @@ public final class SpicyJapaneseChineseProcessor {
      * the whole run (jukugo ruby) — the kuroshiro approach. Never split a reading
      * across the kanji of a compound by guesswork.
      */
+    private static boolean containsKanjiCodePoint(String text) {
+        if (text == null) return false;
+        for (int i = 0, n = text.length(); i < n; ) {
+            int cp = text.codePointAt(i);
+            if (isCjkCodePoint(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
     private static List<TokenFuriganaReading> kanaReadingSegments(String surface, String kana) {
-        ArrayList<TokenFuriganaReading> segments = new ArrayList<>();
-        if (isBlank(kana) || "*".equals(kana)) return segments;
+        if (isBlank(kana) || "*".equals(kana)) return Collections.emptyList();
 
         List<TokenFuriganaReading> dictionary = jmdictFuriganaSegments(surface, kana);
         if (dictionary != null) return dictionary;
 
+        if (!containsKanjiCodePoint(surface)) return Collections.emptyList();
+
+        ArrayList<TokenFuriganaReading> segments = new ArrayList<>(2);
         String normalizedSurface = Kana.toHiragana(surface);
-        List<String> chars = codePoints(normalizedSurface);
+        int sLen = normalizedSurface.length();
+        int[] cps = new int[normalizedSurface.codePointCount(0, sLen)];
+        for (int i = 0, p = 0; p < cps.length; p++) {
+            int cp = normalizedSurface.codePointAt(i);
+            cps[p] = cp;
+            i += Character.charCount(cp);
+        }
 
         int kanaCursor = 0;
         int charIndex = 0;
-        while (charIndex < chars.size()) {
-            String ch = chars.get(charIndex);
-            if (isKanaChar(ch)) {
-                if (kanaCursor < kana.length() && kana.substring(kanaCursor).startsWith(ch)) kanaCursor += ch.length();
+        int kLen = kana.length();
+        while (charIndex < cps.length) {
+            int cp = cps[charIndex];
+            if ((cp >= 0x3040 && cp <= 0x309F) || cp == 'ー') {
+                if (kanaCursor < kLen && kana.charAt(kanaCursor) == (char) cp) kanaCursor++;
                 charIndex++;
                 continue;
             }
-            if (!isKanjiChar(ch)) {
+            if (!isCjkCodePoint(cp)) {
                 charIndex++;
                 continue;
             }
 
             int start = charIndex;
-            while (charIndex < chars.size() && isKanjiChar(chars.get(charIndex))) charIndex++;
+            while (charIndex < cps.length && isCjkCodePoint(cps[charIndex])) charIndex++;
             int end = charIndex;
-            StringBuilder followingKana = new StringBuilder();
-            for (int i = charIndex; i < chars.size(); i++) {
-                String following = chars.get(i);
-                if (isKanaChar(following)) followingKana.append(following);
-                else break;
+            StringBuilder followingKana = null;
+            for (int i = charIndex; i < cps.length; i++) {
+                int fcp = cps[i];
+                if ((fcp >= 0x3040 && fcp <= 0x309F) || fcp == 'ー') {
+                    if (followingKana == null) followingKana = new StringBuilder(4);
+                    followingKana.append((char) fcp);
+                } else {
+                    break;
+                }
             }
             int readingStart = kanaCursor;
-            if (followingKana.length() > 0) {
+            if (followingKana != null && followingKana.length() > 0) {
                 int nextIndex = okuriganaAnchorIndex(kana, kanaCursor, followingKana.toString());
-                kanaCursor = nextIndex >= 0 ? nextIndex : kana.length();
+                kanaCursor = nextIndex >= 0 ? nextIndex : kLen;
             } else {
-                kanaCursor = kana.length();
+                kanaCursor = kLen;
             }
-            String part = kana.substring(Math.min(readingStart, kana.length()), Math.min(kanaCursor, kana.length()));
+            String part = kana.substring(Math.min(readingStart, kLen), Math.min(kanaCursor, kLen));
             if (isBlank(part)) continue;
             segments.add(new TokenFuriganaReading(part, start, end));
         }
@@ -2303,10 +2496,11 @@ public final class SpicyJapaneseChineseProcessor {
     private static List<TokenFuriganaReading> jmdictFuriganaSegments(String surface, String kana) {
         FuriganaTable data = JapaneseReadingEngine.shared().jmdictFurigana();
         if (data.isEmpty()) return null;
-        List<FuriganaSegment> segments = data.lookup(Kana.toHiragana(surface) + "|" + Kana.toHiragana(kana));
+        List<FuriganaSegment> segments = data.lookupPair(surface, kana);
         if (segments == null) return null;
         ArrayList<TokenFuriganaReading> out = new ArrayList<>(segments.size());
-        for (FuriganaSegment segment : segments) {
+        for (int i = 0, n = segments.size(); i < n; i++) {
+            FuriganaSegment segment = segments.get(i);
             out.add(new TokenFuriganaReading(segment.reading, segment.start, segment.end));
         }
         return out;
@@ -2410,7 +2604,7 @@ public final class SpicyJapaneseChineseProcessor {
                 && entry.readingGroupId.equals(prevEntry.readingGroupId)) return true;
         if (prevEntry != null && !isBlank(entry.projectionGroupId)
                 && entry.projectionGroupId.equals(prevEntry.projectionGroupId)) return true;
-        if (entry.surface.matches("^[。、？！…・「」『』（）().?!,\\s]+$")) return true;
+        if (isPunctuationOrSpaceSurface(entry.surface)) return true;
         if (shouldMergeNonJapaneseAscii(entry, prevEntry)) return true;
         if (shouldMergeJapaneseVerbContinuation(entry, prevEntry)) return true;
         if (shouldMergeDatte(entry, prevEntry)) return true;
@@ -2612,7 +2806,7 @@ public final class SpicyJapaneseChineseProcessor {
     private static List<String> splitKanaMorae(String kana) {
         ArrayList<String> morae = new ArrayList<>();
         for (String ch : codePoints(kana)) {
-            if (!morae.isEmpty() && ch.matches("[ゃゅょぁぃぅぇぉ]")) {
+            if (!morae.isEmpty() && ch.length() == 1 && smallKanaSlot(ch.charAt(0)) >= 0) {
                 int last = morae.size() - 1;
                 morae.set(last, morae.get(last) + ch);
             } else {
@@ -2620,6 +2814,20 @@ public final class SpicyJapaneseChineseProcessor {
             }
         }
         return morae;
+    }
+
+    private static int smallKanaSlot(char c) {
+        switch (c) {
+            case 'ゃ': return 0;
+            case 'ゅ': return 1;
+            case 'ょ': return 2;
+            case 'ぁ': return 3;
+            case 'ぃ': return 4;
+            case 'ぅ': return 5;
+            case 'ぇ': return 6;
+            case 'ぉ': return 7;
+            default: return -1;
+        }
     }
 
     private static List<String> codePoints(String value) {
@@ -2638,10 +2846,13 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static String romanizeKana(String text, boolean allowForeignKanaContraction) {
         if (text == null) return null;
-        StringBuilder out = new StringBuilder();
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len * 2);
         boolean doubleNext = false;
-        for (int i = 0; i < text.length(); i++) {
-            char c = normalizeKana(text.charAt(i));
+        boolean hasUpperOrNonAscii = false;
+        for (int i = 0; i < len; i++) {
+            char raw = text.charAt(i);
+            char c = Kana.hiragana(raw);
             if (c == 'っ') {
                 doubleNext = true;
                 continue;
@@ -2651,24 +2862,31 @@ public final class SpicyJapaneseChineseProcessor {
                 continue;
             }
             String mapped = null;
-            if (i + 1 < text.length()) {
-                char next = normalizeKana(text.charAt(i + 1));
-                mapped = KANA.get("" + c + next);
-                if (!allowForeignKanaContraction && isLicensedForeignHiraganaPair("" + c + next)) {
-                    mapped = null;
+            int idx = c - 0x3040;
+            if (idx >= 0 && idx < 96) {
+                if (i + 1 < len) {
+                    int slot = smallKanaSlot(Kana.hiragana(text.charAt(i + 1)));
+                    if (slot >= 0) {
+                        String di = HIRA_DIGRAPH[idx][slot];
+                        if (di != null && (allowForeignKanaContraction || !HIRA_FOREIGN_DIGRAPH[idx][slot])) {
+                            mapped = di;
+                            i++;
+                        }
+                    }
                 }
-                if (mapped != null) i++;
+                if (mapped == null) mapped = HIRA_SINGLE[idx];
             }
-            if (mapped == null) mapped = KANA.get(String.valueOf(c));
             if (mapped != null) {
                 if (doubleNext && startsWithConsonant(mapped)) out.append(mapped.charAt(0));
                 out.append(mapped);
             } else {
-                out.append(text.charAt(i));
+                if ((raw >= 'A' && raw <= 'Z') || raw >= 0x80) hasUpperOrNonAscii = true;
+                out.append(raw);
             }
             doubleNext = false;
         }
-        return out.toString().toLowerCase(Locale.ROOT);
+        String res = out.toString();
+        return hasUpperOrNonAscii ? res.toLowerCase(Locale.ROOT) : res;
     }
 
     private static char normalizeKana(char c) {
@@ -2735,7 +2953,19 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static void putKana(String kana, String romaji) {
-        KANA.put(kana, romaji);
+        if (kana.length() == 1) {
+            int idx = kana.charAt(0) - 0x3040;
+            if (idx >= 0 && idx < 96) HIRA_SINGLE[idx] = romaji;
+        } else if (kana.length() == 2) {
+            int idx = kana.charAt(0) - 0x3040;
+            int slot = smallKanaSlot(kana.charAt(1));
+            if (idx >= 0 && idx < 96 && slot >= 0) {
+                HIRA_DIGRAPH[idx][slot] = romaji;
+                if (isLicensedForeignHiraganaPair(kana)) {
+                    HIRA_FOREIGN_DIGRAPH[idx][slot] = true;
+                }
+            }
+        }
     }
 
     private static void initKana() {

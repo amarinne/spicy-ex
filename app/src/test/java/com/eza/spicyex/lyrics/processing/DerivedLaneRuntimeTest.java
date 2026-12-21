@@ -4,6 +4,7 @@ import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.ai.AiChunkFailure;
 import com.eza.spicyex.lyrics.ai.AiFailureReason;
+import com.eza.spicyex.lyrics.ai.AiRequestLiveState;
 import com.eza.spicyex.lyrics.ai.AiSettings;
 import com.eza.spicyex.lyrics.ai.AiTestOutcomes;
 import com.eza.spicyex.lyrics.session.LayerFailure;
@@ -135,5 +136,50 @@ public class DerivedLaneRuntimeTest {
         runtime.cancelActive();
         runtime.post(run, "id", 1, doc, (id, gen, snap) -> true, calls::incrementAndGet);
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void beginAndRetireAbortsPreviousAiSignalAndStaleBeginAiAttemptCannotClobberNewerRun() {
+        AiRequestLiveState.clearForTest();
+        try {
+            FakeAndroidContext context = new FakeAndroidContext();
+            DerivedLaneRuntime runtime = new DerivedLaneRuntime(
+                    context, null, LayerKind.SOUND, "[Sound]", "ai_sound", "ai reading",
+                    Runnable::run, ctx -> testSettings(context), (http, tag) -> {});
+
+            LyricsDocument docA = sampleDocument();
+            LyricsDocument docB = sampleDocument();
+            docB.lines.get(0).text = "さようなら";
+
+            DerivedLayerRun runA = runtime.beginAndRetire(docA);
+            DerivedLaneRuntime.AiAttempt attemptA = runtime.beginAiAttempt(runA, "openrouter", true);
+            assertFalse(attemptA.signal.isAborted());
+
+            // Retiring runA via beginAndRetire must abort runA's active AI signal immediately.
+            DerivedLayerRun runB = runtime.beginAndRetire(docB);
+            assertTrue("beginAndRetire must abort superseded AI signal", attemptA.signal.isAborted());
+
+            DerivedLaneRuntime.AiAttempt attemptB = runtime.beginAiAttempt(runB, "openrouter", true);
+            assertFalse(attemptB.signal.isAborted());
+            assertEquals(AiRequestLiveState.Phase.PREPARING,
+                    AiRequestLiveState.snapshot(LayerKind.SOUND, runB.canonicalDigest()).current.phase);
+
+            // A stale worker from runA arriving late must not overwrite runB's signal or live state.
+            DerivedLaneRuntime.AiAttempt staleAttempt = runtime.beginAiAttempt(runA, "openrouter", true);
+            assertTrue("stale run must receive an already-aborted signal", staleAttempt.signal.isAborted());
+            assertNull("stale run must not get an active live monitor", staleAttempt.monitor);
+            assertEquals("live state must remain owned by runB",
+                    AiRequestLiveState.Phase.PREPARING,
+                    AiRequestLiveState.snapshot(LayerKind.SOUND, runB.canonicalDigest()).current.phase);
+            assertEquals("stale runA must not overwrite live state",
+                    AiRequestLiveState.Phase.NONE,
+                    AiRequestLiveState.snapshot(LayerKind.SOUND, runA.canonicalDigest()).current.phase);
+
+            // cancelActive must still abort runB's signal.
+            runtime.cancelActive();
+            assertTrue("cancelActive must still abort runB's signal", attemptB.signal.isAborted());
+        } finally {
+            AiRequestLiveState.clearForTest();
+        }
     }
 }

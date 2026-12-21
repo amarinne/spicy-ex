@@ -62,18 +62,15 @@ final class LyricsActivityTakeoverHook {
     // the key and finished directly). Consumed-without-finish presses expire.
     private static final WeakHashMap<Activity, Long> BACK_PRESS_UNTIL_MS = new WeakHashMap<>();
     private static final long BACK_PRESS_EXIT_WINDOW_MS = 2500L;
-    // Armed by our own entry button right before launching the lyrics activity; consumed when we mount.
-    // Spotify's native lyric card launches the same activity without arming this, so it stays native.
-    private static volatile boolean takeoverArmed = false;
-    // True while our native lyrics screen is the active session. Survives activity recreation
-    // (rotation/config change) so we re-mount instead of falling back to Spotify's native screen;
-    // cleared on an explicit exit or a real (non-config-change) destroy.
-    private static volatile boolean nativeLyricsSessionActive = false;
+    // Owns takeover arming, active session survival across rotation, and fresh-open vs
+    // rotation-continuation reveal detection.
+    private static final TakeoverSessionState SESSION_STATE = new TakeoverSessionState();
 
     private final NativeSpicyLyricsHook host;
     private final NowPlayingInjector nowPlayingInjector;
     private final WeakHashMap<Activity, ExtraInjectionRetry> extraInjectionRetries = new WeakHashMap<>();
     private final WeakHashMap<Activity, OnBackInvokedCallback> backCallbacks = new WeakHashMap<>();
+    private final WeakHashMap<View, MiniPlayerButtonBinding> miniPlayerBindings = new WeakHashMap<>();
 
     LyricsActivityTakeoverHook(NativeSpicyLyricsHook host, NowPlayingInjector nowPlayingInjector) {
         this.host = host;
@@ -87,7 +84,7 @@ final class LyricsActivityTakeoverHook {
             if (isLyricsFullscreenActivity(activity)) {
                 // No system-back registration here: native Spotify screens stay untouched.
                 // Registration happens only after takeover ownership is established.
-                if (activateNativeTakeover(activity)) {
+                if (activateNativeTakeover(activity) != TakeoverActivation.NONE) {
                     ensureSystemBackCallback(activity);
                     XpLog.log(NativeSpicyLyricsHook.TAG
                             + " lyrics activity onCreate (takeover) " + activity.getClass().getName());
@@ -102,7 +99,7 @@ final class LyricsActivityTakeoverHook {
             Activity activity = (Activity) param.thisObject;
             References.setCurrentActivity(activity);
             if (isLyricsFullscreenActivity(activity)) {
-                if (activateNativeTakeover(activity)) {
+                if (activateNativeTakeover(activity) != TakeoverActivation.NONE) {
                     ensureSystemBackCallback(activity);
                     ensureLegacyBackCoverage(activity);
                 }
@@ -123,7 +120,7 @@ final class LyricsActivityTakeoverHook {
                         unregisterSystemBackCallback(activity);
                         return;
                     }
-                    if (activateNativeTakeover(activity)) {
+                    if (activateNativeTakeover(activity) != TakeoverActivation.NONE) {
                         ensureSystemBackCallback(activity);
                         ensureLegacyBackCoverage(activity);
                         mountNativeSpicyRoot(activity);
@@ -184,7 +181,7 @@ final class LyricsActivityTakeoverHook {
 
     void markExplicitLyricsExit(Activity activity) {
         if (activity == null) return;
-        nativeLyricsSessionActive = false; // user is leaving - end the session (next open stays native)
+        SESSION_STATE.markExplicitExit(); // user is leaving - end the session (next open stays native)
         synchronized (EXPLICIT_LYRICS_EXIT_UNTIL_MS) {
             EXPLICIT_LYRICS_EXIT_UNTIL_MS.put(activity, SystemClock.elapsedRealtime() + 1200);
         }
@@ -218,7 +215,7 @@ final class LyricsActivityTakeoverHook {
             param.setResult(null);
             return;
         }
-        if (!shouldInterceptLyricsBack(nativeLyricsSessionActive, hasNativeSpicyRoot(activity))) return;
+        if (!shouldInterceptLyricsBack(SESSION_STATE.isActive(), hasNativeSpicyRoot(activity))) return;
         param.setResult(null);
         // The lyrics screen closes its own layers first (share sheet, line picker, editor).
         if (shellConsumesBack(activity)) return;
@@ -276,7 +273,7 @@ final class LyricsActivityTakeoverHook {
         KeyEvent event = (KeyEvent) param.args[0];
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK
                 && event.getAction() == KeyEvent.ACTION_UP
-                && shouldInterceptLyricsBack(nativeLyricsSessionActive, hasNativeSpicyRoot(activity))
+                && shouldInterceptLyricsBack(SESSION_STATE.isActive(), hasNativeSpicyRoot(activity))
                 && shellConsumesBack(activity)) {
             synchronized (BACK_PRESS_UNTIL_MS) {
                 BACK_PRESS_UNTIL_MS.remove(activity);
@@ -305,13 +302,13 @@ final class LyricsActivityTakeoverHook {
         if (activity == null || Build.VERSION.SDK_INT < 33) return;
         if (!isLyricsFullscreenActivity(activity)) return;
         if (isExplicitLyricsExit(activity)) return;
-        if (!nativeLyricsSessionActive) return;
+        if (!SESSION_STATE.isActive()) return;
         synchronized (backCallbacks) {
             if (backCallbacks.containsKey(activity)) return;
             OnBackInvokedCallback callback = () -> {
                 // Registration implies ownership; re-check for races without ever
                 // delegating to deprecated host handling from inside the callback.
-                if (!shouldInterceptLyricsBack(nativeLyricsSessionActive, hasNativeSpicyRoot(activity))) {
+                if (!shouldInterceptLyricsBack(SESSION_STATE.isActive(), hasNativeSpicyRoot(activity))) {
                     unregisterSystemBackCallback(activity);
                     return;
                 }
@@ -482,7 +479,10 @@ final class LyricsActivityTakeoverHook {
             if (content == null) return false;
             View existingButton = content.findViewWithTag(TAG_MINI_PLAYER_LYRICS_BUTTON);
             if (!SpotifyPlusConfig.from(activity).get(Settings.MINI_PLAYER_LYRICS_ICON)) {
-                if (existingButton != null) content.removeView(existingButton); // toggled off live
+                if (existingButton != null) {
+                    unbindMiniPlayerButton(existingButton);
+                    content.removeView(existingButton); // toggled off live
+                }
                 return true;
             }
             View bar = SpotifyViewTree.firstNamed(content, "now_playing_bar_layout");
@@ -531,10 +531,12 @@ final class LyricsActivityTakeoverHook {
                 Runnable reposition = () -> repositionMiniPlayerSidebarButton(
                         button, content, side, heartRef[0]);
                 reposition.run();
-                sidebarRef.addOnLayoutChangeListener((v, l, t, r, b2, ol, ot, or_, ob) -> {
+                MiniPlayerFollowBurst followBurst = createMiniPlayerFollowBurst(activity, button, reposition);
+                View.OnLayoutChangeListener layoutListener = (v, l, t, r, b2, ol, ot, or_, ob) -> {
                     heartRef[0] = SpotifyViewTree.firstNamed(sidebarRef, "animated_heart_button");
-                    startMiniPlayerFollowBurst(activity, button, reposition);
-                });
+                    followBurst.trigger();
+                };
+                bindMiniPlayerButton(button, sidebarRef, layoutListener, followBurst);
                 XpLog.log(NativeSpicyLyricsHook.TAG
                         + " inserted mini player lyrics button (sidebar) in "
                         + activity.getClass().getName());
@@ -573,11 +575,13 @@ final class LyricsActivityTakeoverHook {
             // The frame-driven follow loop below only runs for a bounded burst right after such a
             // change instead of indefinitely (a permanent per-frame tree walk on Spotify's main
             // thread is exactly the kind of never-ending stutter this codebase already fixed once).
-            bar.addOnLayoutChangeListener((v, l, t, r, b2, ol, ot, or_, ob) -> {
+            MiniPlayerFollowBurst followBurst = createMiniPlayerFollowBurst(activity, button, reposition);
+            View.OnLayoutChangeListener layoutListener = (v, l, t, r, b2, ol, ot, or_, ob) -> {
                 connectButtonRef[0] = SpotifyViewTree.firstNamed(bar, "connect_destination_button");
                 carouselRef[0] = SpotifyViewTree.firstNamed(bar, "tracks_carousel_view");
-                startMiniPlayerFollowBurst(activity, button, reposition);
-            });
+                followBurst.trigger();
+            };
+            bindMiniPlayerButton(button, bar, layoutListener, followBurst);
 
             XpLog.log(NativeSpicyLyricsHook.TAG
                     + " inserted mini player lyrics button in " + activity.getClass().getName()
@@ -591,21 +595,145 @@ final class LyricsActivityTakeoverHook {
 
     private static final long MINI_PLAYER_FOLLOW_BURST_MS = 500L;
 
-    /** Re-runs reposition on every display frame for a bounded burst instead of indefinitely, so
-     *  a MotionLayout transition (drag-driven, not a single discrete layout pass) is tracked
-     *  smoothly without turning into a permanent per-frame cost for the rest of the app session. */
-    private void startMiniPlayerFollowBurst(Activity activity, View button, Runnable reposition) {
-        long deadlineNanos = System.nanoTime() + MINI_PLAYER_FOLLOW_BURST_MS * 1_000_000L;
-        android.view.Choreographer.getInstance().postFrameCallback(new android.view.Choreographer.FrameCallback() {
-            @Override
-            public void doFrame(long frameTimeNanos) {
-                if (activity.isFinishing() || !button.isAttachedToWindow()) return;
-                reposition.run();
-                if (System.nanoTime() < deadlineNanos) {
-                    android.view.Choreographer.getInstance().postFrameCallback(this);
+    private MiniPlayerFollowBurst createMiniPlayerFollowBurst(
+            Activity activity, View button, Runnable reposition) {
+        return new MiniPlayerFollowBurst(new MiniPlayerFollowBurst.FrameHost() {
+            private android.view.Choreographer.FrameCallback activeCallback;
+
+            @Override public long nanoTime() {
+                return System.nanoTime();
+            }
+
+            @Override public boolean isAlive() {
+                return !activity.isFinishing() && button.isAttachedToWindow();
+            }
+
+            @Override public void postFrame(Runnable frameStep) {
+                if (activeCallback == null) {
+                    activeCallback = frameTimeNanos -> frameStep.run();
+                }
+                android.view.Choreographer.getInstance().postFrameCallback(activeCallback);
+            }
+
+            @Override public void cancelFrame(Runnable frameStep) {
+                if (activeCallback != null) {
+                    android.view.Choreographer.getInstance().removeFrameCallback(activeCallback);
                 }
             }
+        }, reposition, MINI_PLAYER_FOLLOW_BURST_MS * 1_000_000L);
+    }
+
+    private void bindMiniPlayerButton(
+            View button, View anchor, View.OnLayoutChangeListener layoutListener,
+            MiniPlayerFollowBurst followBurst) {
+        anchor.addOnLayoutChangeListener(layoutListener);
+        java.lang.ref.WeakReference<View> anchorRef = new java.lang.ref.WeakReference<>(anchor);
+        java.lang.ref.WeakReference<View> buttonRef = new java.lang.ref.WeakReference<>(button);
+        View.OnAttachStateChangeListener attachListener = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+
+            @Override public void onViewDetachedFromWindow(View v) {
+                unbindMiniPlayerButton(v);
+            }
+        };
+        MiniPlayerButtonBinding binding = new MiniPlayerButtonBinding(() -> {
+            View target = anchorRef.get();
+            if (target != null) target.removeOnLayoutChangeListener(layoutListener);
+            followBurst.cancel();
+            View btn = buttonRef.get();
+            if (btn != null) btn.removeOnAttachStateChangeListener(attachListener);
         });
+        button.addOnAttachStateChangeListener(attachListener);
+        MiniPlayerButtonBinding previous;
+        synchronized (miniPlayerBindings) {
+            previous = miniPlayerBindings.put(button, binding);
+        }
+        if (previous != null && previous != binding) previous.unbind();
+    }
+
+    private void unbindMiniPlayerButton(View button) {
+        if (button == null) return;
+        MiniPlayerButtonBinding binding;
+        synchronized (miniPlayerBindings) {
+            binding = miniPlayerBindings.remove(button);
+        }
+        if (binding != null) binding.unbind();
+    }
+
+    /** Idempotent cleanup handle tying a floating mini-player button to its bar listener + burst. */
+    static final class MiniPlayerButtonBinding {
+        private final Runnable teardown;
+        private boolean unbound;
+
+        MiniPlayerButtonBinding(Runnable teardown) {
+            this.teardown = teardown;
+        }
+
+        void unbind() {
+            if (unbound) return;
+            unbound = true;
+            if (teardown != null) teardown.run();
+        }
+
+        boolean isUnbound() {
+            return unbound;
+        }
+    }
+
+    /** Single extendable Choreographer follow loop per mini-player button (never stacks callbacks). */
+    static final class MiniPlayerFollowBurst {
+        interface FrameHost {
+            long nanoTime();
+            boolean isAlive();
+            void postFrame(Runnable frameStep);
+            void cancelFrame(Runnable frameStep);
+        }
+
+        private final FrameHost host;
+        private final Runnable reposition;
+        private final long burstDurationNanos;
+        private boolean scheduled;
+        private boolean stopped;
+        private long deadlineNanos;
+        private final Runnable frameStep = this::onFrame;
+
+        MiniPlayerFollowBurst(FrameHost host, Runnable reposition, long burstDurationNanos) {
+            this.host = host;
+            this.reposition = reposition;
+            this.burstDurationNanos = burstDurationNanos;
+        }
+
+        void trigger() {
+            if (stopped || !host.isAlive()) return;
+            long nextDeadline = host.nanoTime() + burstDurationNanos;
+            if (nextDeadline > deadlineNanos) deadlineNanos = nextDeadline;
+            if (!scheduled) {
+                scheduled = true;
+                host.postFrame(frameStep);
+            }
+        }
+
+        void cancel() {
+            stopped = true;
+            if (scheduled) {
+                scheduled = false;
+                host.cancelFrame(frameStep);
+            }
+        }
+
+        boolean isScheduled() {
+            return scheduled;
+        }
+
+        private void onFrame() {
+            scheduled = false;
+            if (stopped || !host.isAlive()) return;
+            reposition.run();
+            if (!stopped && host.isAlive() && host.nanoTime() < deadlineNanos) {
+                scheduled = true;
+                host.postFrame(frameStep);
+            }
+        }
     }
 
     /**
@@ -787,7 +915,7 @@ final class LyricsActivityTakeoverHook {
     boolean launchNativeLyricsFullscreen(Activity activity) {
         try {
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
-            takeoverArmed = true;
+            SESSION_STATE.arm();
             Intent intent = new Intent();
             intent.setClassName(activity.getPackageName(), LYRICS_FULLSCREEN_ACTIVITY);
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -796,30 +924,68 @@ final class LyricsActivityTakeoverHook {
                     + " launched native lyrics fullscreen (takeover armed) from Extra lyrics button");
             return true;
         } catch (Throwable t) {
-            takeoverArmed = false;
+            SESSION_STATE.disarm();
             XpLog.log(NativeSpicyLyricsHook.TAG + " launch native lyrics fullscreen failed: " + t);
             return false;
         }
     }
 
-    private boolean consumeTakeoverArmed() {
-        if (takeoverArmed) {
-            takeoverArmed = false;
-            return true;
-        }
-        return false;
+    enum TakeoverActivation {
+        NONE,
+        FRESH_OPEN,
+        ROTATION_CONTINUATION
     }
 
-    private boolean activateNativeTakeover(Activity activity) {
-        if (!isLyricsFullscreenActivity(activity)) return false;
-        // Stale-root reclaim must not resurrect a session the user just exited.
-        if (isExplicitLyricsExit(activity)) return false;
-        if (nativeLyricsSessionActive || hasNativeSpicyRoot(activity)) return true;
-        if (!consumeTakeoverArmed()) return false;
-        // Promote the one-shot entry signal before waiting for a mount-ready window. This is the
-        // durable lifecycle signal carried across rotation and Spotify activity relaunches.
-        nativeLyricsSessionActive = true;
-        return true;
+    /** Tracks takeover arming vs rotation reattach so fresh opens keep their fade-up entrance. */
+    static final class TakeoverSessionState {
+        private volatile boolean armed;
+        private volatile boolean active;
+        private volatile boolean mountedOnce;
+
+        void arm() {
+            armed = true;
+            mountedOnce = false;
+        }
+
+        void disarm() {
+            armed = false;
+        }
+
+        boolean isActive() {
+            return active;
+        }
+
+        TakeoverActivation activate(boolean isLyricsActivity, boolean explicitExit, boolean hasRoot) {
+            if (!isLyricsActivity || explicitExit) return TakeoverActivation.NONE;
+            if (active || hasRoot) {
+                return mountedOnce ? TakeoverActivation.ROTATION_CONTINUATION
+                        : TakeoverActivation.FRESH_OPEN;
+            }
+            if (!armed) return TakeoverActivation.NONE;
+            armed = false;
+            active = true;
+            mountedOnce = false;
+            return TakeoverActivation.FRESH_OPEN;
+        }
+
+        boolean consumeRotationContinuation() {
+            boolean continuation = mountedOnce;
+            active = true;
+            mountedOnce = true;
+            return continuation;
+        }
+
+        void markExplicitExit() {
+            active = false;
+            mountedOnce = false;
+        }
+    }
+
+    private TakeoverActivation activateNativeTakeover(Activity activity) {
+        return SESSION_STATE.activate(
+                isLyricsFullscreenActivity(activity),
+                isExplicitLyricsExit(activity),
+                hasNativeSpicyRoot(activity));
     }
 
     private boolean isStayInLyricsEnabled(Activity activity) {
@@ -858,7 +1024,7 @@ final class LyricsActivityTakeoverHook {
             explicitExit = until != null && SystemClock.elapsedRealtime() <= until;
         }
         return shouldSuppressLyricsFinish(isStayInLyricsEnabled(activity),
-                isNativeSpicyEnabled(activity), nativeLyricsSessionActive, explicitExit);
+                isNativeSpicyEnabled(activity), SESSION_STATE.isActive(), explicitExit);
     }
 
     static boolean isLyricsFullscreenActivity(Activity activity) {
@@ -880,11 +1046,6 @@ final class LyricsActivityTakeoverHook {
                 removeNativeSpicyRoot(activity);
                 return;
             }
-            // Captured before the flag flips below: true here means a lyrics session was already
-            // active going into this call, i.e. this mount is a reattach after an orientation-
-            // driven activity recreate, not the screen's first open this session.
-            boolean rotationContinuation = nativeLyricsSessionActive;
-            nativeLyricsSessionActive = true; // our screen owns this lyrics session (survives rotation)
             ensureSystemBackCallback(activity);
 
             FrameLayout content = activity.findViewById(android.R.id.content);
@@ -895,11 +1056,17 @@ final class LyricsActivityTakeoverHook {
 
             View existing = content.findViewWithTag(TAG_NATIVE_SPICY_ROOT);
             if (existing instanceof NativeSpicyShellView) {
+                SESSION_STATE.consumeRotationContinuation();
                 ((NativeSpicyShellView) existing).start();
                 if (existing.getAlpha() >= 1f) hideCoveredSiblings(content, existing);
                 ensureSystemBackCallback(activity);
                 return;
             }
+
+            // False on the session's first mount (even though onCreate/onResume already activated
+            // the session for back/finish ownership); true on rotation recreate after first mount.
+            boolean rotationContinuation = SESSION_STATE.consumeRotationContinuation();
+            ensureSystemBackCallback(activity);
 
             NativeSpicyShellView root = new NativeSpicyShellView(host, activity);
             root.setTag(TAG_NATIVE_SPICY_ROOT);
@@ -969,7 +1136,7 @@ final class LyricsActivityTakeoverHook {
         }
         // Rotation keeps the session (and its owned back) alive across remount; only release
         // owned back when ownership itself ended. Explicit exit and destroy unregister directly.
-        if (!nativeLyricsSessionActive) unregisterSystemBackCallback(activity);
+        if (!SESSION_STATE.isActive()) unregisterSystemBackCallback(activity);
     }
 
     /**

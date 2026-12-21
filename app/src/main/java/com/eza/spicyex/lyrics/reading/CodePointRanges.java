@@ -13,7 +13,7 @@ public final class CodePointRanges {
     public static String slice(String text, TextRange range) {
         String value = text == null ? "" : text;
         int start = value.offsetByCodePoints(0, range.startCp);
-        int end = value.offsetByCodePoints(0, range.endCp);
+        int end = value.offsetByCodePoints(start, range.endCp - range.startCp);
         return value.substring(start, end);
     }
 

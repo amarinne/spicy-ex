@@ -38,6 +38,10 @@ public final class AiRecordStores {
             @Override public AiPaidRecord readReplay(AiRunConfig config, AiReplayIdentity replay) {
                 return store.readReplay(config, replay);
             }
+            @Override public AiPaidRecord readLegacyReplay(AiRunConfig legacyConfig,
+                                                           AiReplayIdentity replay) {
+                return store.readLegacyReplay(legacyConfig, replay);
+            }
             @Override public void bind(AiPaidRecord record, AiSourceBinding source, AiReplayIdentity replay) {
                 store.bind(record, source, replay);
             }

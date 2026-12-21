@@ -118,11 +118,10 @@ public final class QqMusicAdapter {
                         if (searchCode != 0 && retryCount < SEARCH_RETRY_LIMIT
                                 && scheduler != null) {
                             int nextRetry = retryCount + 1;
-                            scheduler.schedule(
-                                    () -> fetch(context, track, generation,
-                                            karaokeOriginalLyrics, callback, nextRetry),
-                                    SEARCH_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-                            return;
+                            if (scheduleRetry(context, track, generation, karaokeOriginalLyrics,
+                                    callback, nextRetry)) {
+                                return;
+                            }
                         }
                         fail(context, track, callback, searchCode == 0 ? notFound("QQ Music empty")
                                 : transientError("QQ Music empty (code " + searchCode + ")"));
@@ -136,6 +135,26 @@ public final class QqMusicAdapter {
                 }
             }
         });
+    }
+
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private boolean scheduleRetry(Context context, SpotifyTrack track, int generation,
+                                  boolean karaokeOriginalLyrics,
+                                  LyricsRepository.ResultCallback callback, int nextRetry) {
+        if (scheduler == null) return false;
+        try {
+            scheduler.schedule(() -> {
+                try {
+                    fetch(context, track, generation, karaokeOriginalLyrics, callback, nextRetry);
+                } catch (Throwable t) {
+                    fail(context, track, callback,
+                            transientError("QQ Music search retry failed: " + safe(t.getMessage())));
+                }
+            }, SEARCH_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (Throwable rejected) {
+            return false;
+        }
     }
 
     private void fetchLyric(Context context, SpotifyTrack track, SpotifyTrack queryTrack,

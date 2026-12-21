@@ -107,7 +107,7 @@ public final class AiMeaningRun {
         String instructions = settings.instructions(LayerKind.MEANING);
         int epoch = AiHarnessEpoch.forLayer(LayerKind.MEANING);
         String configId = configIdFor(settings, providerConfig.providerVersion, providerConfig,
-                targetLang, instructions, epoch);
+                targetLang, instructions, epoch, settings.isCustomEndpoint());
         AiRunConfig config = new AiRunConfig(LayerKind.MEANING, docDigest, configId,
                 settings.providerId(), lyricContext, providerConfig, instructions, null, null,
                 epoch);
@@ -136,11 +136,9 @@ public final class AiMeaningRun {
             }
             return new Result(artifact, AiRunOutcome.reused(cached));
         }
-        // Older-epoch output stays displayable. Its identity is recomputable from the same
-        // settings with the plain instructions, so this needs no ledger or binding scan. Every
-        // older epoch is tried, newest first; all of them were bought without track context and,
-        // on a custom gateway, before reasoning effort entered the provider version, so their
-        // digest is the context-free one and their version is the legacy one.
+        // Older-epoch output stays displayable. Track context entered the document digest at
+        // epoch 2, reasoning effort entered custom gateway providerVersion at epoch 3, and
+        // historical epochs 0..3 omitted endpoint provenance.
         String legacyDocDigest = AiIdentity.buildDocDigest(rows, AiLyricContext.EMPTY,
                 refineGoogle);
         AiPaidRecord legacyRecord = null;
@@ -148,13 +146,17 @@ public final class AiMeaningRun {
         boolean legacyFound = false;
         int legacyEpoch = AiHarnessEpoch.LEGACY;
         for (int older = epoch - 1; older >= AiHarnessEpoch.LEGACY; older--) {
-            AiRunConfig legacyConfig = new AiRunConfig(LayerKind.MEANING, legacyDocDigest,
-                    configIdFor(settings,
-                            AiSettings.legacyProviderVersion(providerConfig.providerVersion),
-                            providerConfig, targetLang, instructions, older),
-                    settings.providerId(), AiLyricContext.EMPTY, providerConfig, instructions,
+            AiLyricContext olderContext = older >= 2 ? lyricContext : AiLyricContext.EMPTY;
+            String olderDocDigest = older >= 2 ? docDigest : legacyDocDigest;
+            String olderProviderVersion = older >= 3
+                    ? providerConfig.providerVersion
+                    : AiSettings.legacyProviderVersion(providerConfig.providerVersion);
+            AiRunConfig legacyConfig = new AiRunConfig(LayerKind.MEANING, olderDocDigest,
+                    configIdFor(settings, olderProviderVersion, providerConfig, targetLang,
+                            instructions, older, false),
+                    settings.providerId(), olderContext, providerConfig, instructions,
                     null, null, older);
-            AiPaidRecord found = records.readReplay(legacyConfig, replay);
+            AiPaidRecord found = records.readLegacyReplay(legacyConfig, replay);
             legacyFound |= found != null;
             if (legacyConfig.matchesConfiguration(found)) {
                 AiPaidRecord projected = replay.project(found);
@@ -231,7 +233,21 @@ public final class AiMeaningRun {
      * artist string is kept whole: splitting on commas breaks names such as "Tyler, The Creator".
      * Unknown metadata reads as the empty context.
      */
+    private static volatile java.util.function.BiFunction<Context, LyricsDocument, AiLyricContext>
+            trackContextResolverForTest;
+
+    static void installTrackContextForTest(
+            java.util.function.BiFunction<Context, LyricsDocument, AiLyricContext> resolver) {
+        trackContextResolverForTest = resolver;
+    }
+
     static AiLyricContext trackContext(Context context, LyricsDocument document) {
+        java.util.function.BiFunction<Context, LyricsDocument, AiLyricContext> testResolver =
+                trackContextResolverForTest;
+        if (testResolver != null) {
+            AiLyricContext resolved = testResolver.apply(context, document);
+            return resolved == null ? AiLyricContext.EMPTY : resolved;
+        }
         if (context == null || document == null) return AiLyricContext.EMPTY;
         com.eza.spicyex.lyrics.catalog.CatalogTrack track =
                 com.eza.spicyex.lyrics.catalog.CatalogStore.track(context, document.trackId);
@@ -270,11 +286,16 @@ public final class AiMeaningRun {
 
     private static String configIdFor(AiSettings settings, String providerVersion,
                                       AiProviderConfig providerConfig, String targetLang,
-                                      String instructions, int harnessEpoch) {
+                                      String instructions, int harnessEpoch,
+                                      boolean includeEndpoint) {
         AiIdentity.Config input = new AiIdentity.Config();
         input.layer = LayerKind.MEANING;
         input.provider = settings.providerId();
         input.providerVersion = providerVersion;
+        if (includeEndpoint && providerConfig.endpoint != null && !providerConfig.endpoint.isEmpty()) {
+            AiEndpoint.Validated validated = AiEndpoint.validate(providerConfig.endpoint);
+            input.endpoint = validated.ok() ? validated.normalized : providerConfig.endpoint;
+        }
         input.modelName = providerConfig.model.name;
         input.targetLang = targetLang;
         input.instructions = instructions;

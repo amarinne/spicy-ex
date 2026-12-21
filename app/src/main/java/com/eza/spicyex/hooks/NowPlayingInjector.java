@@ -74,9 +74,53 @@ final class NowPlayingInjector {
         synchronized (controllers) {
             controllers.remove(activity);
         }
+        detachArtworkTarget(activity);
+    }
+
+    private void detachArtworkTarget(Activity activity) {
+        CachedArtworkTarget cached;
         synchronized (artworkTargets) {
-            CachedArtworkTarget cached = artworkTargets.remove(activity);
-            if (cached != null) cached.detach();
+            cached = artworkTargets.remove(activity);
+        }
+        if (cached != null) cached.detach();
+    }
+
+    private void detachArtworkTargetIfSame(Activity activity, CachedArtworkTarget expected) {
+        boolean removed = removeSlotIfSame(artworkTargets, activity, expected);
+        if (removed && expected != null) expected.detach();
+    }
+
+    static <K, V> V replaceSlot(java.util.Map<K, V> map, K key, V replacement,
+                                java.util.function.Consumer<V> cleanup) {
+        V previous;
+        synchronized (map) {
+            previous = map.put(key, replacement);
+        }
+        if (previous != null && previous != replacement && cleanup != null) {
+            cleanup.accept(previous);
+        }
+        return previous;
+    }
+
+    static <K, V> boolean removeSlotIfSame(java.util.Map<K, V> map, K key, V expected) {
+        synchronized (map) {
+            if (map.get(key) != expected) return false;
+            map.remove(key);
+            return true;
+        }
+    }
+
+    interface ObserverRemoval {
+        boolean isAlive();
+        void removeListeners();
+    }
+
+    static void detachObservers(ObserverRemoval saved, ObserverRemoval fallback) {
+        if (saved != null && saved.isAlive()) {
+            saved.removeListeners();
+        }
+        if (fallback != null && !fallback.equals(saved) && fallback.isAlive()) {
+            fallback.removeListeners();
         }
     }
 
@@ -114,6 +158,15 @@ final class NowPlayingInjector {
             card.setLayoutParams(layoutParams);
             parent.addView(card, index);
 
+            // Remove any prior overlay and detach any prior artwork target before re-injecting
+            // into a long-lived MainActivity whose Now Playing view subtree was recreated.
+            View staleOverlay;
+            while ((staleOverlay = content.findViewWithTag(TAG_ARTWORK_OVERLAY)) != null) {
+                if (!(staleOverlay.getParent() instanceof ViewGroup)) break;
+                ((ViewGroup) staleOverlay.getParent()).removeView(staleOverlay);
+            }
+            detachArtworkTarget(activity);
+
             ArtworkLyricsOverlayView artworkOverlay = new ArtworkLyricsOverlayView(activity);
             artworkOverlay.setTag(TAG_ARTWORK_OVERLAY);
             content.addView(artworkOverlay, new FrameLayout.LayoutParams(1, 1));
@@ -140,13 +193,12 @@ final class NowPlayingInjector {
                     invalidationListener = listener;
                 }
             });
-            synchronized (controllers) {
-                controllers.put(activity, controller);
-            }
+            replaceSlot(controllers, activity, controller, NowPlayingLyricController::stop);
             controller.start();
 
             View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
             if (decor != null) {
+                cancelAlignment(activity);
                 AlignmentRetry alignment = new AlignmentRetry(activity, decor, card);
                 synchronized (alignments) {
                     alignments.put(activity, alignment);
@@ -179,10 +231,13 @@ final class NowPlayingInjector {
             synchronized (artworkTargets) {
                 cached = artworkTargets.get(activity);
             }
-            if (cached != null && cached.isValid(content)) {
-                NowPlayingArtworkTargetResolver.Resolution resolution = cached.currentResolution();
-                if (applyBounds) applyArtworkBounds(content, overlay, resolution);
-                return resolution;
+            if (cached != null) {
+                if (cached.isValid(content)) {
+                    NowPlayingArtworkTargetResolver.Resolution resolution = cached.currentResolution();
+                    if (applyBounds) applyArtworkBounds(content, overlay, resolution);
+                    return resolution;
+                }
+                detachArtworkTargetIfSame(activity, cached);
             }
             View mediaRoot = findCenteredMusicContainer(content);
             if (mediaRoot == null) return new NowPlayingArtworkTargetResolver.Resolution(
@@ -419,11 +474,25 @@ final class NowPlayingInjector {
             View root = mediaRoot.get();
             if (root != null) root.removeOnLayoutChangeListener(this);
             ViewTreeObserver observer = registeredObserver;
-            if (observer != null && observer.isAlive()) {
-                observer.removeOnGlobalLayoutListener(this);
-                observer.removeOnPreDrawListener(this);
-            }
             registeredObserver = null;
+            ObserverRemoval saved = observer == null ? null : observerRemoval(observer);
+            ViewTreeObserver current = root == null ? null : root.getViewTreeObserver();
+            ObserverRemoval fallback = (current == null || current == observer)
+                    ? null : observerRemoval(current);
+            detachObservers(saved, fallback);
+        }
+
+        private ObserverRemoval observerRemoval(ViewTreeObserver observer) {
+            return new ObserverRemoval() {
+                @Override public boolean isAlive() {
+                    return observer.isAlive();
+                }
+
+                @Override public void removeListeners() {
+                    observer.removeOnGlobalLayoutListener(CachedArtworkTarget.this);
+                    observer.removeOnPreDrawListener(CachedArtworkTarget.this);
+                }
+            };
         }
 
         @Override

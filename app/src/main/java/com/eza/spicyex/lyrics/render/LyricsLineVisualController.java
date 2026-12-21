@@ -25,11 +25,15 @@ public final class LyricsLineVisualController {
     }
 
     public void style(List<AppliedLine> lines, int index) {
+        style(lines, index, null);
+    }
+
+    public void style(List<AppliedLine> lines, int index, LyricsInk ink) {
         if (lines == null || index < 0 || index >= lines.size() || styleBatcher == null) return;
         AppliedLine line = lines.get(index);
         if (line == null) return;
         int base = LyricsLineViewState.effectiveBaseTextSp(line);
-        int color = line.bgLine ? Color.rgb(170, 170, 170) : Color.WHITE;
+        int color = LyricsRowViewFactory.mainInkColor(line, ink);
         LyricsLineViewState.styleMain(line, styleBatcher, base, color);
         if (line.words == null) return;
         for (SyllableSegment seg : line.words) {

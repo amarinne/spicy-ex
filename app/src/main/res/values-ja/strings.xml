@@ -395,7 +395,7 @@
     <string name="lyrics_ai_retry_warning_title">AI リクエストを再試行しますか?</string>
     <string name="lyrics_ai_retry_warning">リクエスト失敗。とにかく再試行しますか?</string>
     <string name="lyrics_ai_cancel">キャンセル</string>
-    <string name="lyrics_ai_refine_again">もう一度調整…</string>
+    <string name="lyrics_ai_refine_again">もう一度調整</string>
     <string name="lyrics_ai_restore_baseline">ベースラインを復元</string>
     <string name="lyrics_ai_restore_google">Google 翻訳を復元</string>
     <string name="lyrics_ai_refined_google">AI が Google 翻訳バージョンを調整しました。</string>

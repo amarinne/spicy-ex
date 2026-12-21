@@ -394,13 +394,30 @@ public final class LyricsLineViewState {
         }
     }
 
+    static final SpringSpec SPEC_OPACITY = new SpringSpec(1.85f, 1.0f);
+    static final SpringSpec SPEC_LINE_SCALE_APPLE = new SpringSpec(2.2f, 0.85f);
+    static final SpringSpec SPEC_LINE_SCALE_DEFAULT = new SpringSpec(1.0f, 0.7f);
+    static final SpringSpec SPEC_LINE_LIT = new SpringSpec(2.6f, 1.0f);
+    static final SpringSpec SPEC_LINE_GLOW = new SpringSpec(1.2f, 1.0f);
+    static final SpringSpec SPEC_LINE_SHADOW = new SpringSpec(0.5f, 1.0f);
+    static final SpringSpec SPEC_LINE_BLUR = new SpringSpec(2.8f, 0.92f);
+    static final SpringSpec SPEC_DOT_SCALE = new SpringSpec(0.72f, 0.74f);
+    static final SpringSpec SPEC_DOT_OPACITY = new SpringSpec(0.9f, 0.82f);
+
     public static float stepOpacity(AppliedLine line, float target, float deltaSeconds) {
         if (line == null) return target;
-        if (state(line).opacitySpring == null) {
-            state(line).opacitySpring = new Spring(target, 1.85f, 1.0f);
+        AppliedLineRenderState st = state(line);
+        Spring spring = st.opacitySpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(target, SPEC_OPACITY);
+            st.opacitySpring = created;
+            return clamp(created.stepTo(target, frameDelta(deltaSeconds)), 0f, 1f);
         }
-        state(line).opacitySpring.setGoal(target);
-        return clamp(state(line).opacitySpring.step(frameDelta(deltaSeconds)), 0f, 1f);
+        if (spring instanceof FastSpring) {
+            return clamp(((FastSpring) spring).stepTo(target, frameDelta(deltaSeconds)), 0f, 1f);
+        }
+        spring.setGoal(target);
+        return clamp(spring.step(frameDelta(deltaSeconds)), 0f, 1f);
     }
 
     public static float stepLineScale(AppliedLine line, float targetScale, float deltaSeconds) {
@@ -415,13 +432,19 @@ public final class LyricsLineViewState {
     public static float stepLineScale(AppliedLine line, float targetScale, float deltaSeconds,
                                       boolean appleStyle) {
         if (line == null) return targetScale;
-        if (state(line).lineScaleSpring == null) {
-            state(line).lineScaleSpring = appleStyle
-                    ? new Spring(targetScale, 2.2f, 0.85f)
-                    : new Spring(targetScale, 1.0f, 0.7f);
+        AppliedLineRenderState st = state(line);
+        Spring spring = st.lineScaleSpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(targetScale,
+                    appleStyle ? SPEC_LINE_SCALE_APPLE : SPEC_LINE_SCALE_DEFAULT);
+            st.lineScaleSpring = created;
+            return created.stepTo(targetScale, frameDelta(deltaSeconds));
         }
-        state(line).lineScaleSpring.setGoal(targetScale);
-        return state(line).lineScaleSpring.step(frameDelta(deltaSeconds));
+        if (spring instanceof FastSpring) {
+            return ((FastSpring) spring).stepTo(targetScale, frameDelta(deltaSeconds));
+        }
+        spring.setGoal(targetScale);
+        return spring.step(frameDelta(deltaSeconds));
     }
 
     /** Brightness a lit line reaches, as a multiplier of the unsung level. */
@@ -437,46 +460,72 @@ public final class LyricsLineViewState {
         if (line == null) return lit ? 1f : UNSUNG_TO_SUNG_RATIO;
         float target = lit ? 1f : 0f;
         AppliedLineRenderState st = state(line);
-        // Only lighting up fades: that happens on the active row, which renders every frame.
-        // Going back to unsung (a seek backwards) snaps, because a row that is no longer active
-        // may not be rendered again until it next changes and would keep a half-lit colour.
-        if (st.lineLitSpring == null || !lit) st.lineLitSpring = new Spring(target, 2.6f, 1.0f);
-        st.lineLitSpring.setGoal(target);
-        float value = Math.max(0f, Math.min(1f, st.lineLitSpring.step(frameDelta(deltaSeconds))));
+        Spring spring = st.lineLitSpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(target, SPEC_LINE_LIT);
+            st.lineLitSpring = created;
+            float value = clamp(created.stepTo(target, frameDelta(deltaSeconds)), 0f, 1f);
+            return UNSUNG_TO_SUNG_RATIO + (1f - UNSUNG_TO_SUNG_RATIO) * value;
+        }
+        if (!lit) spring.snap(target);
+        float stepped = spring instanceof FastSpring
+                ? ((FastSpring) spring).stepTo(target, frameDelta(deltaSeconds))
+                : stepGeneric(spring, target, frameDelta(deltaSeconds));
+        float value = clamp(stepped, 0f, 1f);
         return UNSUNG_TO_SUNG_RATIO + (1f - UNSUNG_TO_SUNG_RATIO) * value;
     }
 
     public static float stepLineGlow(AppliedLine line, float targetGlow, float deltaSeconds) {
         if (line == null) return targetGlow;
-        if (state(line).lineGlowSpring == null) {
-            // Start where the row should already be. From 0, every row mounted as the window
-            // scrolled - including long-sung ones - re-glowed over about a second, and ran the full
-            // per-syllable frame path (re-rendering its cached blur layer) the whole time.
-            state(line).lineGlowSpring = new Spring(targetGlow, 1.2f, 1.0f);
+        AppliedLineRenderState st = state(line);
+        Spring spring = st.lineGlowSpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(targetGlow, SPEC_LINE_GLOW);
+            st.lineGlowSpring = created;
+            return clamp(created.stepTo(targetGlow, frameDelta(deltaSeconds)), 0f, 1f);
         }
-        state(line).lineGlowSpring.setGoal(targetGlow);
-        return clamp(state(line).lineGlowSpring.step(frameDelta(deltaSeconds)), 0f, 1f);
+        if (spring instanceof FastSpring) {
+            return clamp(((FastSpring) spring).stepTo(targetGlow, frameDelta(deltaSeconds)), 0f, 1f);
+        }
+        spring.setGoal(targetGlow);
+        return clamp(spring.step(frameDelta(deltaSeconds)), 0f, 1f);
     }
 
     public static float stepLineShadow(AppliedLine line, float targetIntensity, float deltaSeconds) {
         if (line == null) return targetIntensity;
-        if (state(line).lineShadowSpring == null) {
-            state(line).lineShadowSpring = new Spring(0f, 0.5f, 1.0f);
+        AppliedLineRenderState st = state(line);
+        Spring spring = st.lineShadowSpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(0f, SPEC_LINE_SHADOW);
+            st.lineShadowSpring = created;
+            return clamp(created.stepTo(targetIntensity, frameDelta(deltaSeconds)), 0f, 1f);
         }
-        state(line).lineShadowSpring.setGoal(targetIntensity);
-        return clamp(state(line).lineShadowSpring.step(frameDelta(deltaSeconds)), 0f, 1f);
+        if (spring instanceof FastSpring) {
+            return clamp(((FastSpring) spring).stepTo(targetIntensity, frameDelta(deltaSeconds)), 0f, 1f);
+        }
+        spring.setGoal(targetIntensity);
+        return clamp(spring.step(frameDelta(deltaSeconds)), 0f, 1f);
     }
 
     public static float stepLineBlur(AppliedLine line, float targetBlurPx, float deltaSeconds) {
         if (line == null) return targetBlurPx;
         AppliedLineRenderState st = state(line);
-        if (st.lineBlurSpring == null) {
-            // Snappy but controlled spring (2.8Hz, 0.92 damping) for a firm, "elastic"
-            // feel when blur follows the active line transition.
-            st.lineBlurSpring = new Spring(targetBlurPx, 2.8f, 0.92f);
+        Spring spring = st.lineBlurSpring;
+        if (spring == null) {
+            FastSpring created = new FastSpring(targetBlurPx, SPEC_LINE_BLUR);
+            st.lineBlurSpring = created;
+            return Math.max(0f, created.stepTo(targetBlurPx, frameDelta(deltaSeconds)));
         }
-        st.lineBlurSpring.setGoal(targetBlurPx);
-        return Math.max(0f, st.lineBlurSpring.step(frameDelta(deltaSeconds)));
+        if (spring instanceof FastSpring) {
+            return Math.max(0f, ((FastSpring) spring).stepTo(targetBlurPx, frameDelta(deltaSeconds)));
+        }
+        spring.setGoal(targetBlurPx);
+        return Math.max(0f, spring.step(frameDelta(deltaSeconds)));
+    }
+
+    private static float stepGeneric(Spring spring, float target, float dt) {
+        spring.setGoal(target);
+        return spring.step(dt);
     }
 
     public static boolean hasDotViews(AppliedLine line) {
@@ -606,9 +655,183 @@ public final class LyricsLineViewState {
     }
 
     private static void ensureDotSprings(AppliedLine line) {
-        if (state(line).dotMainScaleSpring != null && state(line).dotMainOpacitySpring != null) return;
-        state(line).dotMainScaleSpring = new Spring(0f, 0.72f, 0.74f);
-        state(line).dotMainOpacitySpring = new Spring(0f, 0.9f, 0.82f);
+        AppliedLineRenderState st = state(line);
+        if (st.dotMainScaleSpring != null && st.dotMainOpacitySpring != null) return;
+        st.dotMainScaleSpring = new FastSpring(0f, SPEC_DOT_SCALE);
+        st.dotMainOpacitySpring = new FastSpring(0f, SPEC_DOT_OPACITY);
+    }
+
+    /** Immutable closed-form step coefficients for one {@code (SpringSpec, dt)} pair. */
+    static final class StepCoeffs {
+        final float dt;
+        final double c0;
+        final double c1;
+        final double c2;
+        final double c3;
+        final double q;
+
+        StepCoeffs(float dt, double c0, double c1, double c2, double c3, double q) {
+            this.dt = dt;
+            this.c0 = c0;
+            this.c1 = c1;
+            this.c2 = c2;
+            this.c3 = c3;
+            this.q = q;
+        }
+    }
+
+    /** Shared immutable spring physics parameters with lock-free last-dt coefficient caching. */
+    static final class SpringSpec {
+        private static final double EPS = 1e-5;
+        final float frequency;
+        final float dampingRatio;
+        final double d;
+        final double f;
+        final double underC;
+        final double twoFc;
+        final double r1;
+        final double r2;
+        final int mode; // 0 = critical (d == 1), 1 = underdamped (d < 1), 2 = overdamped (d > 1)
+        private volatile StepCoeffs lastCoeffs;
+
+        SpringSpec(float frequency, float dampingRatio) {
+            this.frequency = frequency;
+            this.dampingRatio = dampingRatio;
+            this.d = dampingRatio;
+            this.f = frequency * (2d * Math.PI);
+            if (d < 1d) {
+                this.mode = 1;
+                this.underC = Math.sqrt(1d - d * d);
+                this.twoFc = 0d;
+                this.r1 = 0d;
+                this.r2 = 0d;
+            } else if (d > 1d) {
+                this.mode = 2;
+                double c = Math.sqrt(d * d - 1d);
+                this.underC = 0d;
+                this.twoFc = 2d * f * c;
+                this.r1 = -f * (d + c);
+                this.r2 = -f * (d - c);
+            } else {
+                this.mode = 0;
+                this.underC = 0d;
+                this.twoFc = 0d;
+                this.r1 = 0d;
+                this.r2 = 0d;
+            }
+        }
+
+        StepCoeffs coeffsFor(float dt) {
+            StepCoeffs cached = lastCoeffs;
+            if (cached != null && cached.dt == dt) return cached;
+            StepCoeffs computed = compute(dt);
+            lastCoeffs = computed;
+            return computed;
+        }
+
+        private StepCoeffs compute(float dt) {
+            if (mode == 0) {
+                double qv = Math.exp(-f * dt);
+                double w = dt * qv;
+                return new StepCoeffs(dt, qv + w * f, w, qv - w * f, w * f * f, 1d);
+            } else if (mode == 1) {
+                double qv = Math.exp(-d * f * dt);
+                double c = underC;
+                double angle = dt * f * c;
+                double i = Math.cos(angle);
+                double j = Math.sin(angle);
+                double z;
+                if (c > EPS) {
+                    z = j / c;
+                } else {
+                    double a = dt * f;
+                    z = a + ((a * a) * (c * c) * (c * c) / 20d - c * c) * (a * a * a) / 6d;
+                }
+                double y;
+                if (f * c > EPS) {
+                    y = j / (f * c);
+                } else {
+                    double b = f * c;
+                    y = dt + ((dt * dt) * (b * b) * (b * b) / 20d - b * b) * (dt * dt * dt) / 6d;
+                }
+                return new StepCoeffs(dt, i + z * d, y, i - z * d, z * f, qv);
+            } else {
+                return new StepCoeffs(dt, Math.exp(r1 * dt), Math.exp(r2 * dt), 0d, 0d, 0d);
+            }
+        }
+    }
+
+    /**
+     * Exact closed-form spring matching {@link Spring} bit-for-bit while sharing precomputed
+     * transcendental step coefficients across all springs with the same {@link SpringSpec}.
+     */
+    static final class FastSpring extends Spring {
+        private final SpringSpec spec;
+        private StepCoeffs coeffs;
+        private float goal;
+        private float pos;
+        private float vel;
+
+        FastSpring(float startPosition, float frequency, float dampingRatio) {
+            this(startPosition, new SpringSpec(frequency, dampingRatio));
+        }
+
+        FastSpring(float startPosition, SpringSpec spec) {
+            super(startPosition, spec.frequency, spec.dampingRatio);
+            this.spec = spec;
+            this.goal = startPosition;
+            this.pos = startPosition;
+            this.vel = 0f;
+        }
+
+        @Override public void setGoal(float goal) { this.goal = goal; }
+        @Override public float position() { return pos; }
+        @Override public float velocity() { return vel; }
+        @Override public void setVelocity(float velocity) { this.vel = velocity; }
+        @Override public void nudgePosition(float delta) { this.pos += delta; }
+        @Override public void nudgeVelocity(float delta) { this.vel += delta; }
+        @Override public void shift(float delta) { this.pos += delta; this.goal += delta; }
+        @Override public void snap(float value) { this.goal = value; this.pos = value; this.vel = 0f; }
+
+        @Override
+        public boolean isAtRest(float positionEpsilon, float velocityEpsilon) {
+            return Math.abs(pos - goal) <= Math.max(0f, positionEpsilon)
+                    && Math.abs(vel) <= Math.max(0f, velocityEpsilon);
+        }
+
+        float stepTo(float target, float dt) {
+            this.goal = target;
+            return step(dt);
+        }
+
+        @Override
+        public float step(float dt) {
+            float g = goal;
+            float p = pos;
+            float v = vel;
+            if (p == g && v == 0f) return p;
+            StepCoeffs co = coeffs;
+            if (co == null || co.dt != dt) {
+                co = spec.coeffsFor(dt);
+                coeffs = co;
+            }
+            double o = (double) p - (double) g;
+            int mode = spec.mode;
+            if (mode == 0) {
+                pos = (float) (o * co.c0 + (double) v * co.c1 + (double) g);
+                vel = (float) ((double) v * co.c2 - o * co.c3);
+            } else if (mode == 1) {
+                double q = co.q;
+                pos = (float) ((o * co.c0 + (double) v * co.c1) * q + (double) g);
+                vel = (float) (((double) v * co.c2 - o * co.c3) * q);
+            } else {
+                double co2 = ((double) v - o * spec.r1) / spec.twoFc;
+                double co1 = co.c0 * (o - co2);
+                pos = (float) (co1 + co2 * co.c1 + (double) g);
+                vel = (float) (co1 * spec.r1 + co2 * co.c1 * spec.r2);
+            }
+            return pos;
+        }
     }
 
     private static float frameDelta(float deltaSeconds) {

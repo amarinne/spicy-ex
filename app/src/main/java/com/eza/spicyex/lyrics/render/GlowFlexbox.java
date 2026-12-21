@@ -26,6 +26,7 @@ public class GlowFlexbox extends FlexboxLayout {
     private boolean glowLayerEnabled = true;
     // Apple active-line drop shadow intensity (0 = off, the shared-path default).
     private float lineShadowAlpha;
+    private boolean lineShadowSuppressed;
     // Blur filters cached by quantized sigma; sigma animates every frame and BlurMaskFilter is
     // immutable, so allocating one per word per frame would churn. Shared with the selfGlow path
     // in SpicyAnimatedTextView; only touched from the UI thread. Bounded to 32 entries to cap
@@ -165,6 +166,13 @@ public class GlowFlexbox extends FlexboxLayout {
         float clamped = Math.max(0f, Math.min(1f, intensity));
         if (clamped == lineShadowAlpha) return;
         lineShadowAlpha = clamped;
+        invalidate();
+    }
+
+    /** Suppress dark drop shadow on light projected surfaces where dark ink would look smudged. */
+    public void setLineShadowSuppressed(boolean suppressed) {
+        if (lineShadowSuppressed == suppressed) return;
+        lineShadowSuppressed = suppressed;
         invalidate();
     }
 
@@ -484,7 +492,7 @@ public class GlowFlexbox extends FlexboxLayout {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         drawGlowLayer(canvas, this);
-        if (lineShadowAlpha > 0.02f) drawShadowLayer(canvas, this);
+        if (lineShadowAlpha > 0.02f && !lineShadowSuppressed) drawShadowLayer(canvas, this);
         super.dispatchDraw(canvas);
     }
 

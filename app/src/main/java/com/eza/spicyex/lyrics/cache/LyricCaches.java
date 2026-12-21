@@ -256,16 +256,25 @@ public final class LyricCaches {
 
     /** Combined logical-payload usage of the Sound artifact store, for the settings panel. */
     public static long soundStoreUsageBytes(Context context) {
-        return SpicyCacheStore.usageBytes(context, SpicyCacheStore.SOUND);
+        return CacheStoragePolicy.saturatingAdd(
+                CatalogStore.artifactBytes(context, ArtifactKind.SOUND),
+                SpicyCacheStore.usageBytes(context, SpicyCacheStore.SOUND));
     }
 
     /** Combined logical-payload usage of the Meaning artifact store, for the settings panel. */
     public static long meaningStoreUsageBytes(Context context) {
-        return SpicyCacheStore.usageBytes(context, SpicyCacheStore.MEANING);
+        return CacheStoragePolicy.saturatingAdd(
+                CatalogStore.artifactBytes(context, ArtifactKind.MEANING),
+                SpicyCacheStore.usageBytes(context, SpicyCacheStore.MEANING));
     }
 
     /** Combined logical-payload usage of the detection artifact store, for the settings panel. */
     public static long detectionStoreUsageBytes(Context context) {
-        return SpicyCacheStore.usageBytes(context, SpicyCacheStore.DETECTION);
+        long catalogBytes = CacheStoragePolicy.saturatingAdd(
+                CatalogStore.artifactBytes(context, ArtifactKind.DETECTION),
+                CatalogStore.artifactBytes(context, ArtifactKind.DETECTION_TEXT));
+        return CacheStoragePolicy.saturatingAdd(
+                catalogBytes,
+                SpicyCacheStore.usageBytes(context, SpicyCacheStore.DETECTION));
     }
 }

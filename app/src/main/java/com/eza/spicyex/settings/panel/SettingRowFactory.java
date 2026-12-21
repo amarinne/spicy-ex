@@ -75,17 +75,19 @@ public final class SettingRowFactory {
         style.applyRowLead(row, setting.key);
         GlossyToggle toggle = new GlossyToggle(style.context());
         toggle.setAccent(PanelStyle.COL_ACCENT);
-        toggle.setChecked(!unavailable && host.store().get(setting), false);
+        toggle.syncChecked(!unavailable && host.store().get(setting));
         toggle.setEnabled(!unavailable);
-        row.setEnabled(!unavailable);
         row.setAlpha(unavailable ? 0.48f : 1f);
-        if (!unavailable) {
-            toggle.setOnChangeListener(() -> {
-                host.writer().put(setting, toggle.isChecked());
-                host.onSettingChanged(setting);
-            });
-            row.setOnClickListener(v -> toggle.setChecked(!toggle.isChecked(), true));
-        }
+        toggle.setOnChangeListener(() -> {
+            if (!toggle.isEnabled()) return;
+            host.writer().put(setting, toggle.isChecked());
+            host.onSettingChanged(setting);
+        });
+        row.setOnClickListener(v -> {
+            if (!row.isEnabled() || !toggle.isEnabled()) return;
+            toggle.setChecked(!toggle.isChecked(), true);
+        });
+        row.setEnabled(!unavailable);
         row.addView(toggle);
     }
 
@@ -119,8 +121,11 @@ public final class SettingRowFactory {
         if (!unavailable) value.setTextColor(PanelStyle.COL_ACCENT);
         if (setting == Settings.PIP_SHAPE) addShapePreview(row, setting, value);
         row.addView(style.trailingChevron(), style.trailingParams());
+        row.setOnClickListener(v -> {
+            if (!row.isEnabled()) return;
+            host.openSelector(setting, values, value);
+        });
         row.setEnabled(!unavailable);
-        if (!unavailable) row.setOnClickListener(v -> host.openSelector(setting, values, value));
     }
 
     /** The chosen window shape, drawn: follows the value as it changes (the summary is rewritten
@@ -283,7 +288,7 @@ public final class SettingRowFactory {
             }
             GlossyToggle toggle = findToggle(row);
             if (toggle != null) {
-                toggle.setChecked(!unavailable && host.store().get((Settings.BooleanSetting) setting), false);
+                toggle.syncChecked(!unavailable && host.store().get((Settings.BooleanSetting) setting));
                 toggle.setEnabled(!unavailable);
             }
             row.setEnabled(!unavailable);

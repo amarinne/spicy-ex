@@ -505,7 +505,8 @@ public final class LyricsFrameRenderer {
     static boolean hasDegenerateWordTiming(AppliedLine line) {
         if (line == null || line.words == null || line.words.isEmpty()) return false;
         if (line.syntheticWords) return true;
-        return hasDegenerateWordTiming(line.words, LyricTimeline.fillEndMs(line) - line.startMs);
+        LyricsAnimationApplier.ensureTimingMetrics(line);
+        return line.cachedDegenerateWordTiming;
     }
 
     static boolean hasDegenerateWordTiming(List<SyllableSegment> words, long lineSpan) {

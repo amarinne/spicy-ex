@@ -399,12 +399,22 @@ final class PlaybackBridge {
     private static final String[] PAUSED_ACCESSOR_NAMES = {"isPaused", "paused"};
     /** PlayerState's "a track is playing" flag (true while paused too; paused is separate). */
     private static final String[] PLAYING_ACCESSOR_NAMES = {"isPlaying", "playing"};
-    private Class<?> playingAccessorOwner;
-    private Method[] playingAccessorCache;
     private static final Method[] NO_PAUSED_ACCESSORS = new Method[0];
+
+    /** Immutable safely-published pair so concurrent callers never observe a torn owner/methods pair. */
+    private static final class AccessorCacheEntry {
+        final Class<?> owner;
+        final Method[] methods;
+
+        AccessorCacheEntry(Class<?> owner, Method[] methods) {
+            this.owner = owner;
+            this.methods = methods;
+        }
+    }
+
     /** Resolved once per PlayerState class - see {@link #pausedAccessors}. */
-    private Class<?> pausedAccessorOwner;
-    private Method[] pausedAccessorCache;
+    private volatile AccessorCacheEntry pausedAccessorCache;
+    private volatile AccessorCacheEntry playingAccessorCache;
 
     /**
      * Spotify's own paused accessors, resolved reflectively but only once per PlayerState class.
@@ -419,22 +429,24 @@ final class PlaybackBridge {
      * too, so a build with neither spelling does not re-pay the miss every frame either.
      */
     private Method[] pausedAccessors(Class<?> stateClass) {
-        if (stateClass == pausedAccessorOwner && pausedAccessorCache != null) {
-            return pausedAccessorCache;
+        AccessorCacheEntry cached = pausedAccessorCache;
+        if (cached != null && cached.owner == stateClass) {
+            return cached.methods;
         }
-        pausedAccessorOwner = stateClass;
-        pausedAccessorCache = booleanAccessors(stateClass, PAUSED_ACCESSOR_NAMES);
-        return pausedAccessorCache;
+        Method[] resolved = booleanAccessors(stateClass, PAUSED_ACCESSOR_NAMES);
+        pausedAccessorCache = new AccessorCacheEntry(stateClass, resolved);
+        return resolved;
     }
 
     /** Same one-time resolution as {@link #pausedAccessors}, for the playing flag. */
     private Method[] playingAccessors(Class<?> stateClass) {
-        if (stateClass == playingAccessorOwner && playingAccessorCache != null) {
-            return playingAccessorCache;
+        AccessorCacheEntry cached = playingAccessorCache;
+        if (cached != null && cached.owner == stateClass) {
+            return cached.methods;
         }
-        playingAccessorOwner = stateClass;
-        playingAccessorCache = booleanAccessors(stateClass, PLAYING_ACCESSOR_NAMES);
-        return playingAccessorCache;
+        Method[] resolved = booleanAccessors(stateClass, PLAYING_ACCESSOR_NAMES);
+        playingAccessorCache = new AccessorCacheEntry(stateClass, resolved);
+        return resolved;
     }
 
     private static Method[] booleanAccessors(Class<?> stateClass, String[] names) {

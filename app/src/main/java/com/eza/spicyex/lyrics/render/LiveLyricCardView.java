@@ -44,6 +44,7 @@ public final class LiveLyricCardView extends LinearLayout {
     private final LyricsDocument oneRowDocument = new LyricsDocument();
 
     private LinearLayout rowHost;
+    private final ExitingHostTracker<View> exitingHosts = new ExitingHostTracker<>(this::removeExitingHost);
     private AppliedLine mountedSourceLine;
     private AppliedLine mountedLine;
     private LyricsSurfaceRowPlanner.RowPlan mountedRowPlan;
@@ -197,6 +198,7 @@ public final class LiveLyricCardView extends LinearLayout {
 
     public void clear() {
         attribution.bind(null);
+        exitingHosts.clearAll();
         rowHost.removeAllViews();
         stage.removeAllViews();
         styleBatcher.clearPendingWrites();
@@ -210,6 +212,20 @@ public final class LiveLyricCardView extends LinearLayout {
         mountedConfigKey = "";
         oneRowDocument.appliedLines.clear();
         invalidateForFrame();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        exitingHosts.clearAll();
+        super.onDetachedFromWindow();
+    }
+
+    private void removeExitingHost(View host) {
+        if (host == null) return;
+        host.animate().setListener(null);
+        host.animate().cancel();
+        styleBatcher.invalidateRecursive(host);
+        stage.removeView(host);
     }
 
     public boolean renderCreditOutro(LyricsDocument document, long positionMs) {
@@ -285,14 +301,22 @@ public final class LiveLyricCardView extends LinearLayout {
         LinearLayout nextHost = newRowHost(getContext());
         rowHost = nextHost;
         if (animateExit && transitionMode != LiveCardTransition.NONE && Motion.animationsEnabled()
-                && oldHost != null && oldHost.getChildCount() > 0 && oldHost.getParent() == stage) {
+                && isAttachedToWindow() && oldHost != null && oldHost.getChildCount() > 0
+                && oldHost.getParent() == stage) {
+            oldHost.animate().setListener(null);
             oldHost.animate().cancel();
+            exitingHosts.track(oldHost);
             android.view.ViewPropertyAnimator animator = oldHost.animate()
                     .alpha(0f)
                     .setDuration(Motion.dur(130))
-                    .withEndAction(() -> {
-                        styleBatcher.invalidateRecursive(oldHost);
-                        stage.removeView(oldHost);
+                    .setListener(new android.animation.AnimatorListenerAdapter() {
+                        @Override public void onAnimationEnd(android.animation.Animator animation) {
+                            exitingHosts.complete(oldHost);
+                        }
+
+                        @Override public void onAnimationCancel(android.animation.Animator animation) {
+                            exitingHosts.complete(oldHost);
+                        }
                     });
             if (transitionMode == LiveCardTransition.FADE_UP) animator.translationY(-dp(14));
             animator.start();
@@ -301,14 +325,48 @@ public final class LiveLyricCardView extends LinearLayout {
         }
         // A fast result can arrive while the prior line is still exiting behind an empty host.
         if (animateExit && transitionMode != LiveCardTransition.NONE && Motion.animationsEnabled()
-                && oldHost != null && oldHost.getChildCount() == 0) {
+                && isAttachedToWindow() && oldHost != null && oldHost.getChildCount() == 0) {
             stage.removeView(oldHost);
         } else {
+            exitingHosts.clearAll();
             stage.removeAllViews();
         }
         if (oldHost != null) styleBatcher.invalidateRecursive(oldHost);
         stage.addView(nextHost, rowHostLayoutParams(mountedOverflowMode));
         return nextHost;
+    }
+
+    /** Tracks animated exiting hosts so cancel, end, and detach always remove each host once. */
+    static final class ExitingHostTracker<T> {
+        interface Cleanup<T> {
+            void remove(T host);
+        }
+
+        private final List<T> active = new ArrayList<>();
+        private final Cleanup<T> cleanup;
+
+        ExitingHostTracker(Cleanup<T> cleanup) {
+            this.cleanup = cleanup;
+        }
+
+        void track(T host) {
+            if (host != null && !active.contains(host)) active.add(host);
+        }
+
+        void complete(T host) {
+            if (host != null && active.remove(host)) cleanup.remove(host);
+        }
+
+        void clearAll() {
+            if (active.isEmpty()) return;
+            List<T> snapshot = new ArrayList<>(active);
+            active.clear();
+            for (T host : snapshot) cleanup.remove(host);
+        }
+
+        int size() {
+            return active.size();
+        }
     }
 
     private LinearLayout newRowHost(Context context) {
@@ -595,7 +653,7 @@ public final class LiveLyricCardView extends LinearLayout {
     }
 
     /** Single rounded shimmer bar matching LyricsSkeletonView for the compact live card. */
-    private static final class LoadingShimmerBarView extends View {
+    static final class LoadingShimmerBarView extends View {
         private final android.graphics.Paint barPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Paint shimmerPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.RectF rect = new android.graphics.RectF();
@@ -641,9 +699,19 @@ public final class LiveLyricCardView extends LinearLayout {
             }
         }
 
-        @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            if (!Motion.animationsEnabled()) return;
+        static boolean shouldAnimateShimmer(boolean attached, int windowVisibility,
+                                            boolean shown, boolean animationsEnabled) {
+            return attached && windowVisibility == VISIBLE && shown && animationsEnabled;
+        }
+
+        private void updateAnimationState() {
+            boolean shouldRun = shouldAnimateShimmer(
+                    isAttachedToWindow(), getWindowVisibility(), isShown(),
+                    Motion.animationsEnabled());
+            if (!shouldRun) {
+                if (animator != null && animator.isStarted()) animator.cancel();
+                return;
+            }
             if (animator == null) {
                 animator = android.animation.ValueAnimator.ofFloat(0f, 1f);
                 animator.setDuration(1150L);
@@ -657,9 +725,24 @@ public final class LiveLyricCardView extends LinearLayout {
             if (!animator.isStarted()) animator.start();
         }
 
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            updateAnimationState();
+        }
+
         @Override protected void onDetachedFromWindow() {
             if (animator != null) animator.cancel();
             super.onDetachedFromWindow();
+        }
+
+        @Override protected void onVisibilityChanged(View changedView, int visibility) {
+            super.onVisibilityChanged(changedView, visibility);
+            updateAnimationState();
+        }
+
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            updateAnimationState();
         }
     }
 }

@@ -36,6 +36,7 @@ public final class MandarinReadings {
         }
     };
 
+    private static volatile MandarinReader.PackSource packSource = SOURCE;
     private static volatile MandarinReader reader;
     private static volatile String failure;
     private static volatile CountDownLatch ready;
@@ -101,28 +102,58 @@ public final class MandarinReadings {
         return current == null ? null : current.read(text);
     }
 
+    /** Clears cached state so a freshly installed pack or retry after transient error can load. */
+    static void reset() {
+        synchronized (LOCK) {
+            reader = null;
+            failure = null;
+            started = false;
+            CountDownLatch previous = ready;
+            ready = null;
+            if (previous != null) previous.countDown();
+        }
+    }
+
+    /** Test seam for injecting transient load failures without modifying classpath resources. */
+    static void setPackSourceForTest(MandarinReader.PackSource custom) {
+        packSource = custom == null ? SOURCE : custom;
+        reset();
+    }
+
     private static void ensureStarted() {
         // Without the data a load can only fail. Wait for the pack so the first load succeeds.
-        if (started || !available()) return;
+        if (started || (packSource == SOURCE && !available())) return;
         synchronized (LOCK) {
-            if (started) return;
+            if (started || reader != null) return;
             started = true;
-            ready = new CountDownLatch(1);
-            Thread loader = new Thread(MandarinReadings::load, "spicy-mandarin-reader");
+            CountDownLatch latch = new CountDownLatch(1);
+            ready = latch;
+            MandarinReader.PackSource currentSource = packSource;
+            Thread loader = new Thread(() -> load(latch, currentSource), "spicy-mandarin-reader");
             loader.setDaemon(true);
             loader.start();
         }
     }
 
-    private static void load() {
+    private static void load(CountDownLatch latch, MandarinReader.PackSource currentSource) {
         try {
-            reader = MandarinReader.load(SOURCE);
+            MandarinReader loaded = MandarinReader.load(currentSource);
+            synchronized (LOCK) {
+                if (ready == latch) {
+                    reader = loaded;
+                    failure = null;
+                }
+            }
         } catch (Throwable error) {
-            failure = error.toString();
+            synchronized (LOCK) {
+                if (ready == latch) {
+                    failure = error.toString();
+                    started = false;
+                }
+            }
             XpLog.log(TAG + " Mandarin reader unavailable: " + error, error);
         } finally {
-            CountDownLatch latch = ready;
-            if (latch != null) latch.countDown();
+            latch.countDown();
         }
     }
 

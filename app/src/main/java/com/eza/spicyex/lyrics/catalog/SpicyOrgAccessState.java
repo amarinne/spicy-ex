@@ -23,6 +23,59 @@ public final class SpicyOrgAccessState {
         }
     }
 
+    /** Atomic view of org key epoch, termination, and access revision. */
+    public static final class Snapshot {
+        public final long keyEpoch;
+        public final boolean terminated;
+        public final long revision;
+        public final boolean canAcquire;
+
+        Snapshot(long keyEpoch, boolean terminated, long revision, boolean canAcquire) {
+            this.keyEpoch = keyEpoch;
+            this.terminated = terminated;
+            this.revision = revision;
+            this.canAcquire = canAcquire;
+        }
+    }
+
+    /** Result of validating an org response under {@code SpicyOrgKeyStore.class}. */
+    public static final class Acceptance {
+        static final Acceptance REJECTED = new Acceptance(false, 0L, 0L);
+
+        public final boolean accepted;
+        public final long keyEpoch;
+        public final long revision;
+
+        Acceptance(boolean accepted, long keyEpoch, long revision) {
+            this.accepted = accepted;
+            this.keyEpoch = keyEpoch;
+            this.revision = revision;
+        }
+    }
+
+    public static Snapshot snapshot(Context context) {
+        synchronized (SpicyOrgKeyStore.class) {
+            if (context == null) return new Snapshot(0L, false, 0L, false);
+            SharedPreferences state = state(context);
+            long epoch = SpicyOrgKeyStore.epoch(context);
+            boolean terminated = state.getBoolean("terminated", false);
+            long revision = state.getLong("revision", 0L);
+            boolean canAcquire = !(terminated && state.getLong("terminated_epoch", -1L) == epoch);
+            return new Snapshot(epoch, terminated, revision, canAcquire);
+        }
+    }
+
+    /** True while {@code keyEpoch} and {@code revision} remain active and non-terminated. */
+    public static boolean matchesActiveAccess(Context context, long keyEpoch, long revision) {
+        synchronized (SpicyOrgKeyStore.class) {
+            if (context == null) return false;
+            SharedPreferences state = state(context);
+            return SpicyOrgKeyStore.epoch(context) == keyEpoch
+                    && state.getLong("revision", 0L) == revision
+                    && !state.getBoolean("terminated", false);
+        }
+    }
+
     public static boolean isTerminated(Context context) {
         synchronized (SpicyOrgKeyStore.class) {
             return context != null && state(context).getBoolean("terminated", false);
@@ -67,20 +120,35 @@ public final class SpicyOrgAccessState {
 
     /** Call only after the matching successful response and its lyrics pass validation. */
     public static boolean acceptValidatedResponse(Context context, RequestTicket ticket) {
+        return acceptValidatedResponseWithState(context, ticket).accepted;
+    }
+
+    /**
+     * Validates {@code ticket}, restores access if needed, releases the lock before invoking
+     * listeners, and returns the post-acceptance epoch/revision pair for commit-time checks.
+     */
+    public static Acceptance acceptValidatedResponseWithState(Context context, RequestTicket ticket) {
         boolean restored = false;
+        long acceptedEpoch;
+        long acceptedRevision;
         synchronized (SpicyOrgKeyStore.class) {
-            if (!current(context, ticket)) return false;
+            if (!current(context, ticket)) return Acceptance.REJECTED;
             SharedPreferences state = state(context);
+            acceptedEpoch = ticket.keyEpoch;
+            acceptedRevision = ticket.revision;
             if (state.getBoolean("terminated", false)) {
                 if (!ticket.recovery
-                        && state.getLong("terminated_epoch", -1L) == ticket.keyEpoch) return false;
+                        && state.getLong("terminated_epoch", -1L) == ticket.keyEpoch) {
+                    return Acceptance.REJECTED;
+                }
+                acceptedRevision = ticket.revision + 1L;
                 state.edit().putBoolean("terminated", false).remove("terminated_epoch")
-                        .putLong("revision", ticket.revision + 1L).commit();
+                        .putLong("revision", acceptedRevision).commit();
                 restored = true;
             }
         }
         if (restored) changed();
-        return true;
+        return new Acceptance(true, acceptedEpoch, acceptedRevision);
     }
 
     /** Listeners must post work to their owner thread and read the latest state when it runs. */

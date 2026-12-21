@@ -92,7 +92,9 @@ public final class AiRequestLiveState {
         String runId = "";
         Attempt current = AttemptEmpty.VALUE;
         Attempt previousFailure = AttemptEmpty.VALUE;
+        String previousFailureDigest = "";
         Attempt lastSettled = AttemptEmpty.VALUE;
+        String lastSettledDigest = "";
     }
 
     private static final class AttemptEmpty {
@@ -107,7 +109,10 @@ public final class AiRequestLiveState {
     public static synchronized void begin(LayerKind layer, String canonicalDigest, String runId) {
         if (layer == null) return;
         Entry entry = entry(layer);
-        if (entry.current.isFailure()) entry.previousFailure = entry.current;
+        if (entry.current.isFailure()) {
+            entry.previousFailure = entry.current;
+            entry.previousFailureDigest = entry.canonicalDigest;
+        }
         entry.canonicalDigest = nz(canonicalDigest);
         entry.runId = nz(runId);
         entry.current = new Attempt(Phase.PREPARING, "", "", "", 0, "");
@@ -183,30 +188,44 @@ public final class AiRequestLiveState {
         Entry entry = matching(layer, canonicalDigest, runId);
         if (entry == null) return;
         entry.current = entry.current.settled(Phase.FAILED, token, httpStatus, detail);
-        if (entry.current.hasPayload()) entry.lastSettled = entry.current;
+        if (entry.current.hasPayload()) {
+            entry.lastSettled = entry.current;
+            entry.lastSettledDigest = entry.canonicalDigest;
+        }
     }
 
     public static synchronized void complete(LayerKind layer, String canonicalDigest, String runId) {
         Entry entry = matching(layer, canonicalDigest, runId);
         if (entry == null || entry.current.isFailure()) return;
         entry.current = entry.current.settled(Phase.COMPLETE, "", 0, "");
-        if (entry.current.hasPayload()) entry.lastSettled = entry.current;
+        if (entry.current.hasPayload()) {
+            entry.lastSettled = entry.current;
+            entry.lastSettledDigest = entry.canonicalDigest;
+        }
     }
 
     public static synchronized void cancel(LayerKind layer, String canonicalDigest, String runId) {
         Entry entry = matching(layer, canonicalDigest, runId);
         if (entry == null) return;
         entry.current = entry.current.settled(Phase.CANCELLED, "", 0, "");
-        if (entry.current.hasPayload()) entry.lastSettled = entry.current;
+        if (entry.current.hasPayload()) {
+            entry.lastSettled = entry.current;
+            entry.lastSettledDigest = entry.canonicalDigest;
+        }
     }
 
     public static synchronized Snapshot snapshot(LayerKind layer, String canonicalDigest) {
         if (layer == null) return Snapshot.EMPTY;
         Entry entry = ENTRIES.get(layer);
-        if (entry == null || !nz(canonicalDigest).equals(entry.canonicalDigest)) {
+        String digest = nz(canonicalDigest);
+        if (entry == null || !digest.equals(entry.canonicalDigest)) {
             return Snapshot.EMPTY;
         }
-        return new Snapshot(entry.current, entry.previousFailure, entry.lastSettled);
+        Attempt previousFailure = digest.equals(entry.previousFailureDigest)
+                ? entry.previousFailure : AttemptEmpty.VALUE;
+        Attempt lastSettled = digest.equals(entry.lastSettledDigest)
+                ? entry.lastSettled : AttemptEmpty.VALUE;
+        return new Snapshot(entry.current, previousFailure, lastSettled);
     }
 
     /** Digest-independent recent state for an explicit user-triggered diagnostic report. */

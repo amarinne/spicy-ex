@@ -508,4 +508,61 @@ public class AiGeminiProviderTest {
                 + ",\"outputTokenLimit\":" + outputLimit
                 + ",\"supportedGenerationMethods\":[\"" + method + "\"]}";
     }
+
+    @Test
+    public void thoughtsTokenCountIsIncludedInOutputUsage() {
+        String body = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"1. hello\"}]},"
+                + "\"finishReason\":\"STOP\"}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":30,"
+                + "\"thoughtsTokenCount\":450}}";
+        AiProviderResult result = provider(new StubTransport(ok(body)))
+                .generateChunk(request(), config(), null);
+        assertTrue(result.ok);
+        assertEquals(Integer.valueOf(12), result.usage.input);
+        assertEquals(Integer.valueOf(480), result.usage.output);
+
+        String thoughtsOnly = "{\"candidates\":[{\"content\":{\"parts\":[]},"
+                + "\"finishReason\":\"MAX_TOKENS\"}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":0,"
+                + "\"thoughtsTokenCount\":400}}";
+        AiProviderResult truncated = provider(new StubTransport(ok(thoughtsOnly)))
+                .generateChunk(request(), config(), null);
+        assertTrue(truncated.ok);
+        assertEquals(Integer.valueOf(400), truncated.usage.output);
+    }
+
+    @Test
+    public void discoveryUrlEncodesNextPageToken() {
+        StubTransport transport = new StubTransport(
+                ok("{\"models\":["
+                        + model("models/gemini-a", 1_000, 100, "generateContent")
+                        + "],\"nextPageToken\":\"abc+def/ghi=1&x=2\"}"),
+                ok("{\"models\":["
+                        + model("models/gemini-b", 1_000, 100, "generateContent") + "]}"));
+
+        AiModelListResult result = provider(transport).listModels(null);
+
+        assertTrue(result.ok);
+        assertEquals(2, result.models.size());
+        assertTrue("pageToken must be URL-encoded: " + transport.urls.get(1),
+                transport.urls.get(1).contains("pageToken=abc%2Bdef%2Fghi%3D1%26x%3D2"));
+    }
+
+    @Test
+    public void invalidModelNamesAreRejectedBeforeTransport() {
+        for (String badModel : new String[]{"gemini#frag", "../other", "gemini?alt=json",
+                "gemini /bad", "gemini\nline", ".."}) {
+            StubTransport transport = new StubTransport();
+            AiProviderConfig badConfig = new AiProviderConfig(LayerKind.MEANING, null, "1",
+                    new AiModelDescriptor(badModel, "1", 32_768, 8_192,
+                            Collections.singletonList("generateContent")),
+                    "en", AiContract.PROMPT_VERSION, false).forCall(false, 4_096);
+
+            AiProviderResult result = provider(transport).generateChunk(request(), badConfig, null);
+
+            assertFalse("bad model must fail: " + badModel, result.ok);
+            assertEquals(AiProviderFailure.Kind.MODEL_UNAVAILABLE, result.failure.kind);
+            assertTrue("bad model must not call transport: " + badModel, transport.urls.isEmpty());
+        }
+    }
 }

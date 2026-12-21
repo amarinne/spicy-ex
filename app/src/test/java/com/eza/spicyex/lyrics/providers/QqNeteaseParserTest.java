@@ -160,4 +160,35 @@ public class QqNeteaseParserTest {
         assertTrue(doc.lines.isEmpty());
         assertTrue(InstrumentalTracks.isInstrumental(TRACK));
     }
+
+    @Test
+    public void neteaseYrcPreservesLiteralParenthesesInWordText() {
+        String body = "{\"yrc\":{\"lyric\":"
+                + "\"[12000,3000](12000,500,0)Hello (12500,500,0)(yeah)\\n"
+                + "[16000,3000](16000,1000,0)hello (world) (17000,1000,0)now\"}}";
+
+        LyricsDocument doc = parser().parseNeteaseWordLyrics(null, TRACK, body);
+
+        assertNotNull(doc);
+        assertEquals(2, doc.lines.size());
+        assertEquals("Hello (yeah)", doc.lines.get(0).text);
+        assertEquals(2, doc.lines.get(0).syllables.size());
+        assertEquals("Hello", doc.lines.get(0).syllables.get(0).text);
+        assertEquals("(yeah)", doc.lines.get(0).syllables.get(1).text);
+        assertEquals(12500L, doc.lines.get(0).syllables.get(1).startMs);
+        assertEquals("hello (world) now", doc.lines.get(1).text);
+        assertEquals(2, doc.lines.get(1).syllables.size());
+        assertEquals("hello (world)", doc.lines.get(1).syllables.get(0).text);
+    }
+
+    @Test
+    public void neteaseLrcHandlesJsonNullNolyricWithoutUnsupportedOperationException() {
+        String body = "{\"code\":200,\"nolyric\":null,\"lrc\":{}}";
+        try {
+            parser().parseNeteaseLyrics(null, TRACK, body);
+            assertTrue("expected IllegalStateException", false);
+        } catch (IllegalStateException expected) {
+            // Expected invalid/empty NetEase payload failure, never UnsupportedOperationException.
+        }
+    }
 }

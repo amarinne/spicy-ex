@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.Display;
+import com.eza.spicyex.lyrics.render.LyricsInk;
 import com.eza.spicyex.xposed.platform.XpHooks;
 import com.eza.spicyex.xposed.platform.XpLog;
 import java.lang.ref.WeakReference;
@@ -36,7 +37,7 @@ public final class AndroidAutoPrototype {
     private static final AutoPrototypePolicy.PlaybackHold playbackHold = new AutoPrototypePolicy.PlaybackHold();
     private static volatile Bundle state;
     private static volatile boolean enabled;
-    private static volatile WeakReference<Object> mediaModel = new WeakReference<>(null);
+    private static final AutoMediaModels mediaModels = new AutoMediaModels();
     private static volatile Bundle hostStatus = new Bundle();
     private static AndroidAutoResolver.Results symbols = new AndroidAutoResolver.Results();
     private static final AutoHookInstallation installation = new AutoHookInstallation();
@@ -55,7 +56,13 @@ public final class AndroidAutoPrototype {
     private static final List<WeakReference<Object>> weatherOwners =
             new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile long installCompletedAtMs, firstWeatherCallAtMs, firstWeatherDispatchAtMs;
-    private static volatile Object weatherFactory, playerFactory, fullFactory, update, lyricSlot, lyricTextSlot, emptySlot, unit;
+    private static volatile Object weatherFactory, playerFactory, playerMetaFactory, fullFactory, update, lyricSlot, lyricTextSlot, lyricMetadataSlot, emptySlot, unit;
+    private static volatile LyricsInk weatherInk, compactInk, fullInk;
+    private static volatile AutoCompactPlacement.SlotMode compactOwnedMode = AutoCompactPlacement.SlotMode.NONE;
+    private static volatile float compactCardWidthDp, compactCardHeightDp;
+    private static volatile int compactCardIdentity, connectionGeneration;
+    private static volatile boolean dashboardCardsObserved, weatherCardSeenInList;
+    private static volatile long connectionWeatherDispatched, connectionOtherCardDispatched;
     private static Object weatherSizeObserver, weatherObserverCheck;
     private static AutoWeatherSizeObserver weatherObserverAttachment;
     private static long weatherSizeErrors;
@@ -133,18 +140,22 @@ public final class AndroidAutoPrototype {
             unit = invoke.invoke(symbols.androidViewNoOp, new Object[]{null});
             weatherFactory = factory(function, "weather");
             playerFactory = factory(function, "player");
+            playerMetaFactory = factory(function, AutoSurfaceFit.TARGET_PLAYER_META);
             fullFactory = factory(function, "player-full");
             update = callback(function, args -> {
+                AutoLyricsView view = (AutoLyricsView) args[0];
+                applySurfaceInkAndGeometry(view);
                 Bundle s = state;
-                if (wantsLyrics()) ((AutoLyricsView) args[0]).update(s);
+                if (wantsLyrics()) view.update(s);
                 return unit;
             });
-            XpHooks.hookBefore(symbols.mediaComposeEntry, "auto:media-owner", p -> {
-                rememberScope(p.args[p.args.length - 4]);
+            XpHooks.hook(symbols.mediaComposeEntry, "auto:media-owner", p -> {
+                Object scope = rememberScope(p.args[p.args.length - 4]);
                 mediaCalls++;
-                Class<?> type = symbols.mediaModelDump.getDeclaringClass();
-                for (Object arg : p.args) if (type.isInstance(arg)) mediaModel = new WeakReference<>(arg);
-            });
+                Object model = findMediaModel(p.args);
+                boolean selected = p.args.length > 5 && p.args[5] != null;
+                mediaModels.onComposeEnter(model, selected, scope);
+            }, p -> mediaModels.onComposeExit());
         });
         if (sharedCoreInstalled) {
             // On warm starts, sharedCoreInstalled and weatherFactory are already live right here,
@@ -157,9 +168,15 @@ public final class AndroidAutoPrototype {
                         rememberScope(p.args[6]);
                     });
                     XpHooks.hookAfter(symbols.dashboardCardsRead, "auto:navigation-suggestions", p -> {
-                        if (!enabled
-                                || !(p.getResult() instanceof List)) return;
+                        if (!(p.getResult() instanceof List)) return;
                         List<?> original = (List<?>) p.getResult();
+                        // The reader is a shared List getter; only dashboard card lists say whether weather is shown.
+                        if (symbols.weatherCard != null && symbols.dashboardCardPayloadField != null
+                                && AutoDashboardCards.isCardList(original, symbols.dashboardCardPayloadField.getType())) {
+                            dashboardCardsObserved = true;
+                            weatherCardSeenInList = original.contains(symbols.weatherCard);
+                        }
+                        if (!enabled) return;
                         List<?> filtered = AutoDashboardCards.withoutSuggestion(original, symbols.navigationSuggestionCard);
                         if (filtered != original) { navigationSuppressed++; p.setResult(filtered); }
                     });
@@ -192,12 +209,13 @@ public final class AndroidAutoPrototype {
                                 isSpotifySelected(), AutoDisplaySettings.extraLine(state))) {
                             // The extra line takes the whole media body. Replacing its parent
                             // removes the artwork and the native title/artist row together.
+                            refreshComposeInk(composer, true, "player-full");
+                            emit(fullFactory, symbols.fillContentModifier.invoke(null,
+                                    p.args[1] == null ? symbols.emptyModifier : p.args[1], 1.0f), composer);
                             songInfoSuppressed++;
                             contentCalls++;
                             Integer replaced = fullMetadataReplaced.get();
                             fullMetadataReplaced.set(replaced == null ? 1 : replaced + 1);
-                            emit(fullFactory, symbols.fillContentModifier.invoke(null,
-                                    p.args[1] == null ? symbols.emptyModifier : p.args[1], 1.0f), composer);
                             p.setResult(null);
                             return;
                         }
@@ -240,16 +258,18 @@ public final class AndroidAutoPrototype {
                     if (symbols.mediaBadgeContent != null && symbols.mediaBadgeListRead != null && symbols.mediaBadgeTextScope != null) {
                         XpHooks.hook(symbols.mediaBadgeContent, "auto:badge-scope", p -> {
                             if (!symbols.mediaBadgeTextScope.isInstance(p.args[0])) return;
-                            rememberScope(p.args[1]);
+                            Object scope = rememberScope(p.args[1]);
+                            if (!mediaModels.isCardSpotify(scope, null, AndroidAutoPrototype::isSpotifyModel)) return;
                             Integer depth = badgeDepth.get();
                             badgeDepth.set(depth == null ? 1 : depth + 1);
                         }, p -> {
                             if (!symbols.mediaBadgeTextScope.isInstance(p.args[0])) return;
                             Integer depth = badgeDepth.get();
-                            if (depth == null || depth <= 1) badgeDepth.remove(); else badgeDepth.set(depth - 1);
+                            if (depth == null) return;
+                            if (depth <= 1) badgeDepth.remove(); else badgeDepth.set(depth - 1);
                         });
                         XpHooks.hookAfter(symbols.mediaBadgeListRead, "auto:explicit-badge", p -> {
-                            if (!compactInstalled || badgeDepth.get() == null || !AutoPrototypePolicy.suppressCompactBadge(surfaceReady("player"), isSpotifySelected(), weatherVisible()) || !(p.getResult() instanceof List)) return;
+                            if (!compactInstalled || badgeDepth.get() == null || !AutoPrototypePolicy.suppressCompactBadge(surfaceReady("player"), isSpotifySelected(), weatherVisible(), isArtworkSlotOwned()) || !(p.getResult() instanceof List)) return;
                             List<?> original = (List<?>) p.getResult();
                             List<?> filtered = AutoMetadataBadges.withoutExplicit(original, explicitBadgeId);
                             if (filtered != original) { badgesSuppressed++; p.setResult(filtered); }
@@ -260,7 +280,7 @@ public final class AndroidAutoPrototype {
                     // metadata badge producer is the stable source of the same transient list.
                     if (symbols.explicitBadgeProducer == null) throw new IllegalStateException("compact-badge unresolved");
                     XpHooks.hookAfter(symbols.explicitBadgeProducer, "auto:explicit-badge-producer", p -> {
-                        if (!compactInstalled || !AutoPrototypePolicy.suppressCompactBadge(surfaceReady("player"), isSpotifySelected(), weatherVisible()) || !(p.getResult() instanceof List)) return;
+                        if (!compactInstalled || !AutoPrototypePolicy.suppressCompactBadge(surfaceReady("player"), isSpotifySelected(), weatherVisible(), isArtworkSlotOwned()) || !(p.getResult() instanceof List)) return;
                         List<?> original = (List<?>) p.getResult();
                         List<?> filtered = AutoMetadataBadges.withoutExplicit(original, explicitBadgeId);
                         if (filtered != original) { badgesSuppressed++; p.setResult(filtered); }
@@ -274,6 +294,7 @@ public final class AndroidAutoPrototype {
                         rememberScope(composer);
                         if (!fullInstalled || !fullReady() || !isSpotifySelected()) return;
                         artSuppressed++; contentCalls++;
+                        refreshComposeInk(composer, true, "player-full");
                         emit(fullFactory, symbols.fillContentModifier.invoke(null, symbols.emptyModifier, 1.0f), composer);
                         p.setResult(null);
                     });
@@ -281,9 +302,10 @@ public final class AndroidAutoPrototype {
                 installStage("compact-thumbnail", () -> {
                     if (symbols.mediaThumbnail == null) throw new IllegalStateException("compact-thumbnail unresolved");
                     XpHooks.hookBefore(symbols.mediaThumbnail, "auto:compact-thumbnail", p -> {
-                        rememberScope(p.args[3]);
+                        Object scope = rememberScope(p.args[3]);
+                        boolean cardSpotify = mediaModels.isCardSpotify(scope, null, AndroidAutoPrototype::isSpotifyModel);
                         if (!compactInstalled || !AutoPrototypePolicy.suppressCompactThumbnail(
-                                surfaceReady("player"), isSpotifySelected(), weatherVisible())) return;
+                                surfaceReady("player"), cardSpotify, weatherVisible(), isArtworkSlotOwned())) return;
                         // Low-height cards keep a separate 32dp thumbnail beside native metadata.
                         thumbnailsSuppressed++;
                         p.setResult(null);
@@ -292,7 +314,10 @@ public final class AndroidAutoPrototype {
                 compactInstalled = installStage("compact-slot", () -> {
                     boolean hasHorizontalAlignment = symbols.mediaContentSlot != null
                             && AndroidAutoResolver.mediaContentSlotHasHorizontalAlignment(symbols.mediaContentSlot.getParameterCount());
+                    int textContainerParams = symbols.mediaTextContainer != null
+                            ? symbols.mediaTextContainer.getParameterCount() : 0;
                     if (symbols.mediaContentSlot == null || symbols.mediaTextContainer == null
+                            || (textContainerParams != 15 && textContainerParams != 16)
                             || symbols.mediaWrapHeightModifier == null || symbols.fillContentModifier == null
                             || symbols.columnWeightModifier == null || symbols.zeroMediaPadding == null
                             || symbols.mediaTextAlignment == null || symbols.mediaArtwork == null
@@ -310,43 +335,100 @@ public final class AndroidAutoPrototype {
                         emit(playerFactory, symbols.columnWeightModifier.invoke(null, fill, 1.0f, true), args[1]);
                         return unit;
                     });
+                    lyricMetadataSlot = callback(slotType, args -> {
+                        // Replace only the bounded title/artist metadata region while preserving
+                        // outer album art, seekbar, and transport controls. With mediaWrapHeightModifier
+                        // bounded (unbounded=false), fillMaxSize(1f) keeps finite box constraints so
+                        // AndroidView never collapses to padding.
+                        refreshComposeInk(args[1], false, AutoSurfaceFit.TARGET_PLAYER_META);
+                        Object fill = symbols.fillContentModifier.invoke(null, symbols.emptyModifier, 1.0f);
+                        emit(playerMetaFactory, fill, args[1]);
+                        return unit;
+                    });
                     lyricSlot = callback(slotType, args -> {
                         // Reuse native metadata focus inside the bounded artwork space.
+                        refreshComposeInk(args[1], false, "player");
                         Object horizontalAlignment = compactHorizontalAlignment != null
                                 ? compactHorizontalAlignment : symbols.mediaHorizontalAlignment;
-                        symbols.mediaTextContainer.invoke(null, lyricTextSlot, emptySlot, compactInteraction, compactWidth,
-                                symbols.fillContentModifier.invoke(null, symbols.emptyModifier, 1.0f), true,
-                                symbols.zeroMediaPadding, null, horizontalAlignment, false, symbols.mediaTextAlignment, args[1],
-                                0, 0, AndroidAutoResolver.mediaTextContainerDefaultMask(horizontalAlignment));
+                        Object fill = symbols.fillContentModifier.invoke(null, symbols.emptyModifier, 1.0f);
+                        symbols.mediaTextContainer.invoke(null, AndroidAutoResolver.mediaTextContainerArgs(
+                                textContainerParams, lyricTextSlot, emptySlot, compactInteraction, compactWidth,
+                                fill, symbols.zeroMediaPadding, horizontalAlignment,
+                                symbols.mediaTextAlignment, args[1]));
                         return unit;
                     });
                     XpHooks.hook(symbols.mediaTextContainer, "auto:metadata-space", p -> {
                         if (p.args[0] == emptySlot && p.args[1] == emptySlot) p.setResult(null);
-                        if (p.args[0] == lyricTextSlot) compactFocusDepth.set(true);
+                        if (p.args[0] == lyricTextSlot || p.args[0] == lyricMetadataSlot) compactFocusDepth.set(true);
                     }, p -> {
-                        if (p.args[0] == lyricTextSlot) compactFocusDepth.remove();
+                        if (p.args[0] == lyricTextSlot || p.args[0] == lyricMetadataSlot) compactFocusDepth.remove();
                     });
                     XpHooks.hookBefore(symbols.mediaWrapHeightModifier, "auto:bounded-metadata-focus", p -> {
                         // Native text permits unlimited height. The lyric focus wrapper must
-                        // keep the artwork region's maximum height so column weight can fill it.
+                        // keep the parent region's maximum height so lyrics fill it cleanly.
                         if (compactFocusDepth.get() != null) p.args[2] = false;
                     });
                     XpHooks.hookBefore(symbols.mediaContentSlot, "auto:content-slot", p -> {
-                        rememberScope(p.args[composerIndex]);
-                        float width = (Float) p.args[5];
-                        if (width != compactWidth) surfaceReadiness.layoutChanged("player");
-                        compactWidth = width;
-                        if (compactInstalled && !surfaceReady("player") && nativeAlpha < 1f && isSpotifySelected()) {
-                            p.args[12] = nativeFadeModifier(p.args[12]);
-                            p.args[defaultMaskIndex] = ((Integer) p.args[defaultMaskIndex]) & ~4096;
+                        Object composer = p.args[composerIndex];
+                        Object scope = rememberScope(composer);
+                        // Multi-card Cielo pagers compose non-Spotify cards alongside Spotify; keep
+                        // their geometry, ownership, and native slots completely untouched.
+                        if (!mediaModels.isCardSpotify(scope, p.args[3], AndroidAutoPrototype::isSpotifyModel)) {
+                            return;
                         }
-                        if (!compactInstalled || !surfaceReady("player") || !isSpotifySelected() || weatherVisible()) return;
+                        float width = (Float) p.args[5];
+                        if (width != compactWidth) {
+                            surfaceReadiness.layoutChanged("player");
+                            surfaceReadiness.layoutChanged(AutoSurfaceFit.TARGET_PLAYER_META);
+                        }
+                        compactWidth = width;
+                        long cardSizeBits = (Long) p.args[4];
+                        float cardW = AutoCompactPlacement.widthDp(cardSizeBits);
+                        float cardH = AutoCompactPlacement.heightDp(cardSizeBits);
+                        compactCardWidthDp = cardW;
+                        compactCardHeightDp = cardH;
+                        compactCardIdentity = System.identityHashCode(p.args[3]);
+                        int defaultMask = (Integer) p.args[defaultMaskIndex];
+                        boolean flagZ2 = (defaultMask & 16384) != 0 || Boolean.TRUE.equals(p.args[14]);
+                        boolean flagZ3 = (defaultMask & 32768) == 0 && Boolean.TRUE.equals(p.args[15]);
+                        boolean hasNativeArt = p.args[2] != null;
+                        float wideThreshold = symbols.mediaContentSlot.getParameterCount() >= 24
+                                ? AutoCompactPlacement.WIDE_THRESHOLD_18_3_DP
+                                : AutoCompactPlacement.WIDE_THRESHOLD_PRE_18_3_DP;
+                        AutoCompactPlacement.SlotMode mode = AutoCompactPlacement.chooseSlotMode(
+                                hasNativeArt, cardW, cardH, wideThreshold, flagZ2, flagZ3);
+                        String target = mode == AutoCompactPlacement.SlotMode.METADATA_SLOT
+                                ? AutoSurfaceFit.TARGET_PLAYER_META : "player";
+                        if (!Float.isNaN(cardW) && !Float.isNaN(cardH) && cardW > 0f && cardH > 0f) {
+                            surfaceReadiness.geometryChanged(target, mode.name(), compactCardIdentity,
+                                    Math.round(cardW), Math.round(cardH), connectionGeneration);
+                        }
+                        boolean targetReady = surfaceReady(target);
+                        if (compactInstalled && !targetReady && mode == AutoCompactPlacement.SlotMode.ARTWORK_SLOT
+                                && nativeAlpha < 1f) {
+                            p.args[12] = nativeFadeModifier(p.args[12]);
+                            p.args[defaultMaskIndex] = defaultMask & ~4096;
+                        }
+                        if (!compactInstalled || !targetReady || weatherVisible()) {
+                            compactOwnedMode = AutoCompactPlacement.SlotMode.NONE;
+                            return;
+                        }
                         contentCalls++;
                         compactInteraction = p.args[3];
                         if (hasHorizontalAlignment) {
                             Object alignment = p.args[17];
                             compactHorizontalAlignment = alignment != null ? alignment : symbols.mediaHorizontalAlignment;
                         }
+                        if (mode == AutoCompactPlacement.SlotMode.METADATA_SLOT) {
+                            compactOwnedMode = AutoCompactPlacement.SlotMode.METADATA_SLOT;
+                            // Preserve slot 2 (album art), seekbar, and controls; replace only
+                            // the bounded metadata title/artist callbacks.
+                            p.args[0] = lyricMetadataSlot;
+                            p.args[1] = emptySlot;
+                            p.args[changed0Index] = ((Integer) p.args[changed0Index]) & ~0x3e;
+                            return;
+                        }
+                        compactOwnedMode = AutoCompactPlacement.SlotMode.ARTWORK_SLOT;
                         // Use the native weighted artwork space. The text-only branch is
                         // measured with unbounded height and collapses an AndroidView to padding.
                         p.args[0] = emptySlot;
@@ -359,18 +441,27 @@ public final class AndroidAutoPrototype {
                     if (symbols.mediaArtworkContent != null && symbols.mediaArtworkModifier != null && symbols.graphicsLayer != null
                             && symbols.floatStateConstructor != null && symbols.floatStateRead != null && symbols.floatStateWrite != null) {
                         backgroundOpacity = symbols.floatStateConstructor.newInstance(1f);
+                        if (symbols.mediaArtwork != null) {
+                            XpHooks.hook(symbols.mediaArtwork, "auto:background-owner", p -> {
+                                Object scope = rememberScope(p.args[5]);
+                                mediaModels.pushNestedOwner(mediaModels.bindChild(scope, null));
+                            }, p -> mediaModels.popNestedOwner());
+                        }
                         XpHooks.hook(symbols.mediaArtworkContent, "auto:background-content", p -> {
-                            backgroundDepth.set(0);
+                            Object scope = p.args.length > 1 && symbols.currentScope.getDeclaringClass().isInstance(p.args[1])
+                                    ? rememberScope(p.args[1]) : null;
+                            boolean cardSpotify = mediaModels.isCardSpotify(scope, null, AndroidAutoPrototype::isSpotifyModel);
+                            backgroundDepth.set(cardSpotify ? 0 : -1);
                         }, p -> backgroundDepth.remove());
                         XpHooks.hookBefore(symbols.mediaArtworkModifier, "auto:background-opacity", p -> {
                             Integer depth = backgroundDepth.get();
-                            if (depth == null) return;
+                            if (depth == null || depth < 0) return;
                             backgroundDepth.set(depth + 1);
                             if (depth != 0) return;
                             float alpha = (Float) symbols.floatStateRead.invoke(backgroundOpacity);
                             // Observe state even before takeover so unchanged native artwork
                             // recomposes when the module starts its fade.
-                            if (!compactInstalled || !isSpotifySelected() || weatherVisible()) alpha = 1f;
+                            if (!compactInstalled || !isSpotifySelected() || weatherVisible() || !isArtworkSlotOwned()) alpha = 1f;
                             else if (!surfaceReady("player")) alpha = nativeAlpha;
                             if (backgroundFadeSamples.length() < 200) backgroundFadeSamples += alpha + ",";
                             p.args[1] = symbols.graphicsLayer.invoke(null, AndroidAutoResolver.graphicsLayerArgs(
@@ -378,18 +469,23 @@ public final class AndroidAutoPrototype {
                             artSuppressed++;
                         });
                     } else XpHooks.hookBefore(symbols.mediaArtwork, "auto:background-art", p -> {
-                        rememberScope(p.args[5]);
-                        if (compactInstalled && surfaceReady("player") && isSpotifySelected() && !weatherVisible()) { artSuppressed++; p.setResult(null); }
+                        Object scope = rememberScope(p.args[5]);
+                        boolean cardSpotify = mediaModels.isCardSpotify(scope, null, AndroidAutoPrototype::isSpotifyModel);
+                        if (compactInstalled && surfaceReady("player") && cardSpotify && !weatherVisible() && isArtworkSlotOwned()) { artSuppressed++; p.setResult(null); }
                     });
                 });
             }
             installCompletedAtMs = android.os.SystemClock.elapsedRealtime();
             if (symbols.compositionSlots != null && sharedCoreInstalled
                     && "installed".equals(installation.error("weather-modern"))) {
-                weatherBootstrap = new AutoCompositionRecovery(symbols.compositionTables,
-                        symbols.compositionSlots, symbols.invalidateScope);
+                AutoCompositionRecovery bootstrap = new AutoCompositionRecovery(
+                        symbols.compositionTables, symbols.compositionSlots, symbols.invalidateScope);
                 // Owners observed before the bootstrap existed still deserve one refresh.
-                for (WeakReference<Object> ref : weatherOwners) weatherBootstrap.remember(ref.get());
+                // Populate before volatile publication, then re-drain in case UI added one in the gap.
+                for (WeakReference<Object> ref : weatherOwners) bootstrap.remember(ref.get());
+                weatherBootstrap = bootstrap;
+                for (WeakReference<Object> ref : weatherOwners) bootstrap.remember(ref.get());
+                weatherOwners.clear();
             }
             XpLog.log("[SpicyAuto] install complete after "
                     + (installCompletedAtMs - android.os.Process.getStartElapsedRealtime()) + "ms"
@@ -470,6 +566,13 @@ public final class AndroidAutoPrototype {
             if (resolved.dashboardDispatcher != null) XpHooks.hookBefore(resolved.dashboardDispatcher,
                     "auto:weather-dispatch", p -> {
                         weatherDispatchCalls++;
+                        if (resolved.dashboardCardPayloadField != null && resolved.weatherCard != null && p.args[0] != null) {
+                            try {
+                                Object card = resolved.dashboardCardPayloadField.get(p.args[0]);
+                                if (card == resolved.weatherCard) connectionWeatherDispatched++;
+                                else if (card != null) connectionOtherCardDispatched++;
+                            } catch (Throwable ignored) { }
+                        }
                         if (firstWeatherDispatchAtMs != 0) return;
                         firstWeatherDispatchAtMs = android.os.SystemClock.elapsedRealtime();
                         XpLog.log("[SpicyAuto] first weather dispatch after "
@@ -503,6 +606,7 @@ public final class AndroidAutoPrototype {
         if (composer == null) return;
         AutoCompositionRecovery bootstrap = weatherBootstrap;
         if (bootstrap != null) { bootstrap.remember(composer); return; }
+        weatherOwners.removeIf(ref -> ref.get() == null);
         for (WeakReference<Object> ref : weatherOwners) if (ref.get() == composer) return;
         if (weatherOwners.size() < 8) weatherOwners.add(new WeakReference<>(composer));
     }
@@ -561,6 +665,7 @@ public final class AndroidAutoPrototype {
                     if (nativeAlpha < 1f && isSpotifySelected()) p.args[0] = nativeFadeModifier(p.args[0]);
                     return;
                 }
+                refreshComposeInk(p.args[composerIndex], false, "weather");
                 emit(weatherFactory, p.args[0], p.args[composerIndex]);
                 if (legacy) legacyWeatherEmissions++; else modernWeatherEmissions++;
                 connectionWeatherEmissions++;
@@ -608,11 +713,36 @@ public final class AndroidAutoPrototype {
             AutoLyricsView view = new AutoLyricsView((Context) args[0]);
             view.setTag(target);
             view.setLayoutParams(new android.view.ViewGroup.LayoutParams(-1, -1));
+            applySurfaceInkAndGeometry(view);
             canvases.add(new WeakReference<>(view));
             Bundle s = state;
             if (s != null) view.update(s);
             return view;
         });
+    }
+    private static void refreshComposeInk(Object composer, boolean preferTemplate, String target) {
+        LyricsInk ink = AutoThemeReader.readInk(composer, preferTemplate, symbols);
+        if (ink == null) return;
+        if ("weather".equals(target)) weatherInk = ink;
+        else if ("player-full".equals(target)) fullInk = ink;
+        else compactInk = ink;
+    }
+    private static void applySurfaceInkAndGeometry(AutoLyricsView view) {
+        if (view == null) return;
+        Object tag = view.getTag();
+        LyricsInk ink = "weather".equals(tag) ? weatherInk
+                : "player-full".equals(tag) ? fullInk : compactInk;
+        if (ink != null) view.setThemeInk(ink);
+        if (AutoSurfaceFit.TARGET_PLAYER_META.equals(tag) && compactCardWidthDp > 0f) {
+            view.setCardWidthDp(compactCardWidthDp);
+        }
+    }
+    private static boolean isArtworkSlotOwned() {
+        return compactOwnedMode == AutoCompactPlacement.SlotMode.ARTWORK_SLOT;
+    }
+    private static boolean weatherCardAbsent() {
+        return AutoPrototypePolicy.weatherCardAbsent(connectionWeatherObserved > 0 || connectionWeatherDispatched > 0,
+                dashboardCardsObserved, weatherCardSeenInList, connectionOtherCardDispatched > 0);
     }
     private static void emit(Object factory, Object modifier, Object composer) throws Exception {
         symbols.androidViewEmitter.invoke(null, factory, modifier == null ? symbols.emptyModifier : modifier, update, composer, 0, 0);
@@ -635,10 +765,18 @@ public final class AndroidAutoPrototype {
     }
     /** A new car connection starts a fresh, bounded recovery chance. */
     private static void onConnection() {
+        connectionGeneration++;
         connectionWeatherEmissions = 0;
         connectionWeatherObserved = 0;
+        connectionWeatherDispatched = 0;
+        connectionOtherCardDispatched = 0;
+        dashboardCardsObserved = false;
+        weatherCardSeenInList = false;
+        compactOwnedMode = AutoCompactPlacement.SlotMode.NONE;
         observedWeatherScope = new WeakReference<>(null);
         weatherReadySinceMs = 0;
+        mediaModels.prune();
+        surfaceReadiness.connectionChanged(connectionGeneration);
         AutoCompositionRecovery bootstrap = weatherBootstrap;
         if (bootstrap != null) bootstrap.reset();
     }
@@ -685,8 +823,13 @@ public final class AndroidAutoPrototype {
                 s != null && s.getBoolean("stress"),
                 true);
     }
-    private static boolean isSpotifySelected() {
-        Object vm = mediaModel.get();
+    private static Object findMediaModel(Object[] args) {
+        if (args == null || symbols.mediaModelDump == null) return null;
+        Class<?> type = symbols.mediaModelDump.getDeclaringClass();
+        for (Object arg : args) if (type.isInstance(arg)) return arg;
+        return null;
+    }
+    private static boolean isSpotifyModel(Object vm) {
         if (vm == null) return false;
         try {
             for (Method getter : symbols.mediaModelGetters) {
@@ -696,6 +839,14 @@ public final class AndroidAutoPrototype {
             }
         } catch (ReflectiveOperationException ignored) { }
         return false;
+    }
+    private static boolean isSpotifyPlaybackActive() {
+        Bundle s = state;
+        return s != null && AutoPrototypePolicy.fresh(s.getLong("sampledAt"), android.os.SystemClock.elapsedRealtime())
+                && (s.getBoolean("playing") || s.getBoolean("stress"));
+    }
+    private static boolean isSpotifySelected() {
+        return mediaModels.isSpotifySelected(AndroidAutoPrototype::isSpotifyModel, isSpotifyPlaybackActive());
     }
     private static boolean fullPlayerVisible() {
         for (WeakReference<AutoLyricsView> ref : canvases) {
@@ -765,19 +916,24 @@ public final class AndroidAutoPrototype {
         nativeAlpha = artworkRelease.nativeAlpha(now);
         main.removeCallbacks(releaseFrame);
         if (artworkRelease.running()) main.postDelayed(releaseFrame, FRAME_INTERVAL_MS);
-        boolean active = ready(), weather = weatherVisible(), fullActive = fullReady(), playerActive = surfaceReady("player");
-        if (active && spotify && connectionWeatherEmissions == 0) {
+        boolean active = ready(), weather = weatherVisible(), fullActive = fullReady();
+        boolean playerActive = surfaceReady("player") || surfaceReady(AutoSurfaceFit.TARGET_PLAYER_META);
+        if (!active || !spotify || weather) {
+            compactOwnedMode = AutoCompactPlacement.SlotMode.NONE;
+        }
+        if (active && spotify && connectionWeatherEmissions == 0 && !weatherCardAbsent()) {
             if (weatherReadySinceMs == 0) weatherReadySinceMs = now;
         } else {
             weatherReadySinceMs = 0;
         }
-        boolean compactEntering = compactArtwork.update(playerActive, spotify, weather);
+        boolean compactEntering = compactArtwork.update(surfaceReady("player"), spotify, weather, isArtworkSlotOwned());
         boolean weatherReadyChanged = surfaceReadiness.changed("weather", AutoLyricsView.sampleKey(sample), active);
-        if (!playerActive) {
+        if (!surfaceReady("player") || !isArtworkSlotOwned()) {
             main.removeCallbacks(backgroundFrame); backgroundFadeStarted = 0;
-            backgroundAlpha = nativeAlpha; writeBackgroundOpacity();
+            backgroundAlpha = isArtworkSlotOwned() ? nativeAlpha : 1f; writeBackgroundOpacity();
         }
         int displaySettings = AutoDisplaySettings.signature(sample);
+        // compactEntering alone must not start the art fade: art would snap back at every lyric gap.
         if (weatherReadyChanged || playerActive != lastPlayerReady || displaySettings != lastDisplaySettings || fullActive != lastFullReady || active != lastReady || weather != lastWeather || spotify != lastSpotify || enabled != lastEnabled) {
             boolean immediate = sample != null && AutoLyricPresentation.immediateEntrance(
                     sample.getBoolean("hasSyncedLyrics"), sample.getLong("firstVocalStartMs", Long.MAX_VALUE),
@@ -804,7 +960,8 @@ public final class AndroidAutoPrototype {
         // after targeted recomposition has had its turn.
         AutoCompositionRecovery bootstrap = weatherBootstrap;
         if (bootstrap != null && AutoPrototypePolicy.shouldRecoverWeather(
-                active, spotify, connectionWeatherEmissions, observedWeatherScope.get() != null, weatherReadySinceMs, now)) {
+                active, spotify, connectionWeatherEmissions, observedWeatherScope.get() != null,
+                weatherReadySinceMs, now, weatherCardAbsent())) {
             long before = bootstrap.compositions;
             bootstrap.recover();
             if (bootstrap.compositions != before) XpLog.log("[SpicyAuto] weather bootstrap compositions="
@@ -891,6 +1048,14 @@ public final class AndroidAutoPrototype {
         status.putLong("thumbnailsSuppressed", thumbnailsSuppressed);
         status.putFloat("backgroundAlpha", backgroundAlpha); status.putLong("backgroundFades", backgroundFades);
         status.putString("backgroundFadeSamples", backgroundFadeSamples);
+        status.putBoolean("spotifySelected", spotify);
+        status.putInt("mediaModelCount", mediaModels.liveModelCount());
+        status.putString("compactMode", compactOwnedMode.name());
+        status.putString("compactCardSize", Math.round(compactCardWidthDp) + "x" + Math.round(compactCardHeightDp));
+        status.putBoolean("weatherCardAbsent", weatherCardAbsent());
+        status.putBoolean("themeCoolwalkResolved", symbols.coolwalkSchemeReader != null);
+        status.putBoolean("themeTemplateResolved", symbols.templateSchemeReader != null);
+        status.putString("themeInk", String.valueOf(fullInk != null ? fullInk : (compactInk != null ? compactInk : weatherInk)));
         status.putString("target", "none");
         ArrayList<String> surfaceMetrics = new ArrayList<>();
         int reportedSurfaces = 0;
@@ -901,14 +1066,21 @@ public final class AndroidAutoPrototype {
             surface.putString("surface", String.valueOf(view.getTag()));
             surface.putBoolean("attached", view.isAttachedToWindow());
             surface.putBoolean("hostVisible", visible(view));
+            surface.putString("display", view.getDisplay() == null ? "null"
+                    : view.getDisplay().getName() + ":" + view.getDisplay().getDisplayId() + ":" + view.getDisplay().getState());
             surface.putString("bounds", view.getWidth() + "x" + view.getHeight());
             surface.keySet(); surfaceMetrics.add(surface.toString());
-            if (!surfaceReady(String.valueOf(view.getTag())) || ("player-full".equals(view.getTag()) && (!fullReady() || !isSpotifySelected()))
-                    || ("player".equals(view.getTag()) && (!isSpotifySelected() || weatherVisible()))) {
+            String viewTag = String.valueOf(view.getTag());
+            boolean isCompactTag = "player".equals(viewTag) || AutoSurfaceFit.TARGET_PLAYER_META.equals(viewTag);
+            boolean wrongCompactSlot = ("player".equals(viewTag) && compactOwnedMode == AutoCompactPlacement.SlotMode.METADATA_SLOT)
+                    || (AutoSurfaceFit.TARGET_PLAYER_META.equals(viewTag) && compactOwnedMode == AutoCompactPlacement.SlotMode.ARTWORK_SLOT);
+            if (!surfaceReady(viewTag) || ("player-full".equals(viewTag) && (!fullReady() || !isSpotifySelected()))
+                    || (isCompactTag && (!isSpotifySelected() || weatherVisible() || wrongCompactSlot))) {
                 view.stop(); view.setVisibility(View.GONE); continue;
             }
             view.setVisibility(View.VISIBLE);
             if (!visible(view)) { view.stop(); continue; }
+            applySurfaceInkAndGeometry(view);
             view.setAlpha(artworkRelease.lyricAlpha(now));
             if (wantsLyrics()) view.update(state);
             else view.stop();

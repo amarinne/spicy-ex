@@ -1,11 +1,18 @@
 package com.eza.spicyex.lyrics.cache;
 
+import com.eza.spicyex.lyrics.catalog.ArtifactKind;
+import com.eza.spicyex.lyrics.catalog.CatalogStore;
 import com.eza.spicyex.settings.values.KoreanDisplayMode;
 import com.eza.spicyex.lyrics.language.RomanizationOptions;
+import com.eza.spicyex.testsupport.FakeAndroidContext;
 
 import org.junit.Test;
 
 import com.eza.spicyex.lyrics.session.LayerConfigIds;
+
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -115,6 +122,73 @@ public class LyricCachesTest {
 
         assertTrue(!rr.equals(vn));
         assertTrue(!rr.contains("target="));
+    }
+
+    @Test
+    public void storageUsageIncludesCatalogBackedSoundMeaningAndDetectionArtifacts() {
+        FakeAndroidContext context = new FakeAndroidContext();
+        Map<String, ArtifactKind> kinds = new HashMap<>();
+        Map<String, String> payloads = new HashMap<>();
+        CatalogStore.setArtifactStoreForTest(new CatalogStore.ArtifactStore() {
+            @Override public String get(String key) { return payloads.get(key); }
+            @Override public boolean put(String key, ArtifactKind kind, String digest, String payload) {
+                kinds.put(key, kind);
+                payloads.put(key, payload);
+                return true;
+            }
+            @Override public boolean delete(ArtifactKind kind) {
+                kinds.entrySet().removeIf(e -> {
+                    if (e.getValue() == kind) {
+                        payloads.remove(e.getKey());
+                        return true;
+                    }
+                    return false;
+                });
+                return true;
+            }
+            @Override public int count(ArtifactKind kind) {
+                int c = 0;
+                for (ArtifactKind k : kinds.values()) if (k == kind) c++;
+                return c;
+            }
+            @Override public long bytes(ArtifactKind kind) {
+                long total = 0L;
+                for (Map.Entry<String, ArtifactKind> entry : kinds.entrySet()) {
+                    if (entry.getValue() == kind) {
+                        total += payloads.get(entry.getKey()).getBytes(StandardCharsets.UTF_8).length;
+                    }
+                }
+                return total;
+            }
+        });
+        try {
+            String soundPayload = "{\"sound\":\"あいう\"}";
+            String meaningPayload = "{\"meaning\":\"hello world\"}";
+            String detectPayload = "{\"detect\":\"ja\"}";
+            String detectTextPayload = "{\"detectText\":\"ko\"}";
+
+            assertTrue(LyricCaches.putSoundArtifact(context,
+                    LyricCaches.soundArtifactKey("d1", "cfg"), soundPayload));
+            assertTrue(LyricCaches.putMeaningArtifact(context,
+                    LyricCaches.meaningArtifactKey("d1", "en"), meaningPayload));
+            assertTrue(LyricCaches.putDetectionArtifact(context,
+                    LyricCaches.detectionArtifactKey("d1", 1), detectPayload));
+            assertTrue(LyricCaches.putDetectionArtifact(context,
+                    LyricCaches.providerDetectionKey("hello"), detectTextPayload));
+
+            long soundBytes = soundPayload.getBytes(StandardCharsets.UTF_8).length;
+            long meaningBytes = meaningPayload.getBytes(StandardCharsets.UTF_8).length;
+            long detectBytes = detectPayload.getBytes(StandardCharsets.UTF_8).length
+                    + detectTextPayload.getBytes(StandardCharsets.UTF_8).length;
+
+            assertEquals(soundBytes, LyricCaches.soundStoreUsageBytes(context));
+            assertEquals(meaningBytes, LyricCaches.meaningStoreUsageBytes(context));
+            assertEquals(detectBytes, LyricCaches.detectionStoreUsageBytes(context));
+            assertEquals(soundBytes + meaningBytes + detectBytes,
+                    CacheStoragePolicy.localStoredTotal(context));
+        } finally {
+            CatalogStore.setArtifactStoreForTest(null);
+        }
     }
 
 }

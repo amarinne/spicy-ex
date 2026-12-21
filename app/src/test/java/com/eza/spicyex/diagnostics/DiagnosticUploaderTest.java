@@ -38,4 +38,41 @@ public class DiagnosticUploaderTest {
                 "\"retentionPolicy\":\"unknown\""), id));
     }
 
+    @Test
+    public void uploadersShareOneOkHttpClientInstance() {
+        DiagnosticUploader first = new DiagnosticUploader();
+        DiagnosticUploader second = new DiagnosticUploader();
+        org.junit.Assert.assertSame(first.client(), second.client());
+    }
+
+    @Test
+    public void uploadButtonGatePreventsDuplicateUploadsAndHonorsConsentOnFailure() {
+        DiagnosticReportingDialog.UploadButtonGate gate =
+                new DiagnosticReportingDialog.UploadButtonGate();
+        org.junit.Assert.assertFalse(gate.isUploadEnabled());
+        org.junit.Assert.assertFalse(gate.tryStartUpload());
+
+        org.junit.Assert.assertTrue(gate.onConsentChanged(true));
+        org.junit.Assert.assertTrue(gate.tryStartUpload());
+        org.junit.Assert.assertTrue(gate.isUploading());
+        org.junit.Assert.assertFalse(gate.isUploadEnabled());
+        org.junit.Assert.assertFalse("cannot start duplicate concurrent upload", gate.tryStartUpload());
+
+        // Toggling consent off and back on during upload must keep Upload disabled.
+        org.junit.Assert.assertFalse(gate.onConsentChanged(false));
+        org.junit.Assert.assertFalse(gate.onConsentChanged(true));
+        org.junit.Assert.assertFalse(gate.tryStartUpload());
+
+        // Upload failing while consent is off must keep Upload disabled.
+        org.junit.Assert.assertFalse(gate.onConsentChanged(false));
+        org.junit.Assert.assertFalse(gate.onUploadFinished());
+        org.junit.Assert.assertFalse(gate.isUploadEnabled());
+
+        // Re-accepting consent and failing re-enables for manual retry.
+        org.junit.Assert.assertTrue(gate.onConsentChanged(true));
+        org.junit.Assert.assertTrue(gate.tryStartUpload());
+        org.junit.Assert.assertTrue(gate.onUploadFinished());
+        org.junit.Assert.assertTrue(gate.isUploadEnabled());
+    }
+
 }

@@ -47,7 +47,7 @@ final class LyricsJumpToCurrentController {
     private boolean pointingUp;
     /** Whether the chip is currently showing the icon alone (vs the labelled pill). */
     private boolean iconCollapsed;
-    private boolean shown;
+    private final ShowTransitionState showState = new ShowTransitionState();
     private boolean editingForcedVisible;
     /** Latest real follow-state request, tracked even while the editor pins the preview visible. */
     private boolean requestedShown;
@@ -267,75 +267,180 @@ final class LyricsJumpToCurrentController {
     }
 
     private void applyShown(boolean show) {
-        boolean wasShown = shown;
-        if (show == wasShown) {
-            if (show && button.getVisibility() == View.VISIBLE && button.getAlpha() < 0.9f) {
-                button.setAlpha(0.92f);
-            }
-            return;
+        showState.apply(show, Motion.animationsEnabled(), showTarget);
+    }
+
+    private final ShowTarget showTarget = new ShowTarget() {
+        @Override public boolean isVisible() {
+            return button.getVisibility() == View.VISIBLE;
         }
 
-        shown = show;
+        @Override public float alpha() {
+            return button.getAlpha();
+        }
 
-        if (show) {
+        @Override public void snapAlpha(float alpha) {
+            button.setAlpha(alpha);
+        }
+
+        @Override public void prepareShow() {
             applyStyle(true);
             button.animate().setListener(null).cancel();
-            if (!Motion.animationsEnabled()) {
-                button.setVisibility(View.VISIBLE);
-                button.setAlpha(0.92f);
-                button.setScaleX(1f);
-                button.setScaleY(1f);
-                button.setTranslationY(0f);
-            } else if (button.getVisibility() != View.VISIBLE) {
-                button.setVisibility(View.VISIBLE);
+        }
 
-                button.setScaleX(0.8f);
-                button.setScaleY(0.8f);
-                button.setAlpha(0f);
-                button.setTranslationY(dp(MOTION_OFFSET_DP));
-                button.animate()
-                        .alpha(0.92f)
-                        .translationY(0f)
-                        .scaleX(1f).scaleY(1f)
-                        .setDuration(Motion.dur(300))
-                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
-                        .start();
-            } else {
-                button.animate().alpha(0.92f).scaleX(1f).scaleY(1f).translationY(0f)
-                        .setDuration(Motion.dur(180)).start();
-            }
-        } else {
+        @Override public void snapShown() {
+            button.setVisibility(View.VISIBLE);
+            button.setAlpha(0.92f);
+            button.setScaleX(1f);
+            button.setScaleY(1f);
+            button.setTranslationY(0f);
+        }
+
+        @Override public void animateEnter(Runnable onFinished) {
+            button.setVisibility(View.VISIBLE);
+            button.setScaleX(0.8f);
+            button.setScaleY(0.8f);
+            button.setAlpha(0f);
+            button.setTranslationY(dp(MOTION_OFFSET_DP));
+            button.animate()
+                    .alpha(0.92f)
+                    .translationY(0f)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(Motion.dur(300))
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
+                    .setListener(showFinishListener(onFinished))
+                    .start();
+        }
+
+        @Override public void animateResume(Runnable onFinished) {
+            button.animate()
+                    .alpha(0.92f).scaleX(1f).scaleY(1f).translationY(0f)
+                    .setDuration(Motion.dur(180))
+                    .setListener(showFinishListener(onFinished))
+                    .start();
+        }
+
+        @Override public void prepareHide() {
             button.removeCallbacks(collapse);
             cancelWidthAnimation();
-            if (button.getVisibility() == View.VISIBLE) {
-                button.animate().setListener(null).cancel();
-                if (!Motion.animationsEnabled()) {
-                    button.setVisibility(View.GONE);
-                    button.setAlpha(0f);
-                    button.setScaleX(1f);
-                    button.setScaleY(1f);
-                    button.setTranslationY(0f);
-                    return;
-                }
-                button.animate()
-                        .alpha(0f)
-                        .scaleX(0.7f)
-                        .scaleY(0.7f)
-                        .translationY(dp(MOTION_OFFSET_DP))
-                        .setDuration(Motion.dur(220))
-                        .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
-                        .setListener(new AnimatorListenerAdapter() {
-                            @Override public void onAnimationEnd(Animator animation) {
-                                button.animate().setListener(null);
-                                if (!shown) {
-                                    button.setVisibility(View.GONE);
-                                    button.setScaleX(1f);
-                                    button.setScaleY(1f);
-                                    button.setTranslationY(0f);
-                                }
+        }
+
+        @Override public void cancelAnimation() {
+            button.animate().setListener(null).cancel();
+        }
+
+        @Override public void snapHidden() {
+            button.setVisibility(View.GONE);
+            button.setAlpha(0f);
+            button.setScaleX(1f);
+            button.setScaleY(1f);
+            button.setTranslationY(0f);
+        }
+
+        @Override public void animateHide(java.util.function.BooleanSupplier isStillHidden) {
+            button.animate()
+                    .alpha(0f)
+                    .scaleX(0.7f)
+                    .scaleY(0.7f)
+                    .translationY(dp(MOTION_OFFSET_DP))
+                    .setDuration(Motion.dur(220))
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                    .setListener(new AnimatorListenerAdapter() {
+                        @Override public void onAnimationEnd(Animator animation) {
+                            button.animate().setListener(null);
+                            if (isStillHidden.getAsBoolean()) {
+                                button.setVisibility(View.GONE);
+                                button.setScaleX(1f);
+                                button.setScaleY(1f);
+                                button.setTranslationY(0f);
                             }
-                        })
-                        .start();
+                        }
+                    })
+                    .start();
+        }
+    };
+
+    private AnimatorListenerAdapter showFinishListener(Runnable onFinished) {
+        return new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) {
+                button.animate().setListener(null);
+                onFinished.run();
+            }
+
+            @Override public void onAnimationCancel(Animator animation) {
+                button.animate().setListener(null);
+                onFinished.run();
+            }
+        };
+    }
+
+    interface ShowTarget {
+        boolean isVisible();
+        float alpha();
+        void snapAlpha(float alpha);
+        void prepareShow();
+        void snapShown();
+        void animateEnter(Runnable onFinished);
+        void animateResume(Runnable onFinished);
+        void prepareHide();
+        void cancelAnimation();
+        void snapHidden();
+        void animateHide(java.util.function.BooleanSupplier isStillHidden);
+    }
+
+    /** Owns show/hide transition state so per-frame update(true) does not fight an active fade-in. */
+    static final class ShowTransitionState {
+        private boolean shown;
+        private boolean showAnimating;
+        private int showAnimGeneration;
+
+        boolean isShown() {
+            return shown;
+        }
+
+        boolean isShowAnimating() {
+            return showAnimating;
+        }
+
+        void apply(boolean show, boolean animationsEnabled, ShowTarget target) {
+            boolean wasShown = shown;
+            if (show == wasShown) {
+                if (show && !showAnimating && target.isVisible() && target.alpha() < 0.9f) {
+                    target.snapAlpha(0.92f);
+                }
+                return;
+            }
+            shown = show;
+            showAnimGeneration++;
+            showAnimating = false;
+            if (show) {
+                target.prepareShow();
+                if (!animationsEnabled) {
+                    target.snapShown();
+                } else {
+                    int generation = showAnimGeneration;
+                    showAnimating = true;
+                    Runnable onFinished = () -> {
+                        if (showAnimGeneration == generation) {
+                            showAnimating = false;
+                        }
+                    };
+                    if (!target.isVisible()) {
+                        target.animateEnter(onFinished);
+                    } else {
+                        target.animateResume(onFinished);
+                    }
+                }
+            } else {
+                target.prepareHide();
+                if (target.isVisible()) {
+                    target.cancelAnimation();
+                    if (!animationsEnabled) {
+                        target.snapHidden();
+                    } else {
+                        target.animateHide(() -> !shown);
+                    }
+                }
             }
         }
     }

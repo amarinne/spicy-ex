@@ -15,166 +15,231 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Spotify-cache capture state. It never reads logcat, LSPosed files, or arbitrary paths. */
 public final class DiagnosticCaptureStore {
     public static final long TTL_MS = 30L * 60L * 1000L;
+    public static final String INTERRUPTED_MISSING_DESCRIPTION =
+            "Capture interrupted after restart (description missing)";
     private static final long DEDUPE_MS = 5_000L;
     private static final String PREFS = "spicy_diagnostic_capture_v1";
     private static final String FILE_NAME = "spicy-diagnostic-events-v1.jsonl";
     private static final String DESCRIPTION_FILE_NAME = "spicy-diagnostic-description-v1.txt";
     private static final Object LOCK = new Object();
     private static final Map<String, Long> LAST_EVENT_AT = new ConcurrentHashMap<>();
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Handler main;
     private static Runnable expiryTask;
+
+    /** Storage/clock seam so interrupted-capture flows are JVM-testable on real files. */
+    interface Backend {
+        File eventFile();
+        File descriptionFile();
+        boolean getBoolean(String key, boolean fallback);
+        String getString(String key, String fallback);
+        long getLong(String key, long fallback);
+        boolean commitStart(String reportId, String category, long wall, long elapsed,
+                            boolean interrupted);
+        void markInterrupted();
+        void markTruncated();
+        void clearPrefs();
+        long wallMs();
+        long elapsedMs();
+        void scheduleExpiry(long delayMs);
+        void cancelExpiry();
+    }
 
     private DiagnosticCaptureStore() {
     }
 
     public static CaptureState start(Context context, String reportId, String category,
                                      String description) {
+        return start(androidBackend(context), reportId, category, description);
+    }
+
+    static CaptureState start(Backend backend, String reportId, String category,
+                              String description) {
         synchronized (LOCK) {
             if (!DiagnosticReportContract.validReportId(reportId)
                     || !DiagnosticReportContract.validCategory(category)
                     || !DiagnosticReportContract.validDescription(description)) {
                 return CaptureState.inactive();
             }
-            clearLocked(context);
-            File file = eventFile(context);
+            clearLocked(backend);
+            File file = backend.eventFile();
             boolean created = write(file, "");
-            boolean descriptionCreated = writeDescription(context, description);
-            long wall = System.currentTimeMillis();
-            long elapsed = SystemClock.elapsedRealtime();
-            boolean committed = prefs(context).edit()
-                    .putBoolean("active", true)
-                    .putString("report_id", reportId)
-                    .putString("category", category)
-                    .putLong("started_wall", wall)
-                    .putLong("started_elapsed", elapsed)
-                    .putBoolean("interrupted", !created || !descriptionCreated)
-                    .putBoolean("truncated", false)
-                    .commit();
+            boolean descriptionCreated = writeDescription(backend.descriptionFile(), description);
+            long wall = backend.wallMs();
+            long elapsed = backend.elapsedMs();
+            boolean committed = backend.commitStart(
+                    reportId, category, wall, elapsed, !created || !descriptionCreated);
             if (!committed) {
-                clearLocked(context);
+                clearLocked(backend);
                 return CaptureState.inactive();
             }
-            scheduleExpiry(context, TTL_MS);
-            return readLocked(context, true);
+            backend.scheduleExpiry(TTL_MS);
+            return readLocked(backend, true);
         }
     }
 
     public static CaptureState state(Context context) {
+        return state(androidBackend(context));
+    }
+
+    static CaptureState state(Backend backend) {
         synchronized (LOCK) {
-            return readLocked(context, true);
+            return readLocked(backend, true);
+        }
+    }
+
+    /**
+     * Snapshots the active capture for report assembly without clearing stored events, so a
+     * preparation or draft-save failure never discards captured data.
+     */
+    public static FinishedCapture peekFinished(Context context) {
+        return peekFinished(androidBackend(context));
+    }
+
+    static FinishedCapture peekFinished(Backend backend) {
+        synchronized (LOCK) {
+            return finishLocked(backend, false);
         }
     }
 
     public static FinishedCapture finish(Context context) {
+        return finish(androidBackend(context));
+    }
+
+    static FinishedCapture finish(Backend backend) {
         synchronized (LOCK) {
-            CaptureState state = readLocked(context, true);
-            if (!state.active) return null;
-            String events = readBounded(eventFile(context));
-            boolean interrupted = state.interrupted;
-            if (events == null) {
-                events = "";
-                interrupted = true;
-            }
-            FinishedCapture result = new FinishedCapture(
-                    state.reportId,
-                    state.category,
-                    state.description,
-                    state.startedAtWallMs,
-                    System.currentTimeMillis(),
-                    interrupted ? "interrupted" : "captured",
-                    interrupted,
-                    state.truncated,
-                    events
-            );
-            clearLocked(context);
-            return result;
+            return finishLocked(backend, true);
         }
     }
 
+    private static FinishedCapture finishLocked(Backend backend, boolean clearAfter) {
+        CaptureState state = readLocked(backend, true);
+        if (!state.active) return null;
+        String events = readBounded(backend.eventFile());
+        boolean interrupted = state.interrupted;
+        if (events == null) {
+            events = "";
+            interrupted = true;
+        }
+        String description = DiagnosticReportContract.validDescription(state.description)
+                ? state.description
+                : INTERRUPTED_MISSING_DESCRIPTION;
+        if (!DiagnosticReportContract.validDescription(state.description)) {
+            interrupted = true;
+        }
+        FinishedCapture result = new FinishedCapture(
+                state.reportId,
+                state.category,
+                description,
+                state.startedAtWallMs,
+                backend.wallMs(),
+                interrupted ? "interrupted" : "captured",
+                interrupted,
+                state.truncated,
+                events
+        );
+        if (clearAfter) clearLocked(backend);
+        return result;
+    }
+
     public static void cancel(Context context) {
+        cancel(androidBackend(context));
+    }
+
+    static void cancel(Backend backend) {
         synchronized (LOCK) {
-            clearLocked(context);
+            clearLocked(backend);
         }
     }
 
     public static void record(Context context, String component, String operation, Throwable error,
                               Map<String, String> safeContext) {
+        record(androidBackend(context), component, operation, error, safeContext);
+    }
+
+    static void record(Backend backend, String component, String operation, Throwable error,
+                       Map<String, String> safeContext) {
         synchronized (LOCK) {
-            CaptureState state = readLocked(context, true);
+            CaptureState state = readLocked(backend, true);
             if (!state.active) return;
             DiagnosticEventBuffer.Event event = DiagnosticEventBuffer.event(
-                    System.currentTimeMillis(), component, operation, error, safeContext);
+                    backend.wallMs(), component, operation, error, safeContext);
             String key = event.component + '|' + event.operation + '|' + event.exceptionClass
                     + '|' + event.context;
-            long now = SystemClock.elapsedRealtime();
+            long now = backend.elapsedMs();
             Long last = LAST_EVENT_AT.get(key);
             if (last != null && !DiagnosticCapturePolicy.shouldRecord(last, now, DEDUPE_MS)) return;
             LAST_EVENT_AT.put(key, now);
-            File file = eventFile(context);
+            File file = backend.eventFile();
             String existing = readBounded(file);
             if (existing == null) {
                 existing = "";
-                markInterrupted(context);
+                backend.markInterrupted();
             }
             DiagnosticEventBuffer.Result result = DiagnosticEventBuffer.append(existing, event);
             if (!write(file, result.jsonl)) {
-                markInterrupted(context);
+                backend.markInterrupted();
                 return;
             }
-            if (result.truncated) prefs(context).edit().putBoolean("truncated", true).apply();
+            if (result.truncated) backend.markTruncated();
         }
     }
 
-    private static CaptureState readLocked(Context context, boolean repairMissingFile) {
-        SharedPreferences preferences = prefs(context);
-        if (!preferences.getBoolean("active", false)) return CaptureState.inactive();
-        long wall = preferences.getLong("started_wall", -1L);
-        long elapsed = preferences.getLong("started_elapsed", -1L);
-        long nowWall = System.currentTimeMillis();
-        long nowElapsed = SystemClock.elapsedRealtime();
+    private static CaptureState readLocked(Backend backend, boolean repairMissingFile) {
+        if (!backend.getBoolean("active", false)) return CaptureState.inactive();
+        long wall = backend.getLong("started_wall", -1L);
+        long elapsed = backend.getLong("started_elapsed", -1L);
+        long nowWall = backend.wallMs();
+        long nowElapsed = backend.elapsedMs();
         if (DiagnosticCapturePolicy.expired(wall, elapsed, nowWall, nowElapsed, TTL_MS)) {
-            clearLocked(context);
+            clearLocked(backend);
             return CaptureState.inactive();
         }
-        boolean interrupted = preferences.getBoolean("interrupted", false);
-        File file = eventFile(context);
+        boolean interrupted = backend.getBoolean("interrupted", false);
+        File file = backend.eventFile();
         if (DiagnosticCapturePolicy.interruptedAfterRestore(true, file.exists()) && repairMissingFile) {
             interrupted = true;
             write(file, "");
-            preferences.edit().putBoolean("interrupted", true).apply();
+            backend.markInterrupted();
         }
-        String description = readDescription(context);
+        String description = readDescription(backend.descriptionFile());
         if (!DiagnosticReportContract.validDescription(description)) {
-            description = "";
+            description = INTERRUPTED_MISSING_DESCRIPTION;
             interrupted = true;
-            preferences.edit().putBoolean("interrupted", true).apply();
+            backend.markInterrupted();
         }
-        scheduleExpiry(context, TTL_MS - (nowElapsed - elapsed));
+        backend.scheduleExpiry(TTL_MS - (nowElapsed - elapsed));
         return new CaptureState(
                 true,
-                preferences.getString("report_id", ""),
-                preferences.getString("category", "other"),
+                backend.getString("report_id", ""),
+                backend.getString("category", "other"),
                 description,
                 wall,
                 elapsed,
                 interrupted,
-                preferences.getBoolean("truncated", false)
+                backend.getBoolean("truncated", false)
         );
+    }
+
+    private static Handler mainHandler() {
+        if (main == null) main = new Handler(Looper.getMainLooper());
+        return main;
     }
 
     private static void scheduleExpiry(Context context, long delayMs) {
         Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
-        if (expiryTask != null) MAIN.removeCallbacks(expiryTask);
+        Handler handler = mainHandler();
+        if (expiryTask != null) handler.removeCallbacks(expiryTask);
         expiryTask = () -> {
             synchronized (LOCK) {
-                readLocked(app, false);
+                readLocked(androidBackend(app), false);
             }
         };
-        MAIN.postDelayed(expiryTask, Math.max(1L, delayMs));
+        handler.postDelayed(expiryTask, Math.max(1L, delayMs));
     }
 
-    private static void markInterrupted(Context context) {
-        prefs(context).edit().putBoolean("interrupted", true).apply();
+    private static void cancelExpiry() {
+        if (expiryTask != null && main != null) main.removeCallbacks(expiryTask);
+        expiryTask = null;
     }
 
     private static String readBounded(File file) {
@@ -203,32 +268,89 @@ public final class DiagnosticCaptureStore {
         return temporary.renameTo(file);
     }
 
-    private static void clearLocked(Context context) {
-        if (expiryTask != null) MAIN.removeCallbacks(expiryTask);
-        expiryTask = null;
+    private static void clearLocked(Backend backend) {
+        backend.cancelExpiry();
         LAST_EVENT_AT.clear();
-        eventFile(context).delete();
-        new File(eventFile(context).getParentFile(), FILE_NAME + ".tmp").delete();
-        descriptionFile(context).delete();
-        prefs(context).edit().clear().commit();
+        File event = backend.eventFile();
+        event.delete();
+        new File(event.getParentFile(), FILE_NAME + ".tmp").delete();
+        backend.descriptionFile().delete();
+        backend.clearPrefs();
+    }
+
+    private static Backend androidBackend(Context context) {
+        return new Backend() {
+            @Override public File eventFile() {
+                return new File(context.getCacheDir(), FILE_NAME);
+            }
+
+            @Override public File descriptionFile() {
+                return new File(context.getNoBackupFilesDir(), DESCRIPTION_FILE_NAME);
+            }
+
+            @Override public boolean getBoolean(String key, boolean fallback) {
+                return prefs(context).getBoolean(key, fallback);
+            }
+
+            @Override public String getString(String key, String fallback) {
+                return prefs(context).getString(key, fallback);
+            }
+
+            @Override public long getLong(String key, long fallback) {
+                return prefs(context).getLong(key, fallback);
+            }
+
+            @Override public boolean commitStart(String reportId, String category, long wall,
+                                                 long elapsed, boolean interrupted) {
+                return prefs(context).edit()
+                        .putBoolean("active", true)
+                        .putString("report_id", reportId)
+                        .putString("category", category)
+                        .putLong("started_wall", wall)
+                        .putLong("started_elapsed", elapsed)
+                        .putBoolean("interrupted", interrupted)
+                        .putBoolean("truncated", false)
+                        .commit();
+            }
+
+            @Override public void markInterrupted() {
+                prefs(context).edit().putBoolean("interrupted", true).apply();
+            }
+
+            @Override public void markTruncated() {
+                prefs(context).edit().putBoolean("truncated", true).apply();
+            }
+
+            @Override public void clearPrefs() {
+                prefs(context).edit().clear().commit();
+            }
+
+            @Override public long wallMs() {
+                return System.currentTimeMillis();
+            }
+
+            @Override public long elapsedMs() {
+                return SystemClock.elapsedRealtime();
+            }
+
+            @Override public void scheduleExpiry(long delayMs) {
+                DiagnosticCaptureStore.scheduleExpiry(context, delayMs);
+            }
+
+            @Override public void cancelExpiry() {
+                DiagnosticCaptureStore.cancelExpiry();
+            }
+        };
     }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static File eventFile(Context context) {
-        return new File(context.getCacheDir(), FILE_NAME);
-    }
-
-    private static File descriptionFile(Context context) {
-        return new File(context.getNoBackupFilesDir(), DESCRIPTION_FILE_NAME);
-    }
-
-    private static boolean writeDescription(Context context, String description) {
+    private static boolean writeDescription(File file, String description) {
         byte[] bytes = description.getBytes(StandardCharsets.UTF_8);
         if (bytes.length == 0 || bytes.length > DiagnosticReportContract.DESCRIPTION_BYTES) return false;
-        try (FileOutputStream output = new FileOutputStream(descriptionFile(context), false)) {
+        try (FileOutputStream output = new FileOutputStream(file, false)) {
             output.write(bytes);
             return true;
         } catch (Throwable ignored) {
@@ -236,8 +358,7 @@ public final class DiagnosticCaptureStore {
         }
     }
 
-    private static String readDescription(Context context) {
-        File file = descriptionFile(context);
+    private static String readDescription(File file) {
         try {
             if (!file.exists() || file.length() <= 0L
                     || file.length() > DiagnosticReportContract.DESCRIPTION_BYTES) return "";
@@ -286,7 +407,7 @@ public final class DiagnosticCaptureStore {
         public final boolean truncated;
         public final String eventsJsonl;
 
-        FinishedCapture(String reportId, String category, String description,
+        public FinishedCapture(String reportId, String category, String description,
                         long startedAtWallMs, long finishedAtWallMs, String outcome,
                         boolean interrupted, boolean truncated, String eventsJsonl) {
             this.reportId = reportId;

@@ -674,4 +674,44 @@ public class AiChunkRuntimeTest {
         assertTrue(AiTextWire.userTurn(provider.calls.get(1).request, LayerKind.MEANING)
                 .contains("Committed address: em → anh (ballad)"));
     }
+
+    @Test
+    public void targetedReAskDeclinedBeforeGenerationBillsZeroTokens() {
+        FakeAiProvider provider = new FakeAiProvider(
+                FakeAiProvider.body("{\"items\":[{\"id\":\"S0\",\"t\":\"hello\"}]}",
+                        AiUsage.of(10, 5), AiFinishReason.STOP),
+                FakeAiProvider.failure(AiProviderFailure.rateLimited(null)));
+
+        AiChunkExecution result = AiChunkRuntime.executeChunk(args(provider, twoRowChunk()));
+
+        assertTrue(result.ok);
+        assertEquals(AiChunkRecord.Status.COMPLETED_FALLBACK, result.record.status);
+        assertEquals(2, provider.calls.size());
+        assertEquals("declined re-ask must add zero tokens", 15L, result.accountedTokens);
+        assertEquals(10, result.record.inputTokens);
+        assertEquals(5, result.record.outputTokens);
+        assertFalse("declined re-ask must not mark usage estimated", result.record.usageEstimated);
+    }
+
+    @Test
+    public void cancellingBeforeTargetedReAskDoesNotDispatchOrFallback() {
+        AiChunkRuntime.Args runArgs = args(null, twoRowChunk());
+        FakeAiProvider provider = new FakeAiProvider((request, config, signal) -> {
+            runArgs.signal.abort("track_change");
+            return AiProviderResult.ok("{\"items\":[{\"id\":\"S0\",\"t\":\"hello\"}]}",
+                    AiUsage.of(10, 5), AiFinishReason.STOP, 40L);
+        });
+        runArgs.provider = provider;
+
+        AiChunkExecution result = AiChunkRuntime.executeChunk(runArgs);
+
+        assertFalse(result.ok);
+        assertEquals("track_change", result.cancelReason);
+        assertEquals("attempt 2 must never dispatch after abort", 1, provider.calls.size());
+        assertEquals(1, result.record.attempts);
+        assertEquals(0, result.record.repairs);
+        assertEquals("cancelled chunk must not become terminal COMPLETED_FALLBACK",
+                AiChunkRecord.Status.FAILED, result.record.status);
+        assertEquals("only attempt 1 tokens may be billed", 15L, result.accountedTokens);
+    }
 }

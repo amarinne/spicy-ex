@@ -253,7 +253,7 @@ public final class SpicyRomanizer {
                 if (mapped != null && !mapped.isEmpty()) out.append(mapped);
                 prevCyrillicCp = cp;
             } else {
-                if (Character.isWhitespace(cp)) prevCyrillicCp = -1;
+                prevCyrillicCp = -1;
                 out.appendCodePoint(cp);
             }
             i += Character.charCount(cp);
@@ -345,6 +345,11 @@ public final class SpicyRomanizer {
         }
     }
 
+    private static final String[] ASCII_STRINGS = new String[128];
+    static {
+        for (int i = 0; i < 128; i++) ASCII_STRINGS[i] = String.valueOf((char) i);
+    }
+
     public static KoreanRomanizeResult romanizeKoreanForDisplay(String text, KoreanDisplayMode mode) {
         String source = text == null ? "" : text;
         KoreanDisplayMode effective = mode == null ? KoreanDisplayMode.RR_STANDARD : mode;
@@ -357,13 +362,12 @@ public final class SpicyRomanizer {
                     romanizeKoreanDisplayPieces(source, effective));
         }
         if (effective == KoreanDisplayMode.RR_STANDARD) {
-            return new KoreanRomanizeResult(source, romanizeKoreanCommonRr(source), null,
-                    romanizeKoreanDisplayPieces(source, effective));
+            return romanizeKoreanCommonRrResult(source);
         }
         boolean vn = effective == KoreanDisplayMode.VN_PRONUNCIATION;
         String pronounced = pronounceKoreanForDisplay(source);
         return new KoreanRomanizeResult(source, romanizeKoreanPronunciationDisplay(source, vn), pronounced,
-                SpicyKoreanG2P.romanizeSyllablePieces(source, vn));
+                SpicyKoreanG2P.romanizePronouncedSyllablePieces(pronounced, vn));
     }
 
     public static List<String> romanizeKoreanDisplayPieces(String text, KoreanDisplayMode mode) {
@@ -374,7 +378,8 @@ public final class SpicyRomanizer {
             return Collections.nCopies(count, "");
         }
         if (effective == KoreanDisplayMode.RR_PRONUNCIATION || effective == KoreanDisplayMode.VN_PRONUNCIATION) {
-            return SpicyKoreanG2P.romanizeSyllablePieces(text, effective == KoreanDisplayMode.VN_PRONUNCIATION);
+            boolean vn = effective == KoreanDisplayMode.VN_PRONUNCIATION;
+            return SpicyKoreanG2P.romanizePronouncedSyllablePieces(pronounceKoreanForDisplay(text), vn);
         }
         if (effective == KoreanDisplayMode.WORD_TRANSLIT) return romanizeKoreanSpellingPieces(text, false);
         return romanizeKoreanCommonRrPieces(text);
@@ -428,43 +433,124 @@ public final class SpicyRomanizer {
         }
     }
 
-    private static List<String> romanizeKoreanCommonRrPieces(String text) {
-        java.util.ArrayList<String> out = new java.util.ArrayList<>();
-        int[] cps = text == null ? new int[0] : text.codePoints().toArray();
-        for (int i = 0; i < cps.length; i++) {
-            int cp = cps[i];
-            int[] syl = decompose(cp);
-            if (syl == null) {
-                out.add(new String(Character.toChars(cp)));
-                continue;
-            }
-            int[] next = i + 1 < cps.length ? decompose(cps[i + 1]) : null;
-            if (syl[2] != 0 && next != null && next[0] == 11) {
-                out.add(SpicyKoreanG2P.ONSET[syl[0]] + SpicyKoreanG2P.VOWEL[syl[1]]);
-                out.add(HANGUL_FINAL_LIAISON[syl[2]] + SpicyKoreanG2P.VOWEL[next[1]] + HANGUL_FINAL[next[2]]);
+    private static KoreanRomanizeResult romanizeKoreanCommonRrResult(String source) {
+        int len = source.length();
+        java.util.ArrayList<String> pieces = new java.util.ArrayList<>(len);
+        StringBuilder display = new StringBuilder(len * 3);
+        for (int i = 0; i < len; ) {
+            char c = source.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onset = s / 588;
+                int vowel = (s % 588) / 28;
+                int coda = s % 28;
+                if (coda != 0 && i + 1 < len) {
+                    char nc = source.charAt(i + 1);
+                    if (nc >= 0xAC00 && nc <= 0xD7A3) {
+                        int ns = nc - 0xAC00;
+                        if (ns / 588 == 11) {
+                            int nVowel = (ns % 588) / 28;
+                            int nCoda = ns % 28;
+                            String p1 = SpicyKoreanG2P.ONSET[onset] + SpicyKoreanG2P.VOWEL[vowel];
+                            String p2 = HANGUL_FINAL_LIAISON[coda] + SpicyKoreanG2P.VOWEL[nVowel] + HANGUL_FINAL[nCoda];
+                            pieces.add(p1);
+                            pieces.add(p2);
+                            display.append(p1).append(p2);
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+                String onStr = SpicyKoreanG2P.ONSET[onset];
+                String vwStr = SpicyKoreanG2P.VOWEL[vowel];
+                String cdStr = HANGUL_FINAL[coda];
+                String p = (onStr.isEmpty() && cdStr.isEmpty()) ? vwStr : onStr + vwStr + cdStr;
+                pieces.add(p);
+                display.append(p);
+                i++;
+            } else if (c < 128) {
+                pieces.add(ASCII_STRINGS[c]);
+                display.append(c);
                 i++;
             } else {
-                out.add(SpicyKoreanG2P.ONSET[syl[0]] + SpicyKoreanG2P.VOWEL[syl[1]] + HANGUL_FINAL[syl[2]]);
+                int cp = source.codePointAt(i);
+                int cc = Character.charCount(cp);
+                String s = source.substring(i, i + cc);
+                pieces.add(s);
+                display.append(s);
+                i += cc;
+            }
+        }
+        return new KoreanRomanizeResult(source, display.toString(), null, pieces);
+    }
+
+    private static List<String> romanizeKoreanCommonRrPieces(String text) {
+        if (text == null || text.isEmpty()) return new java.util.ArrayList<>(0);
+        int len = text.length();
+        java.util.ArrayList<String> out = new java.util.ArrayList<>(len);
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onset = s / 588;
+                int vowel = (s % 588) / 28;
+                int coda = s % 28;
+                if (coda != 0 && i + 1 < len) {
+                    char nc = text.charAt(i + 1);
+                    if (nc >= 0xAC00 && nc <= 0xD7A3) {
+                        int ns = nc - 0xAC00;
+                        if (ns / 588 == 11) {
+                            int nVowel = (ns % 588) / 28;
+                            int nCoda = ns % 28;
+                            out.add(SpicyKoreanG2P.ONSET[onset] + SpicyKoreanG2P.VOWEL[vowel]);
+                            out.add(HANGUL_FINAL_LIAISON[coda] + SpicyKoreanG2P.VOWEL[nVowel] + HANGUL_FINAL[nCoda]);
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+                String onStr = SpicyKoreanG2P.ONSET[onset];
+                String vwStr = SpicyKoreanG2P.VOWEL[vowel];
+                String cdStr = HANGUL_FINAL[coda];
+                out.add((onStr.isEmpty() && cdStr.isEmpty()) ? vwStr : onStr + vwStr + cdStr);
+                i++;
+            } else if (c < 128) {
+                out.add(ASCII_STRINGS[c]);
+                i++;
+            } else {
+                int cp = text.codePointAt(i);
+                int cc = Character.charCount(cp);
+                out.add(text.substring(i, i + cc));
+                i += cc;
             }
         }
         return out;
     }
 
     private static List<String> romanizeKoreanSpellingPieces(String text, boolean vn) {
-        java.util.ArrayList<String> out = new java.util.ArrayList<>();
-        if (text == null) return out;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            int[] syl = decompose(cp);
-            if (syl == null) {
-                out.add(new String(Character.toChars(cp)));
+        if (text == null || text.isEmpty()) return new java.util.ArrayList<>(0);
+        int len = text.length();
+        java.util.ArrayList<String> out = new java.util.ArrayList<>(len);
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onset = s / 588;
+                int v = (s % 588) / 28;
+                int coda = s % 28;
+                boolean nextHangul = i + 1 < len && text.charAt(i + 1) >= 0xAC00 && text.charAt(i + 1) <= 0xD7A3;
+                String suffix = nextHangul ? "-" : "";
+                out.add(SpicyKoreanG2P.ONSET[onset] + vowel(v, vn) + HANGUL_FINAL[coda] + suffix);
+                i++;
+            } else if (c < 128) {
+                out.add(ASCII_STRINGS[c]);
+                i++;
             } else {
-                int nextIndex = i + Character.charCount(cp);
-                int[] next = nextIndex < text.length() ? decompose(text.codePointAt(nextIndex)) : null;
-                String suffix = next == null ? "" : "-";
-                out.add(SpicyKoreanG2P.ONSET[syl[0]] + vowel(syl[1], vn) + HANGUL_FINAL[syl[2]] + suffix);
+                int cp = text.codePointAt(i);
+                int cc = Character.charCount(cp);
+                out.add(text.substring(i, i + cc));
+                i += cc;
             }
-            i += Character.charCount(cp);
         }
         return out;
     }
@@ -484,91 +570,143 @@ public final class SpicyRomanizer {
         return romanizeKoreanReadable(text);
     }
 
-    private static String romanizeKoreanCommonRr(String text) {
-        StringBuilder out = new StringBuilder();
-        int[] cps = text.codePoints().toArray();
-        for (int i = 0; i < cps.length; i++) {
-            int cp = cps[i];
-            if (!isHangul(cp)) {
-                out.appendCodePoint(cp);
-                continue;
-            }
-            int[] syl = decompose(cp);
-            int[] next = i + 1 < cps.length ? decompose(cps[i + 1]) : null;
-            if (syl[2] != 0 && next != null && next[0] == 11) {
-                out.append(SpicyKoreanG2P.ONSET[syl[0]]).append(SpicyKoreanG2P.VOWEL[syl[1]])
-                        .append(HANGUL_FINAL_LIAISON[syl[2]])
-                        .append(SpicyKoreanG2P.VOWEL[next[1]]).append(HANGUL_FINAL[next[2]]);
+    private static String romanizeKoreanSpellingDisplay(String text, boolean vn) {
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len * 3);
+        boolean pendingDash = false;
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                if (pendingDash) out.append('-');
+                out.append(SpicyKoreanG2P.ONSET[s / 588]).append(vowel((s % 588) / 28, vn)).append(HANGUL_FINAL[s % 28]);
+                pendingDash = true;
                 i++;
             } else {
-                out.append(SpicyKoreanG2P.ONSET[syl[0]]).append(SpicyKoreanG2P.VOWEL[syl[1]]).append(HANGUL_FINAL[syl[2]]);
+                int cp = text.codePointAt(i);
+                out.appendCodePoint(cp);
+                pendingDash = false;
+                i += Character.charCount(cp);
             }
         }
         return out.toString();
     }
 
-    private static String romanizeKoreanSpellingDisplay(String text, boolean vn) {
-        StringBuilder out = new StringBuilder();
-        boolean pendingDash = false;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            int[] syl = decompose(cp);
-            if (syl != null) {
-                if (pendingDash) out.append('-');
-                out.append(SpicyKoreanG2P.ONSET[syl[0]]).append(vowel(syl[1], vn)).append(HANGUL_FINAL[syl[2]]);
-                pendingDash = true;
-            } else {
-                out.appendCodePoint(cp);
-                pendingDash = false;
-            }
-            i += Character.charCount(cp);
-        }
-        return out.toString();
+    static boolean isRegexSpace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B';
     }
 
     private static String romanizeKoreanPronunciationDisplay(String text, boolean vn) {
         String exact = exactKoreanDisplay(text, vn);
         if (exact != null) return exact;
-        StringBuilder out = new StringBuilder();
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len * 3);
         String previousSource = "";
-        String[] parts = text.split("((?<=\\s)|(?=\\s))", -1);
-        for (String part : parts) {
-            if (part == null || part.isEmpty()) continue;
+        int pos = 0;
+        while (pos < len) {
+            char c = text.charAt(pos);
+            if (isRegexSpace(c)) {
+                if (out.length() > 0 && out.charAt(out.length() - 1) != '-') out.append(c);
+                pos++;
+                continue;
+            }
+            int start = pos;
+            while (pos < len && !isRegexSpace(text.charAt(pos))) pos++;
+            String part = text.substring(start, pos);
             if (part.trim().isEmpty()) {
                 if (out.length() > 0 && out.charAt(out.length() - 1) != '-') out.append(part);
                 continue;
             }
-
-            String rendered = romanizeKoreanPronunciationToken(part, vn);
+            String rendered;
             if (shouldJoinKoreanG2pBigram(previousSource, part)) {
                 rendered = romanizePronouncedHangul(pronounceKoreanLDependent(part), vn);
                 if (part.codePointCount(0, part.length()) == 1) {
                     while (out.length() > 0 && Character.isWhitespace(out.charAt(out.length() - 1))) {
                         out.setLength(out.length() - 1);
                     }
-                    rendered = "-" + rendered;
+                    out.append('-').append(rendered);
+                    previousSource = part;
+                    continue;
                 }
+            } else {
+                rendered = romanizeKoreanPronunciationToken(part, vn);
             }
             out.append(rendered);
             previousSource = part;
         }
-        return out.toString().replaceAll("\\s+", " ").trim();
+        return collapseRegexSpacesAndTrim(out);
+    }
+
+    private static String collapseRegexSpacesAndTrim(StringBuilder raw) {
+        int len = raw.length();
+        // Fast path: check if already single-spaced and trimmed.
+        int start = 0;
+        while (start < len && raw.charAt(start) <= ' ') start++;
+        int end = len;
+        while (end > start && raw.charAt(end - 1) <= ' ') end--;
+        if (start >= end) return "";
+        boolean clean = true;
+        boolean prevSpace = false;
+        for (int i = start; i < end; i++) {
+            char c = raw.charAt(i);
+            if (isRegexSpace(c)) {
+                if (c != ' ' || prevSpace) {
+                    clean = false;
+                    break;
+                }
+                prevSpace = true;
+            } else {
+                prevSpace = false;
+            }
+        }
+        if (clean) return raw.substring(start, end);
+        StringBuilder collapsed = new StringBuilder(end - start);
+        boolean inSpace = false;
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (isRegexSpace(c)) {
+                if (!inSpace) {
+                    collapsed.append(' ');
+                    inSpace = true;
+                }
+            } else {
+                collapsed.append(c);
+                inSpace = false;
+            }
+        }
+        int cs = 0, ce = collapsed.length();
+        while (cs < ce && collapsed.charAt(cs) <= ' ') cs++;
+        while (ce > cs && collapsed.charAt(ce - 1) <= ' ') ce--;
+        return cs >= ce ? "" : collapsed.substring(cs, ce);
     }
 
     private static String romanizeKoreanPronunciationToken(String token, boolean vn) {
         String exact = exactKoreanDisplay(token, vn);
         if (exact != null) return exact;
-        StringBuilder out = new StringBuilder();
-        StringBuilder run = new StringBuilder();
-        for (int i = 0; i < token.length(); ) {
-            int cp = token.codePointAt(i);
-            if (isHangul(cp)) {
-                run.appendCodePoint(cp);
+        int len = token.length();
+        // Fast path: pure Hangul word (99% of Korean lyric tokens).
+        boolean allHangul = true;
+        for (int i = 0; i < len; i++) {
+            char c = token.charAt(i);
+            if (c < 0xAC00 || c > 0xD7A3) {
+                allHangul = false;
+                break;
+            }
+        }
+        if (allHangul) return romanizeKoreanPronunciationWordWithSeparators(token, vn);
+        StringBuilder out = new StringBuilder(len * 3);
+        StringBuilder run = new StringBuilder(len);
+        for (int i = 0; i < len; ) {
+            char c = token.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                run.append(c);
+                i++;
             } else {
                 appendKoreanPronunciationWord(out, run, vn);
+                int cp = token.codePointAt(i);
                 out.appendCodePoint(cp);
+                i += Character.charCount(cp);
             }
-            i += Character.charCount(cp);
         }
         appendKoreanPronunciationWord(out, run, vn);
         return out.toString();
@@ -590,25 +728,29 @@ public final class SpicyRomanizer {
      */
     private static boolean koreanJunctionNeedsHyphen(String left, String right, boolean vn) {
         if (left == null || left.isEmpty() || right == null || right.isEmpty()) return false;
-        char lastChar = left.charAt(left.length() - 1);
+        int leftLen = left.length();
+        int rightLen = right.length();
+        char lastChar = left.charAt(leftLen - 1);
         char firstChar = right.charAt(0);
 
-        int trailing = 0;
-        for (int i = left.length() - 1; i >= 0 && left.charAt(i) == lastChar; i--) trailing++;
-        int leading = 0;
-        for (int i = 0; i < right.length() && right.charAt(i) == lastChar; i++) leading++;
-        if (leading > 0 && trailing + leading >= 3) return true;
+        if (lastChar == firstChar) {
+            int trailing = 1;
+            for (int i = leftLen - 2; i >= 0 && left.charAt(i) == lastChar; i--) trailing++;
+            int leading = 1;
+            for (int i = 1; i < rightLen && right.charAt(i) == lastChar; i++) leading++;
+            if (trailing + leading >= 3) return true;
+        }
 
         if (lastChar == 'n' && firstChar == 'g') return true;
-        if (left.endsWith("ng") && (isRomajiVowelChar(firstChar) || firstChar == 'w' || firstChar == 'y')) return true;
+        if (lastChar == 'g' && leftLen >= 2 && left.charAt(leftLen - 2) == 'n'
+                && (isRomajiVowelChar(firstChar) || firstChar == 'w' || firstChar == 'y')) return true;
 
-        if (!vn && isRomajiVowelChar(lastChar) && isRomajiVowelChar(firstChar)
-                && RR_VOWEL_DIGRAPHS.contains("" + lastChar + firstChar)) return true;
+        if (!vn && ((lastChar == 'a' && firstChar == 'e')
+                || (lastChar == 'e' && (firstChar == 'o' || firstChar == 'u'))
+                || (lastChar == 'o' && firstChar == 'e')
+                || (lastChar == 'u' && firstChar == 'i'))) return true;
         return false;
     }
-
-    private static final java.util.Set<String> RR_VOWEL_DIGRAPHS =
-            new java.util.HashSet<>(java.util.Arrays.asList("ae", "eo", "eu", "oe", "ui"));
 
     private static boolean isRomajiVowelChar(char c) {
         return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
@@ -617,38 +759,44 @@ public final class SpicyRomanizer {
 
     private static String romanizeKoreanPronunciationWordWithSeparators(String word, boolean vn) {
         String pronounced = SpicyKoreanG2P.pronounceHangulForDisplay(word);
-        int[] sounded = hangulCodePoints(pronounced);
-        if (hangulCodePoints(word).length != sounded.length) return romanizePronouncedHangul(pronounced, vn);
+        int wordHangulCount = countHangul(word);
+        int pLen = pronounced.length();
+        int soundedCount = countHangul(pronounced);
+        if (wordHangulCount != soundedCount) return romanizePronouncedHangul(pronounced, vn);
 
-        StringBuilder out = new StringBuilder();
+        StringBuilder out = new StringBuilder(pLen * 3);
         String previous = null;
         int prevCoda = 0;
-        for (int i = 0; i < sounded.length; i++) {
-            int[] soundedSyl = decompose(sounded[i]);
-            if (soundedSyl == null) return romanizePronouncedHangul(pronounced, vn);
-            applyKoreanUiPronunciation(soundedSyl, i);
-            String onset = soundedSyl[0] == 5 && prevCoda == 8 ? "l" : SpicyKoreanG2P.ONSET[soundedSyl[0]];
-            String syllable = onset + vowel(soundedSyl[1], vn) + SpicyKoreanG2P.codaRoman(soundedSyl[2]);
+        int idx = 0;
+        for (int i = 0; i < pLen; i++) {
+            char c = pronounced.charAt(i);
+            if (c < 0xAC00 || c > 0xD7A3) continue;
+            int s = c - 0xAC00;
+            int onsetIdx = s / 588;
+            int vowelIdx = (s % 588) / 28;
+            int codaIdx = s % 28;
+            if (vowelIdx == 19 && (onsetIdx != 11 || idx > 0)) vowelIdx = 20;
+            String onset = onsetIdx == 5 && prevCoda == 8 ? "l" : SpicyKoreanG2P.ONSET[onsetIdx];
+            String vw = vowel(vowelIdx, vn);
+            String cd = SpicyKoreanG2P.codaRoman(codaIdx);
+            String syllable = (onset.isEmpty() && cd.isEmpty()) ? vw : onset + vw + cd;
             if (previous != null && koreanJunctionNeedsHyphen(previous, syllable, vn)) out.append('-');
             out.append(syllable);
             previous = syllable;
-            prevCoda = soundedSyl[2];
+            prevCoda = codaIdx;
+            idx++;
         }
         return out.toString();
     }
 
-    private static int[] hangulCodePoints(String text) {
-        java.util.ArrayList<Integer> cps = new java.util.ArrayList<>();
-        if (text != null) {
-            for (int i = 0; i < text.length(); ) {
-                int cp = text.codePointAt(i);
-                if (isHangul(cp)) cps.add(cp);
-                i += Character.charCount(cp);
-            }
+    private static int countHangul(String text) {
+        if (text == null) return 0;
+        int count = 0;
+        for (int i = 0, n = text.length(); i < n; i++) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) count++;
         }
-        int[] out = new int[cps.size()];
-        for (int i = 0; i < cps.size(); i++) out[i] = cps.get(i);
-        return out;
+        return count;
     }
 
     private static boolean shouldJoinKoreanG2pBigram(String word, String nextWord) {
@@ -656,11 +804,13 @@ public final class SpicyRomanizer {
     }
 
     private static boolean endsWithHangulCoda(String text, int coda) {
-        if (text == null) return false;
-        for (int i = text.length(); i > 0; ) {
+        return text != null && endsWithHangulCoda(text, 0, text.length(), coda);
+    }
+
+    private static boolean endsWithHangulCoda(String text, int start, int end, int coda) {
+        for (int i = end; i > start; ) {
             int cp = text.codePointBefore(i);
-            int[] syl = decompose(cp);
-            if (syl != null) return syl[2] == coda;
+            if (cp >= 0xAC00 && cp <= 0xD7A3) return (cp - 0xAC00) % 28 == coda;
             if (!Character.isWhitespace(cp)) return false;
             i -= Character.charCount(cp);
         }
@@ -669,17 +819,20 @@ public final class SpicyRomanizer {
 
     private static String pronounceKoreanLDependent(String word) {
         String pronounced = SpicyKoreanG2P.pronounceHangulForDisplay(word);
-        int[] cps = pronounced.codePoints().toArray();
-        for (int i = 0; i < cps.length; i++) {
-            int[] syl = decompose(cps[i]);
-            if (syl == null) continue;
-            syl[0] = tenseKoreanOnset(syl[0]);
-            cps[i] = composeHangul(syl[0], syl[1], syl[2]);
-            break;
+        int len = pronounced.length();
+        for (int i = 0; i < len; i++) {
+            char c = pronounced.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onset = tenseKoreanOnset(s / 588);
+                char replaced = (char) composeHangul(onset, (s % 588) / 28, s % 28);
+                if (replaced == c) return pronounced;
+                char[] chars = pronounced.toCharArray();
+                chars[i] = replaced;
+                return new String(chars);
+            }
         }
-        StringBuilder out = new StringBuilder();
-        for (int cp : cps) out.appendCodePoint(cp);
-        return out.toString();
+        return pronounced;
     }
 
     private static int tenseKoreanOnset(int onset) {
@@ -691,43 +844,88 @@ public final class SpicyRomanizer {
         return onset;
     }
 
-
     private static int composeHangul(int onset, int vowel, int coda) {
         return 0xAC00 + (onset * 588) + (vowel * 28) + coda;
     }
 
     private static String romanizePronouncedHangul(String text, boolean vn) {
-        StringBuilder out = new StringBuilder();
+        int len = text.length();
+        StringBuilder out = new StringBuilder(len * 3);
         int prevCoda = 0;
         int runIndex = 0;
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            int[] syl = decompose(cp);
-            if (syl == null) {
+        for (int i = 0; i < len; ) {
+            char c = text.charAt(i);
+            if (c >= 0xAC00 && c <= 0xD7A3) {
+                int s = c - 0xAC00;
+                int onsetIdx = s / 588;
+                int vowelIdx = (s % 588) / 28;
+                int codaIdx = s % 28;
+                if (vowelIdx == 19 && (onsetIdx != 11 || runIndex > 0)) vowelIdx = 20;
+                String onset = onsetIdx == 5 && prevCoda == 8 ? "l" : SpicyKoreanG2P.ONSET[onsetIdx];
+                out.append(onset).append(vowel(vowelIdx, vn)).append(SpicyKoreanG2P.codaRoman(codaIdx));
+                prevCoda = codaIdx;
+                runIndex++;
+                i++;
+            } else {
+                int cp = text.codePointAt(i);
                 out.appendCodePoint(cp);
                 if (Character.isWhitespace(cp)) {
                     prevCoda = 0;
                     runIndex = 0;
                 }
-            } else {
-                applyKoreanUiPronunciation(syl, runIndex);
-                String onset = syl[0] == 5 && prevCoda == 8 ? "l" : SpicyKoreanG2P.ONSET[syl[0]];
-                out.append(onset).append(vowel(syl[1], vn)).append(SpicyKoreanG2P.codaRoman(syl[2]));
-                prevCoda = syl[2];
-                runIndex++;
+                i += Character.charCount(cp);
             }
-            i += Character.charCount(cp);
         }
         return out.toString();
     }
 
-    private static void applyKoreanUiPronunciation(int[] syl, int runIndex) {
-        if (syl == null || syl[1] != 19) return; // ㅢ
-        if (syl[0] != 11 || runIndex > 0) syl[1] = 20; // ㅣ
-    }
-
     private static String pronounceKoreanForDisplay(String text) {
-        return SpicyKoreanG2P.pronounceHangulForDisplay(text);
+        String pronounced = SpicyKoreanG2P.pronounceHangulForDisplay(text);
+        if (pronounced == null || pronounced.length() < 3 || pronounced.length() != text.length()) {
+            return pronounced;
+        }
+        int len = text.length();
+        boolean hasSpace = false;
+        for (int i = 0; i < len; i++) {
+            if (isRegexSpace(text.charAt(i))) {
+                hasSpace = true;
+                break;
+            }
+        }
+        if (!hasSpace) return pronounced;
+        char[] chars = null;
+        int prevStart = -1;
+        int prevEnd = -1;
+        int pos = 0;
+        while (pos < len) {
+            if (isRegexSpace(text.charAt(pos))) {
+                pos++;
+                continue;
+            }
+            int start = pos;
+            while (pos < len && !isRegexSpace(text.charAt(pos))) pos++;
+            int end = pos;
+            if (prevEnd > prevStart && end - start <= 2
+                    && endsWithHangulCoda(text, prevStart, prevEnd, 8)
+                    && KOREAN_DEPENDENT_NOUNS_AFTER_L.contains(text.substring(start, end))) {
+                for (int k = start; k < end; k++) {
+                    char c = pronounced.charAt(k);
+                    if (c >= 0xAC00 && c <= 0xD7A3) {
+                        int s = c - 0xAC00;
+                        int onset = tenseKoreanOnset(s / 588);
+                        char replaced = (char) composeHangul(onset, (s % 588) / 28, s % 28);
+                        if (replaced != c) {
+                            if (chars == null) chars = pronounced.toCharArray();
+                            chars[k] = replaced;
+                        }
+                        break;
+                    }
+                }
+            }
+            prevStart = start;
+            prevEnd = end;
+        }
+        return chars == null ? pronounced : new String(chars);
     }
 
     private static String exactKoreanDisplay(String text, boolean vn) {

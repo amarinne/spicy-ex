@@ -865,4 +865,32 @@ public class AiOpenAiProviderTest {
         assertTrue(result.ok);
         assertEquals(400, result.models.size());
     }
+
+    @Test
+    public void lowerOutputCapIgnoresStatusCodesModelDatesAndParameterRenameErrors() {
+        String renameWithDateAndCode = "{\"error\":{\"code\":400,"
+                + "\"message\":\"Unsupported parameter: 'max_tokens' is not supported for "
+                + "gpt-5-2025-08-07. Use 'max_completion_tokens' instead.\","
+                + "\"request_id\":\"req_12345\"}}";
+        assertEquals(0, AiOpenAiProvider.lowerOutputCap(renameWithDateAndCode, 131072));
+        assertEquals(8192, AiOpenAiProvider.lowerOutputCap("{\"error\":{\"code\":400,"
+                + "\"message\":\"Model gpt-5-2025-08-07 supports at most 8192 output tokens.\","
+                + "\"request_id\":\"req_99999\"}}", 131072));
+
+        List<String> bodies = new ArrayList<>();
+        AiOpenAiProvider dated = new AiOpenAiProvider("https://dated-rename.example.org/v1",
+                () -> KEY, scripted(bodies,
+                        status(400, renameWithDateAndCode),
+                        ok(completion("1. hello")),
+                        ok(completion("1. again"))));
+        assertTrue(dated.generateChunk(request(), config(), new AiSignal()).ok);
+        assertEquals(AiContract.MAX_CONFIGURED_OUTPUT_TOKENS,
+                parse(bodies.get(1)).get("max_completion_tokens").getAsInt());
+        assertFalse(parse(bodies.get(1)).has("max_tokens"));
+
+        // Ensure OUTPUT_CAP was not poisoned on subsequent calls.
+        assertTrue(dated.generateChunk(request(), config(), new AiSignal()).ok);
+        assertEquals(AiContract.MAX_CONFIGURED_OUTPUT_TOKENS,
+                parse(bodies.get(2)).get("max_tokens").getAsInt());
+    }
 }

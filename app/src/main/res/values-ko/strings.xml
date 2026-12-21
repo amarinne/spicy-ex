@@ -395,7 +395,7 @@
     <string name="lyrics_ai_retry_warning_title">AI 요청을 다시 보낼까요?</string>
     <string name="lyrics_ai_retry_warning">요청이 실패했습니다. 그래도 다시 시도할까요?</string>
     <string name="lyrics_ai_cancel">취소</string>
-    <string name="lyrics_ai_refine_again">다시 다듬기…</string>
+    <string name="lyrics_ai_refine_again">다시 다듬기</string>
     <string name="lyrics_ai_restore_baseline">기본 결과로 되돌리기</string>
     <string name="lyrics_ai_restore_google">Google 번역으로 되돌리기</string>
     <string name="lyrics_ai_refined_google">Google 번역을 AI가 다듬었습니다.</string>
@@ -450,7 +450,7 @@
     <string name="settings_layout_editor_artwork_hint">모서리 핸들을 끌면 크기가, 앨범 아트를 위아래로 끌면 위치가 바뀝니다.</string>
     <string name="settings_layout_editor_focus_hint">가사 위의 선을 직접 끌어도 됩니다.</string>
     <string name="settings_layout_editor_blur_intensity_hint">0%에서는 꺼지고, 값을 높일수록 먼 줄이 더 흐려집니다.</string>
-    <string name="settings_card_editor">재생 중 카드 편집기…</string>
+    <string name="settings_card_editor">재생 중 카드 편집기</string>
     <string name="settings_layout_editor_demo_lyrics">데모</string>
     <string name="settings_layout_editor_live_lyrics">실제 가사</string>
     <string name="settings_layout_editor_element_card">재생 중 카드</string>

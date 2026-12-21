@@ -8,6 +8,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -91,7 +94,7 @@ public final class AiGeminiProvider implements AiProvider {
         for (int page = 0; page < MAX_DISCOVERY_PAGES; page++) {
             if (signal != null) signal.throwIfAborted();
             String url = BASE_URL + "/models?pageSize=100"
-                    + (pageToken.isEmpty() ? "" : "&pageToken=" + pageToken);
+                    + (pageToken.isEmpty() ? "" : "&pageToken=" + encodeQueryValue(pageToken));
             AiHttp.Result result = transport.get(url, headers(key), signal,
                     AiContract.MAX_MODEL_LIST_BYTES);
             if (!result.ok()) return AiModelListResult.failed(failureOf(result));
@@ -161,7 +164,7 @@ public final class AiGeminiProvider implements AiProvider {
         if (signal != null) signal.throwIfAborted();
         String key = secret();
         if (key.isEmpty()) return AiProviderResult.failed(AiProviderFailure.auth());
-        if (config == null || config.model == null || config.model.name.isEmpty()) {
+        if (config == null || config.model == null || !isValidModelSegment(config.model.name)) {
             return AiProviderResult.failed(AiProviderFailure.modelUnavailable());
         }
 
@@ -352,10 +355,34 @@ public final class AiGeminiProvider implements AiProvider {
             return AiUsage.UNREPORTED;
         }
         JsonObject usage = body.getAsJsonObject("usageMetadata");
-        int input = intOf(usage, "promptTokenCount");
-        int output = intOf(usage, "candidatesTokenCount");
+        int input = Math.max(0, intOf(usage, "promptTokenCount"));
+        int candidates = Math.max(0, intOf(usage, "candidatesTokenCount"));
+        int thoughts = Math.max(0, intOf(usage, "thoughtsTokenCount"));
+        int output = (int) Math.min(Integer.MAX_VALUE, (long) candidates + thoughts);
         if (input <= 0 && output <= 0) return AiUsage.UNREPORTED;
         return AiUsage.of(input, output);
+    }
+
+    private static String encodeQueryValue(String value) {
+        try {
+            return URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20");
+        } catch (UnsupportedEncodingException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    private static boolean isValidModelSegment(String name) {
+        if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)
+                || name.contains("..")) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            boolean allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+            if (!allowed) return false;
+        }
+        return true;
     }
 
     // --- shared -------------------------------------------------------------

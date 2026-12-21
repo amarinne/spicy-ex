@@ -117,6 +117,8 @@ public final class AiHttp {
                     local = new OkHttpClient.Builder()
                             // Happy Eyeballs: race IPv4/IPv6 instead of trying routes in order.
                             .fastFallback(true)
+                            .followRedirects(false)
+                            .followSslRedirects(false)
                             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -141,14 +143,15 @@ public final class AiHttp {
 
     public static Result get(String url, Map<String, String> headers, AiSignal signal,
                              int maxResponseBytes) {
-        return execute(request(url, headers).get().build(), signal, maxResponseBytes, "get");
+        return execute(() -> request(url, headers).get().build(),
+                signal, maxResponseBytes, "get", null);
     }
 
     public static Result postJson(String url, Map<String, String> headers, String json,
                                   AiSignal signal, int maxResponseBytes) {
-        Request.Builder builder = request(url, headers)
-                .post(RequestBody.create(AiText.nz(json).getBytes(StandardCharsets.UTF_8), JSON));
-        return execute(builder.build(), signal, maxResponseBytes, "post");
+        return execute(() -> request(url, headers)
+                .post(RequestBody.create(AiText.nz(json).getBytes(StandardCharsets.UTF_8), JSON))
+                .build(), signal, maxResponseBytes, "post", null);
     }
 
     /** Receives each server-sent event's {@code data} payload, in order. */
@@ -173,14 +176,19 @@ public final class AiHttp {
      */
     public static Result postJsonStream(String url, Map<String, String> headers, String json,
                                         AiSignal signal, int maxResponseBytes, StreamSink sink) {
-        Request.Builder builder = request(url, headers)
+        return execute(() -> request(url, headers)
                 .header("Accept", "text/event-stream, application/json")
-                .post(RequestBody.create(AiText.nz(json).getBytes(StandardCharsets.UTF_8), JSON));
-        return execute(builder.build(), signal, maxResponseBytes, "stream", sink);
+                .post(RequestBody.create(AiText.nz(json).getBytes(StandardCharsets.UTF_8), JSON))
+                .build(), signal, maxResponseBytes, "stream", sink);
     }
 
     private static Result readStream(Response response, int maxBytes, StreamSink sink)
             throws IOException {
+        return readStream(response, maxBytes, sink, MAX_STREAM_BYTES);
+    }
+
+    static Result readStream(Response response, int maxBytes, StreamSink sink,
+                             long maxStreamBytes) throws IOException {
         ResponseBody body = response.body();
         String type = body == null || body.contentType() == null
                 ? "" : body.contentType().toString().toLowerCase(java.util.Locale.ROOT);
@@ -189,14 +197,65 @@ public final class AiHttp {
         }
         BufferedSource source = body.source();
         long bytes = 0L;
-        String line;
-        while ((line = source.readUtf8Line()) != null) {
-            bytes += line.length() + 1L;
-            if (bytes > MAX_STREAM_BYTES) return Result.failed(AiProviderFailure.oversized(bytes));
+        boolean firstLine = true;
+        StringBuilder eventData = new StringBuilder();
+        boolean hasData = false;
+        while (!source.exhausted()) {
+            long remaining = maxStreamBytes - bytes;
+            if (remaining <= 0L) {
+                return Result.failed(AiProviderFailure.oversized(bytes + 1L));
+            }
+            long nl = source.indexOf((byte) '\n', 0L, remaining);
+            String line;
+            long consumed;
+            if (nl >= 0L) {
+                consumed = nl + 1L;
+                if (nl > 0L && source.getBuffer().getByte(nl - 1L) == '\r') {
+                    line = source.readUtf8(nl - 1L);
+                    source.skip(2L);
+                } else {
+                    line = source.readUtf8(nl);
+                    source.skip(1L);
+                }
+            } else {
+                if (source.request(remaining + 1L)) {
+                    return Result.failed(AiProviderFailure.oversized(bytes + remaining + 1L));
+                }
+                long buffered = source.getBuffer().size();
+                if (buffered == 0L) break;
+                consumed = buffered;
+                if (source.getBuffer().getByte(buffered - 1L) == '\r') {
+                    line = source.readUtf8(buffered - 1L);
+                    source.skip(1L);
+                } else {
+                    line = source.readUtf8(buffered);
+                }
+            }
+            bytes += consumed;
+            if (firstLine) {
+                firstLine = false;
+                if (line.startsWith("\uFEFF")) line = line.substring(1);
+            }
+            if (line.isEmpty()) {
+                if (!hasData) continue;
+                String payload = eventData.toString().trim();
+                eventData.setLength(0);
+                hasData = false;
+                if (payload.equals("[DONE]")) break;
+                if (!payload.isEmpty()) sink.onData(payload);
+                continue;
+            }
             if (!line.startsWith("data:")) continue;
-            String data = line.substring(5).trim();
-            if (data.equals("[DONE]")) break;
-            if (!data.isEmpty()) sink.onData(data);
+            String value = line.length() > 5 && line.charAt(5) == ' '
+                    ? line.substring(6) : line.substring(5);
+            if (!hasData && value.trim().equals("[DONE]")) break;
+            if (hasData) eventData.append('\n');
+            eventData.append(value);
+            hasData = true;
+        }
+        if (hasData) {
+            String payload = eventData.toString().trim();
+            if (!payload.isEmpty() && !payload.equals("[DONE]")) sink.onData(payload);
         }
         return Result.streamed(response.code(), bytes);
     }
@@ -211,13 +270,17 @@ public final class AiHttp {
         return builder;
     }
 
-    private static Result execute(Request request, AiSignal signal, int maxResponseBytes,
-                                  String operation) {
-        return execute(request, signal, maxResponseBytes, operation, null);
-    }
-
-    private static Result execute(Request request, AiSignal signal, int maxResponseBytes,
+    private static Result execute(java.util.function.Supplier<Request> requestFactory,
+                                  AiSignal signal, int maxResponseBytes,
                                   String operation, StreamSink sink) {
+        final Request request;
+        try {
+            request = requestFactory.get();
+        } catch (IllegalArgumentException invalid) {
+            // Never log invalid.getMessage(): OkHttp header validation can echo API keys.
+            Diagnostics.event("Ai" + TAG, operation + ":invalid_request");
+            return Result.failed(AiProviderFailure.requestRejected(0));
+        }
         final Call call = client().newCall(request);
         AiSignal.Registration registration = signal == null ? null
                 : signal.onAbort(new Runnable() {

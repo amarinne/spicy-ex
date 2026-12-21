@@ -22,14 +22,17 @@ import com.eza.spicyex.xposed.platform.XpLog;
 /** Owns the in-Spotify settings modal lifecycle and render-loop pause/resume. */
 final class LyricsSettingsDialogController {
     private final Activity activity;
-    private final VsyncFrameScheduler frameScheduler;
+    private final Runnable resumeFrameScheduler;
     private final LyricsAmbientController ambientController;
     private final LyricsHost host;
     private final Runnable onClosed;
     private final java.util.function.IntConsumer onOpenLayoutEditor;
     private final Runnable onResyncTiming;
+    private final java.util.function.BooleanSupplier isShellRunning;
     private final String logTag;
     private Dialog currentDialog;
+    private Runnable currentDismissAction;
+    private boolean[] currentSuppressResume;
     private PanelSurface currentSurface;
     private SettingsPanel currentPanel;
     private View systemBarScrim;
@@ -43,15 +46,33 @@ final class LyricsSettingsDialogController {
             Runnable onClosed,
             java.util.function.IntConsumer onOpenLayoutEditor,
             Runnable onResyncTiming,
+            java.util.function.BooleanSupplier isShellRunning,
+            String logTag
+    ) {
+        this(activity, frameScheduler == null ? () -> {} : frameScheduler::start,
+                ambientController, host, onClosed, onOpenLayoutEditor, onResyncTiming,
+                isShellRunning, logTag);
+    }
+
+    LyricsSettingsDialogController(
+            Activity activity,
+            Runnable resumeFrameScheduler,
+            LyricsAmbientController ambientController,
+            LyricsHost host,
+            Runnable onClosed,
+            java.util.function.IntConsumer onOpenLayoutEditor,
+            Runnable onResyncTiming,
+            java.util.function.BooleanSupplier isShellRunning,
             String logTag
     ) {
         this.activity = activity;
-        this.frameScheduler = frameScheduler;
+        this.resumeFrameScheduler = resumeFrameScheduler;
         this.ambientController = ambientController;
         this.host = host;
         this.onClosed = onClosed;
         this.onOpenLayoutEditor = onOpenLayoutEditor;
         this.onResyncTiming = onResyncTiming;
+        this.isShellRunning = isShellRunning;
         this.logTag = logTag;
     }
 
@@ -152,27 +173,14 @@ final class LyricsSettingsDialogController {
                 if ((r - l) != (or - ol) || (b - t) != (ob - ot)) applyCardSize(panelView, halfMode);
             });
 
-            dialog.setOnDismissListener(d -> {
-                if (currentDialog == dialog) {
-                    currentDialog = null;
-                    currentSurface = null;
-                    currentPanel = null;
-                }
-                removeSystemBarScrim();
-                frameScheduler.start();
-                // Source toggles and order are saved inside the panel; the session re-seats the
-                // current track from stored candidates instead of waiting for the next track.
-                host.reconcileLyricsSources();
-                onClosed.run();
-                if (openLayoutEditorPending[0] != 0) {
-                    int mode = openLayoutEditorPending[0];
-                    openLayoutEditorPending[0] = 0;
-                    if (onOpenLayoutEditor != null) onOpenLayoutEditor.accept(mode);
-                }
-            });
+            final boolean[] suppressResume = {false};
+            dialog.setOnDismissListener(d ->
+                    onDialogDismissed(dialog, suppressResume, openLayoutEditorPending));
 
             dialog.show();
             currentDialog = dialog;
+            currentDismissAction = dialog::dismiss;
+            currentSuppressResume = suppressResume;
             currentSurface = surface;
             currentPanel = panel;
             PanelSurface.configureWindow(dialog.getWindow());
@@ -180,10 +188,44 @@ final class LyricsSettingsDialogController {
             return true;
         } catch (Throwable t) {
             XpLog.log(logTag + " settings dialog failed: " + t);
-            if (currentDialog != null) currentDialog.dismiss();
-            removeSystemBarScrim();
+            dismissImmediately();
             return false;
         }
+    }
+
+    /** Package-private seam: drives dismiss cleanup and guards against resuming a stopped shell. */
+    void onDialogDismissed(Dialog dialog, boolean[] suppressResume, int[] openLayoutEditorPending) {
+        if (dialog == null || currentDialog == dialog) {
+            currentDialog = null;
+            currentDismissAction = null;
+            currentSuppressResume = null;
+            currentSurface = null;
+            currentPanel = null;
+        }
+        removeSystemBarScrim();
+        boolean suppressed = suppressResume != null && suppressResume[0];
+        if (suppressed || (isShellRunning != null && !isShellRunning.getAsBoolean())) {
+            if (openLayoutEditorPending != null) openLayoutEditorPending[0] = 0;
+            return;
+        }
+        if (resumeFrameScheduler != null) resumeFrameScheduler.run();
+        // Source toggles and order are saved inside the panel; the session re-seats the
+        // current track from stored candidates instead of waiting for the next track.
+        if (host != null) host.reconcileLyricsSources();
+        if (onClosed != null) onClosed.run();
+        if (openLayoutEditorPending != null && openLayoutEditorPending[0] != 0) {
+            int mode = openLayoutEditorPending[0];
+            openLayoutEditorPending[0] = 0;
+            if (onOpenLayoutEditor != null) onOpenLayoutEditor.accept(mode);
+        }
+    }
+
+    /** Package-private seam for JVM tests to register an active dialog without Android WindowManager. */
+    boolean[] beginTestSession(Runnable dismissAction) {
+        boolean[] suppressResume = {false};
+        currentDismissAction = dismissAction;
+        currentSuppressResume = suppressResume;
+        return suppressResume;
     }
 
     private View createSystemBarScrim(ViewGroup parent) {
@@ -236,6 +278,33 @@ final class LyricsSettingsDialogController {
         if (!isShowing() || currentSurface == null) return false;
         currentSurface.exit(null);
         return true;
+    }
+
+    /** Tears down any open settings dialog during shell stop without resuming the render loop. */
+    void dismissImmediately() {
+        boolean[] suppress = currentSuppressResume;
+        if (suppress != null) {
+            suppress[0] = true;
+            currentSuppressResume = null;
+        }
+        Dialog dialog = currentDialog;
+        Runnable dismissAction = currentDismissAction;
+        currentDialog = null;
+        currentDismissAction = null;
+        currentSurface = null;
+        currentPanel = null;
+        removeSystemBarScrim();
+        if (dismissAction != null) {
+            try {
+                dismissAction.run();
+            } catch (Throwable ignored) {
+            }
+        } else if (dialog != null) {
+            try {
+                dialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /** A settings list reads best at phone width; wider just makes every row a long empty bar. */

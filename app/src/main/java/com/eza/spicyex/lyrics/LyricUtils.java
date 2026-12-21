@@ -82,7 +82,14 @@ public final class LyricUtils {
 
     /** Normalize an ISO-639-1/2/3 tag, locale tag, or English language name to lower-case ISO-2. */
     public static String toIso2(String sourceLang) {
-        String source = safe(sourceLang).trim().replace('_', '-').toLowerCase(Locale.ROOT);
+        if (sourceLang == null || sourceLang.isEmpty()) return "";
+        int len = sourceLang.length();
+        if (len == 2) {
+            char c0 = sourceLang.charAt(0);
+            char c1 = sourceLang.charAt(1);
+            if (c0 >= 'a' && c0 <= 'z' && c1 >= 'a' && c1 <= 'z') return sourceLang;
+        }
+        String source = sourceLang.trim().replace('_', '-').toLowerCase(Locale.ROOT);
         if (source.length() == 2) return source;
         if (source.length() > 2 && source.charAt(2) == '-') return source.substring(0, 2);
         switch (source) {
@@ -147,9 +154,13 @@ public final class LyricUtils {
     /** Extract the bare track id from a Spotify "spotify:track:ID" URI; "" if not a track URI. */
     public static String trackIdFromUri(String uri) {
         if (uri == null) return "";
-        String[] parts = uri.split(":");
-        if (parts.length >= 3 && "track".equals(parts[1])) return parts[2];
-        return "";
+        int first = uri.indexOf(':');
+        if (first < 0) return "";
+        int second = uri.indexOf(':', first + 1);
+        if (second < 0) return "";
+        if (second - first - 1 != 5 || !uri.regionMatches(first + 1, "track", 0, 5)) return "";
+        int third = uri.indexOf(':', second + 1);
+        return third < 0 ? uri.substring(second + 1) : uri.substring(second + 1, third);
     }
 
     /**
@@ -160,9 +171,15 @@ public final class LyricUtils {
      */
     public static String spotifyUriToWebUrl(String uri) {
         if (uri == null) return "";
-        String[] parts = uri.split(":");
-        if (parts.length < 3 || isBlank(parts[1]) || isBlank(parts[2])) return "";
-        return "https://open.spotify.com/" + parts[1] + "/" + parts[2];
+        int first = uri.indexOf(':');
+        if (first < 0) return "";
+        int second = uri.indexOf(':', first + 1);
+        if (second < 0) return "";
+        int third = uri.indexOf(':', second + 1);
+        String type = uri.substring(first + 1, second);
+        String id = third < 0 ? uri.substring(second + 1) : uri.substring(second + 1, third);
+        if (isBlank(type) || isBlank(id)) return "";
+        return "https://open.spotify.com/" + type + "/" + id;
     }
 
     /** Compact binary size: B, KB, MB, GB; one decimal only when it carries information. */

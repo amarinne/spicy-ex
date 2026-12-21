@@ -16,7 +16,7 @@ import static org.junit.Assert.assertFalse;
  * path. These assertions pin outputs that only the plain package can produce: the reader answers
  * 嗯 with the pinyin-data default and 谱 with a caron, so a regression that routes Standard Pinyin
  * through the reader fails here. The structural half of the guard lives in
- * {@code scripts/check_repo_invariants.py} (plain-pinyin-package).
+ * {@code scripts/repo_invariants.py} (plain-pinyin-package).
  */
 public class StandardPinyinPackageTest {
     private static String plain(String text, boolean tones) {

@@ -111,6 +111,108 @@ public class NativeLyricsNetworkHookTest {
         assertEquals(TRACK_A, capturedTrack.get());
     }
 
+    public static final class AltRequest {
+        private final String u;
+        AltRequest(String u) { this.u = u; }
+        public String url() { return u; }
+    }
+
+    public static final class AltResponse {
+        private final Object b;
+        AltResponse(Object b) { this.b = b; }
+        public Object body() { return b; }
+    }
+
+    @Test public void concurrentMixedTrafficLeavesPendingEmptyAndCapturesAllLyrics() throws Throwable {
+        final java.util.concurrent.atomic.AtomicInteger totalCaptured =
+                new java.util.concurrent.atomic.AtomicInteger();
+        source.addNativeListener((id, doc) -> totalCaptured.incrementAndGet());
+        final Method pairing = NativeLyricsNetworkHook.class.getDeclaredMethod(
+                "pairRequestWithBody", Object[].class, Object.class, NativeLyricsSource.class);
+        pairing.setAccessible(true);
+        final Request artReq = new Request.Builder()
+                .url("https://i.scdn.co/image/ab67616d0000b273abcdef0123456789").build();
+        final Request apiReq = new Request.Builder()
+                .url("https://api-partner.spotify.com/pathfinder/v1/query?op=getTrack").build();
+        final Request lyricsReq = new Request.Builder()
+                .url("https://spclient.wg.spotify.com/color-lyrics/v2/track/" + TRACK_A).build();
+        final byte[] binBytes = new byte[128];
+        binBytes[0] = (byte) 0x89;
+        final String apiJson = "{\"items\":[{\"id\":\"x\",\"name\":\"Not lyrics at all\",\"duration_ms\":200000}]}";
+        final String lyricsJson = "{\"lines\":[{\"words\":\"Hello world\",\"startTimeInMs\":1000}]}";
+
+        int threads = 4;
+        int iters = 50;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            final int tid = t;
+            futures.add(pool.submit(() -> {
+                try {
+                    for (int i = 0; i < iters; i++) {
+                        ResponseBody binBody = ResponseBody.create(MediaType.get("application/octet-stream"), binBytes);
+                        Response binResp = new Response.Builder().request(artReq).protocol(Protocol.HTTP_1_1)
+                                .code(200).message("OK").body(binBody).build();
+                        pairing.invoke(null, new Object[]{artReq}, binResp, source);
+                        call("bytes", binBody, null);
+                        call("close", binBody, null);
+
+                        ResponseBody jsonBody = ResponseBody.create(MediaType.get("application/json"), apiJson);
+                        AltRequest altApi = new AltRequest("https://api-partner.spotify.com/pathfinder/v1/query");
+                        pairing.invoke(null, new Object[]{altApi}, new AltResponse(jsonBody), source);
+                        call("string", jsonBody, null);
+                        call("close", jsonBody, null);
+
+                        if (i % 10 == 0) {
+                            ResponseBody lBody = ResponseBody.create(MediaType.get("application/json"), lyricsJson);
+                            if ((tid & 1) == 0) {
+                                Response lResp = new Response.Builder().request(lyricsReq)
+                                        .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(lBody).build();
+                                pairing.invoke(null, new Object[]{lyricsReq}, lResp, source);
+                            } else {
+                                AltRequest altLyrics = new AltRequest(
+                                        "https://spclient.wg.spotify.com/lyrics/v3/track/" + TRACK_B);
+                                pairing.invoke(null, new Object[]{altLyrics}, new AltResponse(lBody), source);
+                            }
+                            call("string", lBody, null);
+                            call("close", lBody, null);
+                        }
+                    }
+                } catch (Throwable failure) {
+                    throw new RuntimeException(failure);
+                }
+            }));
+        }
+        pool.shutdown();
+        for (java.util.concurrent.Future<?> f : futures) f.get();
+        assertEquals(threads * (iters / 10), totalCaptured.get());
+        assertTrue("PENDING must be empty after traffic", pending().isEmpty());
+    }
+
+    @Test public void unclosedPairedBodiesStayBoundedAndPreserveIdentitySemantics() throws Throwable {
+        List<ResponseBody> leaked = new ArrayList<>();
+        for (int i = 0; i < 180; i++) {
+            ResponseBody body = pairedBody(TRACK_A);
+            leaked.add(body);
+        }
+        assertTrue("PENDING size must be capped at 128, got " + pending().size(), pending().size() <= 128);
+        assertFalse("oldest unclosed body must have been evicted", pending().containsKey(leaked.get(0)));
+        assertEquals(TRACK_A, pending().get(leaked.get(leaked.size() - 1)));
+
+        // Distinct instances that are equal by equals() must stay distinct by identity.
+        String k1 = new String("same-value");
+        String k2 = new String("same-value");
+        pending().put(k1, TRACK_A);
+        pending().put(k2, TRACK_B);
+        try {
+            assertEquals(TRACK_A, pending().get(k1));
+            assertEquals(TRACK_B, pending().get(k2));
+        } finally {
+            pending().remove(k1);
+            pending().remove(k2);
+        }
+    }
+
     private ResponseBody pairedBody(String id) throws Exception {
         ResponseBody body = ResponseBody.create(MediaType.get("application/json"),
                 "{\"lines\":[{\"words\":\"Hello\",\"startTimeInMs\":1000}]}");

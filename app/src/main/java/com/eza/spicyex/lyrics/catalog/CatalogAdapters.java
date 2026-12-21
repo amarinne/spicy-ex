@@ -22,6 +22,7 @@ import com.eza.spicyex.lyrics.session.CanonicalSourceCodec;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * Provider outcome adapters: every source persists its own results and outcomes under its own
@@ -131,6 +132,18 @@ public final class CatalogAdapters {
                                         LyricsDocument doc, MatchMethod method,
                                         String providerItemId, String rawPayload,
                                         int adapterRevision) {
+        return recordSuccess(context, source, track, doc, method, providerItemId, rawPayload,
+                adapterRevision, null);
+    }
+
+    /**
+     * Commits a provider success when {@code allowCommit} (checked inside the catalog transaction)
+     * still permits it, avoiding outer locks across SQLite I/O.
+     */
+    public static boolean recordSuccess(Context context, SourceId source, SpotifyTrack track,
+                                        LyricsDocument doc, MatchMethod method,
+                                        String providerItemId, String rawPayload,
+                                        int adapterRevision, BooleanSupplier allowCommit) {
         if (doc == null) return false;
         // Stamp before storage: a refusal or failed write must retain the adapter's exact item.
         doc.catalogDelivery = new CatalogDelivery(source, providerItemId, method, false);
@@ -143,7 +156,13 @@ public final class CatalogAdapters {
             CatalogPolicy policy = CatalogPolicy.read(context);
             CatalogTrack row = CatalogTrack.of(track, now);
             CatalogStore.Committed committed = CatalogStore.transact(context, candidate.trackId,
-                    state -> CatalogDecisions.providerSuccess(state, policy, candidate, row, now));
+                    state -> {
+                        if (allowCommit != null && !allowCommit.getAsBoolean()) {
+                            return CatalogChange.refused(
+                                    CatalogDecisions.render(state, policy), "stale-org-access");
+                        }
+                        return CatalogDecisions.providerSuccess(state, policy, candidate, row, now);
+                    });
             boolean stored = committed.committed && committed.change != null
                     && !committed.change.putCandidates.isEmpty();
             if (stored) {

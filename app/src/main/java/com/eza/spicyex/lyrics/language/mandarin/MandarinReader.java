@@ -10,11 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -44,6 +41,11 @@ public final class MandarinReader {
             "model.f32", "model-vocab.json", "classes.txt", "characters.tsv", "digest.json",
             "phrases.tsv", "t2s.tsv", "jieba.tsv", "hmm.json"
     };
+    private static final String[] REQUIRED_SOURCES = {
+            "g2pM", "phrase-pinyin-data", "pinyin-data",
+            "opencc-js", "jieba-rs-dict", "jieba-rs-hmm"
+    };
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     /** Pack-relative paths of the manifest and every member the reader loads. */
     public static List<String> packPaths() {
@@ -80,109 +82,33 @@ public final class MandarinReader {
 
     /** Canonical eza式 reading line with model-first g2pM readings. */
     public MandarinReadingLine read(String text) {
-        String input = text == null ? "" : text;
-        MandarinG2pM.Line line = engine.read(input);
-        return build(input, line);
-    }
-
-    private MandarinReadingLine build(String text, MandarinG2pM.Line line) {
-        String[] source = MandarinG2pM.points(text);
-        String[] shaped = new String[source.length];
-        for (int index = 0; index < source.length; index++) {
-            shaped[index] = engine.normalize(source[index]);
-        }
-        List<MandarinToken> tokens = new ArrayList<>();
-        for (int start = 0; start < shaped.length; ) {
-            String tokenKind = kind(shaped[start]);
-            int end = start + 1;
-            while (end < shaped.length && kind(shaped[end]).equals(tokenKind)) end++;
-            if ("han".equals(tokenKind)) {
-                List<MandarinSegmenter.Surface> surfaces = segmenter.segment(slice(shaped, start, end));
-                for (MandarinSegmenter.Surface surface : surfaces) {
-                    int tokenStart = start + surface.start;
-                    int tokenEnd = start + surface.end;
-                    List<String> subwords = new ArrayList<>(surface.subwords.size());
-                    for (int[] range : surface.subwords) {
-                        subwords.add(MandarinG2pM.join(source, tokenStart + range[0], tokenStart + range[1]));
-                    }
-                    // Whole-token phrase readings decide alwaysNeutral: a word whose only reading
-                    // is neutral at a position keeps a preceding third tone (姐姐, 椅子, 耳朵);
-                    // one that can also give a full tone does not (想想). Look up directly by the
-                    // normalized token text only when a syllable is actually neutral.
-                    int tokenLen = tokenEnd - tokenStart;
-                    List<MandarinSyllable> syllables = new ArrayList<>(tokenLen);
-                    for (int index = tokenStart; index < tokenEnd; index++) {
-                        syllables.add(syllable(line.syllables.get(index), source[index], engine,
-                                tokenLen >= 2 ? surface.text : null, index - tokenStart));
-                    }
-                    tokens.add(new MandarinToken(MandarinG2pM.join(source, tokenStart, tokenEnd),
-                            tokenStart, tokenEnd, "han", surface.tag, subwords, syllables));
-                }
-            } else {
-                tokens.add(new MandarinToken(MandarinG2pM.join(source, start, end),
-                        start, end, tokenKind, "x", new ArrayList<>(), new ArrayList<>()));
-            }
-            start = end;
-        }
-        return new MandarinReadingLine(text, tokens);
+        return engine.readReadingLine(text == null ? "" : text, segmenter);
     }
 
     /**
-     * Layer 1 of eza式 revision 3: letters, the real tone and the N flag. 一 is always {@code yi1}
-     * and 不 is always {@code bu4}, also when the source data stores a sandhi form. A neutral keeps
-     * the citation tone the data has for the same letters; an intrinsically toneless syllable
-     * keeps tone 5.
+     * Bit-exact fast path for rendering a single BMP Han character in eza式 without running
+     * Jieba segmentation or multi-syllable sandhi (both are no-ops for a 1-character line).
      */
-    private static MandarinSyllable syllable(MandarinG2pM.Syllable syllable, String character,
-                                             MandarinG2pM engine, String phraseToken, int at) {
-        if (syllable.status == MandarinG2pM.Status.UNAVAILABLE) {
-            return MandarinSyllable.unavailable(syllable.reason);
+    public String renderSingleCharEza(String text, boolean tones) {
+        if (text == null || text.length() != 1 || Character.isSurrogate(text.charAt(0))) {
+            return MandarinEza.render(read(text), tones);
         }
-        if (syllable.status != MandarinG2pM.Status.READING) {
-            return MandarinSyllable.unavailable("No Mandarin reading is supplied for this character.");
+        String raw = engine.readSingleHanRaw(text.charAt(0));
+        if (raw == null) {
+            return java.text.Normalizer.isNormalized(text, java.text.Normalizer.Form.NFC)
+                    ? text : java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC);
         }
-        String raw = syllable.raw;
-        String letters = letters(raw);
-        int selectedTone = tone(raw);
-        boolean neutral = selectedTone == 5;
-        String[] candidates = syllable.candidates == null ? new String[0] : syllable.candidates;
-        // The real tone comes from an alternative with the same letters only; 了 keeps le5 because
-        // liao3 is a different syllable.
-        int citationTone = selectedTone;
-        if (neutral) {
-            for (String candidate : candidates) {
-                if (tone(candidate) != 5 && letters(candidate).equals(letters)) {
-                    citationTone = tone(candidate);
-                    break;
-                }
-            }
+        if ("?".equals(raw)) return "?";
+        char ch = text.charAt(0);
+        if (ch == '一') return MandarinSpelling.spell("yi", 1, tones);
+        if (ch == '不') return MandarinSpelling.spell("bu", 4, tones);
+        int len = raw.length();
+        char last = raw.charAt(len - 1);
+        if (last >= '1' && last <= '5') {
+            int tone = last == '5' ? 0 : (last - '0');
+            return MandarinSpelling.spell(raw.substring(0, len - 1), tone, tones);
         }
-        if ("一".equals(character)) {
-            letters = "yi";
-            citationTone = 1;
-            neutral = false;
-        } else if ("不".equals(character)) {
-            letters = "bu";
-            citationTone = 4;
-            neutral = false;
-        }
-        boolean alwaysNeutral = neutral && allNeutral(engine, phraseToken, candidates, raw, at);
-        List<String> alternatives = candidates.length > 1
-                ? new ArrayList<>(Arrays.asList(candidates)) : null;
-        return MandarinSyllable.fromData(letters, citationTone, neutral, alwaysNeutral,
-                syllable.basis, syllable.contextStart, syllable.contextEnd, null, alternatives);
-    }
-
-    private static boolean allNeutral(MandarinG2pM engine, String phraseToken,
-                                      String[] candidates, String raw, int at) {
-        if (phraseToken != null) {
-            int state = engine.phraseNeutralAt(phraseToken, at);
-            if (state >= 0) return state == 1;
-        }
-        if (candidates.length > 0) {
-            return at < candidates.length && tone(candidates[at]) == 5;
-        }
-        return at == 0 && tone(raw) == 5;
+        return MandarinSpelling.spell(raw.substring(0, len - 1), 0, tones);
     }
 
     static String letters(String syllable) {
@@ -197,7 +123,21 @@ public final class MandarinReader {
     /** Unicode-kind classes used by the portable reader; punctuation and symbols stay separate. */
     static String kind(String value) {
         if (value == null || value.isEmpty()) return "other";
-        int codePoint = value.codePointAt(0);
+        return kindOfCp(value.codePointAt(0));
+    }
+
+    static String kindOfCp(int codePoint) {
+        if (codePoint >= 0x4E00 && codePoint <= 0x9FCC) return "han";
+        if (codePoint < 0x80) {
+            if ((codePoint >= 'A' && codePoint <= 'Z') || (codePoint >= 'a' && codePoint <= 'z')) {
+                return "latin";
+            }
+            if (codePoint >= '0' && codePoint <= '9') return "digit";
+            if (codePoint == ' ' || (codePoint >= '\t' && codePoint <= '\r')
+                    || (codePoint >= 0x1C && codePoint <= 0x1F)) {
+                return "whitespace";
+            }
+        }
         Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
         if (script == Character.UnicodeScript.HAN) return "han";
         if (script == Character.UnicodeScript.LATIN) return "latin";
@@ -220,16 +160,11 @@ public final class MandarinReader {
         return MandarinG2pM.join(points, start, end);
     }
 
-    private static String[] slice(String[] values, int start, int end) {
-        String[] out = new String[end - start];
-        System.arraycopy(values, start, out, 0, out.length);
-        return out;
-    }
-
     /** Load and verify a pack. Throws on any missing, malformed, or modified file. */
     public static MandarinReader load(PackSource source) throws IOException {
+        MessageDigest md = newSha256();
         byte[] manifestBytes = source.manifest();
-        String version = ASSET_VERSION_PREFIX + sha256(manifestBytes);
+        String version = ASSET_VERSION_PREFIX + sha256Hex(md, manifestBytes);
         JsonObject manifest = JsonParser.parseString(
                 new String(manifestBytes, StandardCharsets.UTF_8)).getAsJsonObject();
         if (!MandarinG2pM.MANIFEST_SCHEMA.equals(string(manifest, "schema"))
@@ -239,7 +174,7 @@ public final class MandarinReader {
         if (!MandarinG2pM.POLICY_ID.equals(string(manifest.getAsJsonObject("policy"), "id"))) {
             throw new IOException("Unsupported Mandarin g2pM reading policy.");
         }
-        Set<String> sourceIds = new HashSet<>();
+        Set<String> sourceIds = new HashSet<>(16);
         JsonArray sources = manifest.getAsJsonArray("sources");
         if (sources == null || sources.size() == 0) {
             throw new IOException("Mandarin g2pM pack has no source records.");
@@ -252,31 +187,30 @@ public final class MandarinReader {
                 throw new IOException("Mandarin g2pM source has no licence.");
             }
         }
-        for (String required : new String[] {"g2pM", "phrase-pinyin-data", "pinyin-data",
-                "opencc-js", "jieba-rs-dict", "jieba-rs-hmm"}) {
+        for (String required : REQUIRED_SOURCES) {
             if (!sourceIds.contains(required)) {
                 throw new IOException("Mandarin g2pM pack is missing " + required + ".");
             }
         }
         JsonObject files = manifest.getAsJsonObject("files");
         if (files == null) throw new IOException("Mandarin g2pM pack has no file receipts.");
-        Map<String, byte[]> data = new HashMap<>(FILES.length * 2);
-        for (String name : FILES) {
+        byte[][] data = new byte[FILES.length][];
+        for (int i = 0; i < FILES.length; i++) {
+            String name = FILES[i];
             JsonObject entry = files.getAsJsonObject(name);
             if (entry == null) throw new IOException("Mandarin g2pM pack is missing " + name + ".");
             long expectedBytes = entry.get("bytes").getAsLong();
             String expectedSha = string(entry, "sha256");
             byte[] bytes = source.file(name);
             if (expectedSha == null || bytes.length != expectedBytes
-                    || !sha256(bytes).equals(expectedSha)) {
+                    || !sha256Matches(md, bytes, expectedSha)) {
                 throw new IOException("Modified Mandarin g2pM pack member: " + name);
             }
-            data.put(name, bytes);
+            data[i] = bytes;
         }
-        MandarinG2pM engine = MandarinG2pM.load(manifest, data.get("model.f32"),
-                data.get("model-vocab.json"), data.get("classes.txt"), data.get("characters.tsv"),
-                data.get("digest.json"), data.get("phrases.tsv"), data.get("t2s.tsv"));
-        MandarinSegmenter segmenter = MandarinSegmenter.load(data.get("jieba.tsv"), data.get("hmm.json"));
+        MandarinG2pM engine = MandarinG2pM.load(manifest, data[0],
+                data[1], data[2], data[3], data[4], data[5], data[6]);
+        MandarinSegmenter segmenter = MandarinSegmenter.load(data[7], data[8]);
         return new MandarinReader(engine, segmenter, version);
     }
 
@@ -286,17 +220,37 @@ public final class MandarinReader {
         return value == null || value.isJsonNull() ? null : value.getAsString();
     }
 
-    private static String sha256(byte[] value) {
+    private static MessageDigest newSha256() {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value);
-            StringBuilder out = new StringBuilder(digest.length * 2);
-            for (byte item : digest) {
-                out.append(Character.forDigit((item >> 4) & 0xf, 16));
-                out.append(Character.forDigit(item & 0xf, 16));
-            }
-            return out.toString();
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private static String sha256Hex(MessageDigest md, byte[] value) {
+        byte[] digest = md.digest(value);
+        char[] out = new char[digest.length * 2];
+        char[] hex = HEX;
+        for (int i = 0; i < digest.length; i++) {
+            int b = digest[i] & 0xFF;
+            out[i << 1] = hex[b >>> 4];
+            out[(i << 1) | 1] = hex[b & 0x0F];
+        }
+        return new String(out);
+    }
+
+    private static boolean sha256Matches(MessageDigest md, byte[] value, String expectedHex) {
+        byte[] digest = md.digest(value);
+        if (expectedHex.length() != digest.length * 2) return false;
+        char[] hex = HEX;
+        for (int i = 0; i < digest.length; i++) {
+            int b = digest[i] & 0xFF;
+            if (expectedHex.charAt(i << 1) != hex[b >>> 4]
+                    || expectedHex.charAt((i << 1) | 1) != hex[b & 0x0F]) {
+                return false;
+            }
+        }
+        return true;
     }
 }

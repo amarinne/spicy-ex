@@ -18,6 +18,8 @@ hs_err_pid*
 /artifacts/
 /tools/*
 !/tools/generate-jyutping-phrases.mjs
+!/tools/anchors.py
+!/tools/anchors_gearhead.py
 /scratch/
 node_modules/
 __pycache__/

@@ -72,8 +72,10 @@ public final class LyricsRowViewFactory {
             if (line.oppositeAligned) leadingPadding = dp(18);
             else trailingPadding = dp(18);
         }
-        row.setPaddingRelative(leadingPadding, topClearancePx(dp(10), multiplier, 0f, false),
-                trailingPadding, Math.round(dp(13) * multiplier));
+        boolean compactVerticalPadding = options != null && options.compactVerticalPadding;
+        int topPadding = compactVerticalPadding ? 0 : topClearancePx(dp(10), multiplier, 0f, false);
+        int bottomPadding = compactVerticalPadding ? 0 : Math.round(dp(13) * multiplier);
+        row.setPaddingRelative(leadingPadding, topPadding, trailingPadding, bottomPadding);
         row.setClickable(false);
         row.setClipChildren(false);
         row.setClipToPadding(false);
@@ -90,6 +92,10 @@ public final class LyricsRowViewFactory {
             int glyphCount = note ? 1 : 3;
             for (int i = 0; i < glyphCount; i++) {
                 SpicyAnimatedTextView dot = textFactory.createSecondaryAnimatedText(activity, note ? "♪" : "•", note ? 38 : 44, textFactory.resolveTypeface(true));
+                if (options != null && options.ink != null) {
+                    dot.setTextColor(options.ink.primaryColor);
+                    dot.setThemeInk(options.ink);
+                }
                 dot.setGravity(Gravity.CENTER);
                 dot.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(note ? 40 : 30), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -125,8 +131,9 @@ public final class LyricsRowViewFactory {
                 : LyricVisuals.lyricTextSizeSp(line.text, adaptiveTextSize);
         LyricsLineViewState.setBaseTextSp(line, Math.max(1, Math.round(textCurve * sizeMultiplier)));
         float baseTextPx = sp(LyricsLineViewState.baseTextSp(line));
-        row.setPaddingRelative(leadingPadding, topClearancePx(dp(10), multiplier, baseTextPx, showJapaneseFurigana),
-                trailingPadding, Math.round(dp(13) * multiplier));
+        row.setPaddingRelative(leadingPadding,
+                compactVerticalPadding ? 0 : topClearancePx(dp(10), multiplier, baseTextPx, showJapaneseFurigana),
+                trailingPadding, bottomPadding);
         String weight = options == null ? "Medium" : options.lyricWeight;
         String font = options == null ? "spotify" : options.lyricsFont;
         LyricsLineViewState.clearMainView(line);
@@ -159,7 +166,7 @@ public final class LyricsRowViewFactory {
         } else {
             buildLineLevelMain(row, line, showJapaneseFurigana, lineLevelFillTopDown,
                     options.lineLevelFillSentence, weight, font, wrapLongLines,
-                    options.adaptiveSectioningEnabled, options.sequentialLineFill);
+                    options.adaptiveSectioningEnabled, options.sequentialLineFill, options.ink);
         }
 
         boolean showingReadingLine = !line.bgLine
@@ -180,6 +187,10 @@ public final class LyricsRowViewFactory {
                 buildTimedRomanRow(row, line, options, romanizedWordProvider, wrapLongLines);
             } else if (showingReadingLine && !showAlignedRomaji) {
                 SpicyAnimatedTextView roman = textFactory.createSecondaryAnimatedText(activity, readingText, LyricVisuals.secondaryTextSizeSp(LyricsLineViewState.baseTextSp(line)), textFactory.resolveTypefaceForText(readingText, false));
+                if (options.ink != null) {
+                    roman.setTextColor(options.ink.secondaryColor);
+                    roman.setThemeInk(options.ink);
+                }
                 roman.setGravity(line.oppositeAligned ? Gravity.END : Gravity.START);
                 roman.setMaxLines(wrapLongLines ? 3 : 1);
                 applyAdaptiveWrapping(roman, wrapLongLines && options.adaptiveSectioningEnabled, false);
@@ -199,6 +210,10 @@ public final class LyricsRowViewFactory {
                         ? Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
                         : Typeface.create(textFactory.resolveTypeface(false), Typeface.ITALIC);
                 SpicyAnimatedTextView translated = textFactory.createSecondaryAnimatedText(activity, translationText, Math.max(13, LyricVisuals.secondaryTextSizeSp(LyricsLineViewState.baseTextSp(line)) - 1), translatedTypeface);
+                if (options.ink != null) {
+                    translated.setTextColor(options.ink.secondaryColor);
+                    translated.setThemeInk(options.ink);
+                }
                 translated.setGravity(line.oppositeAligned ? Gravity.END : Gravity.START);
                 translated.setMaxLines(wrapLongLines ? 3 : 1);
                 applyAdaptiveWrapping(translated, wrapLongLines && options.adaptiveSectioningEnabled, false);
@@ -229,7 +244,8 @@ public final class LyricsRowViewFactory {
 
     private void addStaticSecondary(LinearLayout row, String text, Options options, boolean wrap) {
         // Plain text has no timing registration, shader, glow, or word animation.
-        TextView view = textFactory.createText(activity, text, 20, Color.WHITE,
+        int color = options != null && options.ink != null ? options.ink.secondaryColor : Color.WHITE;
+        TextView view = textFactory.createText(activity, text, 20, color,
                 textFactory.resolveTypefaceForText(text, false));
         view.setLineSpacing(0f, 1.04f);
         view.setMaxLines(wrap ? 3 : 1);
@@ -279,8 +295,11 @@ public final class LyricsRowViewFactory {
     ) {
         boolean wrapLongLines = options == null || options.wrapLongLines;
         ViewGroup words = wrapLongLines ? new GlowFlexbox(activity) : new LinearLayout(activity);
-        if (words instanceof GlowFlexbox && showJapaneseFurigana) {
-            ((GlowFlexbox) words).setGlowLayerEnabled(false);
+        if (words instanceof GlowFlexbox) {
+            if (showJapaneseFurigana) ((GlowFlexbox) words).setGlowLayerEnabled(false);
+            if (options != null && options.ink != null) {
+                ((GlowFlexbox) words).setLineShadowSuppressed(!options.ink.lineShadowEnabled);
+            }
         }
         boolean rtlLine = isRtlLine(line);
         applyLineDirection(words, rtlLine);
@@ -438,7 +457,8 @@ public final class LyricsRowViewFactory {
             unit.setClipChildren(false);
             unit.setClipToPadding(false);
             List<String> letters = LyricVisuals.splitCodePoints(text.substring(cluster[0], cluster[1]));
-            addLetterViews(unit, line, seg, letters, letterIndex, total, weight, font);
+            addLetterViews(unit, line, seg, letters, letterIndex, total, weight, font,
+                    options == null ? null : options.ink);
             letterIndex += letters.size();
             FlexboxLayout.LayoutParams lp = new FlexboxLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -464,8 +484,8 @@ public final class LyricsRowViewFactory {
      *  {@code total} across the segment. */
     private void addLetterViews(ViewGroup parent, AppliedLine line, SyllableSegment seg,
                                 List<String> letters, int firstIndex, int total,
-                                String weight, String font) {
-        int color = line.bgLine ? Color.rgb(170, 170, 170) : Color.WHITE;
+                                String weight, String font, LyricsInk ink) {
+        int color = mainInkColor(line, ink);
         float step = 1f / Math.max(1, total);
         for (int i = 0; i < letters.size(); i++) {
             String text = letters.get(i);
@@ -473,6 +493,7 @@ public final class LyricsRowViewFactory {
             applyTextDirection(letterView, seg.text);
             letterView.setTextSize(LyricsLineViewState.baseTextSp(line));
             letterView.setTextColor(color);
+            if (ink != null) letterView.setThemeInk(ink);
             textFactory.applyLyricTypeface(letterView, text, weight, font);
             letterView.setIncludeFontPadding(true);
             letterView.setMaxLines(1);
@@ -783,7 +804,8 @@ public final class LyricsRowViewFactory {
 
     private View buildWordView(AppliedLine line, SyllableSegment seg, String displayText, boolean showJapaneseFurigana, int wordStart, String weight, String font,
                                Options options, boolean wrapLongLines) {
-        int color = line.bgLine ? Color.rgb(170, 170, 170) : Color.WHITE;
+        LyricsInk ink = options == null ? null : options.ink;
+        int color = mainInkColor(line, ink);
         boolean appleStyle = options != null && options.appleStyle;
         if (!showJapaneseFurigana && LyricVisuals.shouldUseLetterAnimator(seg, appleStyle)) {
             // Single-line on purpose: a segment that must wrap mid-word is Han/kana, and those are
@@ -795,7 +817,7 @@ public final class LyricsRowViewFactory {
             letters.setClipChildren(false);
             LyricsSyllableViewState.clearLetters(seg);
             List<String> letterTexts = LyricVisuals.splitCodePoints(displayText);
-            addLetterViews(letters, line, seg, letterTexts, 0, letterTexts.size(), weight, font);
+            addLetterViews(letters, line, seg, letterTexts, 0, letterTexts.size(), weight, font, ink);
             LyricsSyllableViewState.clearTextView(seg);
             return letters;
         }
@@ -805,6 +827,7 @@ public final class LyricsRowViewFactory {
         applyTextDirection(word, displayText);
         word.setTextSize(LyricsLineViewState.baseTextSp(line));
         word.setTextColor(color);
+        if (ink != null) word.setThemeInk(ink);
         textFactory.applyLyricTypeface(word, wordText, weight, font);
         word.setIncludeFontPadding(true);
         if (showJapaneseFurigana) {
@@ -857,8 +880,9 @@ public final class LyricsRowViewFactory {
     private void buildLineLevelMain(LinearLayout row, AppliedLine line, boolean showJapaneseFurigana,
                                     boolean lineLevelFillTopDown, boolean lineLevelFillSentence,
                                     String weight, String font, boolean wrapLongLines,
-                                    boolean adaptiveSectioningEnabled, boolean sequentialLineFill) {
-        int color = line.bgLine ? Color.rgb(170, 170, 170) : Color.WHITE;
+                                    boolean adaptiveSectioningEnabled, boolean sequentialLineFill,
+                                    LyricsInk ink) {
+        int color = mainInkColor(line, ink);
         SpicyAnimatedTextView main = new SpicyAnimatedTextView(activity);
         CharSequence mainText = showJapaneseFurigana ? FuriganaText.build(line) : line.text;
         if (!showJapaneseFurigana && adaptiveSectioningEnabled && line.displayLayoutGroups != null) {
@@ -867,6 +891,7 @@ public final class LyricsRowViewFactory {
         applyTextDirection(main, line.text);
         main.setTextSize(LyricsLineViewState.baseTextSp(line));
         main.setTextColor(color);
+        if (ink != null) main.setThemeInk(ink);
         textFactory.applyLyricTypeface(main, mainText, weight, font);
         main.setSelfGlow(true); // line-level row: no GlowFlexbox parent, draw its own halo
         main.setIncludeFontPadding(true);
@@ -1015,5 +1040,13 @@ public final class LyricsRowViewFactory {
         public String documentText = "";
         public boolean appleStyle;
         public boolean appleCompactText;
+        public LyricsInk ink;
+        public boolean compactVerticalPadding;
+    }
+
+    static int mainInkColor(AppliedLine line, LyricsInk ink) {
+        boolean bg = line != null && line.bgLine;
+        if (ink != null) return bg ? ink.backgroundVocalColor : ink.primaryColor;
+        return bg ? 0xFFAAAAAA : 0xFFFFFFFF;
     }
 }

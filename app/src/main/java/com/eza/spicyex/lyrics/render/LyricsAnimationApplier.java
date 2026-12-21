@@ -114,12 +114,25 @@ public final class LyricsAnimationApplier {
             boolean appleGlow
     ) {
         if (line == null || line.words == null || line.words.isEmpty() || sink == null) return;
-        int lastNonBlankWord = appleStyle ? lastNonBlankWordIndex(line) : -1;
-        long avgWordDurationMs = (appleStyle && line.words.size() >= 3)
-                ? averageWordDurationMs(line) : -1L;
-        for (int groupStart = 0; groupStart < line.words.size();) {
-            int groupEnd = TimedWordGrouping.groupEnd(line, groupStart);
+        int wordCount = line.words.size();
+        int lastNonBlankWord = -1;
+        long avgWordDurationMs = -1L;
+        if (appleStyle) {
+            ensureTimingMetrics(line);
+            lastNonBlankWord = line.cachedLastNonBlankWordIndex;
+            if (wordCount >= 3) avgWordDurationMs = line.cachedAvgWordDurationMs;
+        }
+        int[] groupEnds = line.syntheticWords ? null : TimedWordGrouping.groupEndsForFrame(line);
+        for (int groupStart = 0; groupStart < wordCount;) {
+            int groupEnd = groupEnds == null ? groupStart : groupEnds[groupStart];
             SyllableSegment motionOwner = line.words.get(groupStart);
+            if (groupEnd == groupStart) {
+                SyllableRenderState st = LyricsSyllableViewState.existingState(motionOwner);
+                if (st == null || (st.view == null && st.motionView == null)) {
+                    groupStart = groupEnd + 1;
+                    continue;
+                }
+            }
             if (LyricsSyllableViewState.isMotionAttached(motionOwner)) {
                 if (!wordBounceEnabled) {
                     for (int wordIndex = groupStart; wordIndex <= groupEnd; wordIndex++) {
@@ -337,27 +350,92 @@ public final class LyricsAnimationApplier {
             float letterGlow = LyricsSyllableViewState.stepLetterGlow(letter, targetLetterGlow, deltaSeconds);
             // Held-note emphasis is time-driven on top of the springs: it is a precise function of
             // the playback position, and it composes with whatever the letter is already doing.
+            LyricEmphasis.Frame emphasisFrame = EMPHASIS_FRAME.get();
             LyricEmphasis.letterFrame(emphasis, letterIndex, letterCount,
-                    positionMs - seg.startMs, backgroundLine, EMPHASIS_FRAME);
+                    positionMs - seg.startMs, backgroundLine, emphasisFrame);
             LyricsSyllableViewState.applyLetterFrame(letter, sink,
-                    letterScale * EMPHASIS_FRAME.scale,
-                    letterY + EMPHASIS_FRAME.yEm, basePx, letterGradient,
-                    glowEnabled ? Math.max(letterGlow, EMPHASIS_FRAME.glow) : letterGlow,
+                    letterScale * emphasisFrame.scale,
+                    letterY + emphasisFrame.yEm, basePx, letterGradient,
+                    glowEnabled ? Math.max(letterGlow, emphasisFrame.glow) : letterGlow,
                     targetLetterBrightness);
-            float pushPx = EMPHASIS_FRAME.xEm * basePx;
+            float pushPx = emphasisFrame.xEm * basePx;
             if (Math.abs(letter.view.getTranslationX() - pushPx) > 0.05f) {
                 letter.view.setTranslationX(pushPx);
             }
         }
     }
 
-    /** Reused per letter; the renderer runs on one thread. */
-    private static final LyricEmphasis.Frame EMPHASIS_FRAME = new LyricEmphasis.Frame();
+    /** Reused per thread to avoid per-letter allocation while staying thread-safe. */
+    private static final ThreadLocal<LyricEmphasis.Frame> EMPHASIS_FRAME =
+            ThreadLocal.withInitial(LyricEmphasis.Frame::new);
+
+    static void ensureTimingMetrics(AppliedLine line) {
+        int n = line.words.size();
+        long fillEnd = LyricTimeline.fillEndMs(line);
+        SyllableSegment w0 = line.words.get(0);
+        SyllableSegment wLast = line.words.get(n - 1);
+        long s0 = w0 == null ? Long.MIN_VALUE : w0.startMs;
+        long eLast = wLast == null ? Long.MIN_VALUE : wLast.endMs;
+        String tLast = wLast == null ? null : wLast.text;
+        if (line.cachedTimingWordCount == n
+                && line.cachedTimingLineStartMs == line.startMs
+                && line.cachedTimingFillEndMs == fillEnd
+                && line.cachedTimingFirstWord == w0
+                && line.cachedTimingLastWord == wLast
+                && line.cachedTimingFirstStartMs == s0
+                && line.cachedTimingLastEndMs == eLast
+                && line.cachedTimingLastText == tLast) {
+            return;
+        }
+        int lastNonBlank = n - 1;
+        while (lastNonBlank > 0 && isWordBlank(line.words.get(lastNonBlank))) lastNonBlank--;
+        long totalDuration = 0L;
+        int validCount = 0;
+        long firstStart = Long.MAX_VALUE;
+        long lastEnd = Long.MIN_VALUE;
+        int counted = 0;
+        int collapsed = 0;
+        for (int i = 0; i < n; i++) {
+            SyllableSegment w = line.words.get(i);
+            if (w == null) continue;
+            counted++;
+            if (w.endMs <= w.startMs) {
+                collapsed++;
+                continue;
+            }
+            totalDuration += w.endMs - w.startMs;
+            validCount++;
+            if (w.startMs < firstStart) firstStart = w.startMs;
+            if (w.endMs > lastEnd) lastEnd = w.endMs;
+        }
+        long avgDuration = validCount < 2 ? -1L : totalDuration / validCount;
+        boolean degenerate;
+        if (counted == 0 || firstStart == Long.MAX_VALUE) {
+            degenerate = false;
+        } else if (collapsed * 2 >= counted) {
+            degenerate = true;
+        } else {
+            long wordSpan = lastEnd - firstStart;
+            long lineSpan = fillEnd - line.startMs;
+            degenerate = wordSpan <= 0 || (lineSpan > 0 && wordSpan * 100L < lineSpan * 15L);
+        }
+        line.cachedTimingWordCount = -1;
+        line.cachedTimingLineStartMs = line.startMs;
+        line.cachedTimingFillEndMs = fillEnd;
+        line.cachedTimingFirstWord = w0;
+        line.cachedTimingLastWord = wLast;
+        line.cachedTimingFirstStartMs = s0;
+        line.cachedTimingLastEndMs = eLast;
+        line.cachedTimingLastText = tLast;
+        line.cachedLastNonBlankWordIndex = lastNonBlank;
+        line.cachedAvgWordDurationMs = avgDuration;
+        line.cachedDegenerateWordTiming = degenerate;
+        line.cachedTimingWordCount = n;
+    }
 
     private static int lastNonBlankWordIndex(AppliedLine line) {
-        int last = line.words.size() - 1;
-        while (last > 0 && isWordBlank(line.words.get(last))) last--;
-        return last;
+        ensureTimingMetrics(line);
+        return line.cachedLastNonBlankWordIndex;
     }
 
     private static boolean isWordBlank(SyllableSegment seg) {
@@ -370,16 +448,8 @@ public final class LyricsAnimationApplier {
     }
 
     private static long averageWordDurationMs(AppliedLine line) {
-        long totalDuration = 0;
-        int count = 0;
-        for (int i = 0, n = line.words.size(); i < n; i++) {
-            SyllableSegment w = line.words.get(i);
-            if (w != null && w.endMs > w.startMs) {
-                totalDuration += w.endMs - w.startMs;
-                count++;
-            }
-        }
-        return count < 2 ? -1L : totalDuration / count;
+        ensureTimingMetrics(line);
+        return line.cachedAvgWordDurationMs;
     }
 
     private static float emphasisStrengthWithAverage(SyllableSegment word, long avgDurationMs) {
@@ -602,17 +672,17 @@ public final class LyricsAnimationApplier {
         }
     }
 
-    // Reused across dots/frames: values are read immediately by the single caller in
-    // animateInterludeDots() before the next dot (or frame) overwrites them, so one shared
-    // mutable instance avoids allocating per dot per Choreographer frame.
-    private static final DotTargets DOT_TARGETS = new DotTargets();
+    // Reused per thread to avoid per-dot allocation while remaining thread-safe.
+    private static final ThreadLocal<DotTargets> DOT_TARGETS =
+            ThreadLocal.withInitial(DotTargets::new);
 
     static DotTargets dotTargets(SyllableSegment seg, long positionMs) {
-        if (seg == null) return DOT_TARGETS.set(0.75f, 0f, 0f, 0.35f, 0f);
-        if (positionMs < seg.startMs) return DOT_TARGETS.set(0.75f, 0f, 0f, 0.35f, 0f);
-        if (positionMs >= seg.endMs) return DOT_TARGETS.set(1f, 0f, 1f, 1f, 1f);
+        DotTargets targets = DOT_TARGETS.get();
+        if (seg == null) return targets.set(0.75f, 0f, 0f, 0.35f, 0f);
+        if (positionMs < seg.startMs) return targets.set(0.75f, 0f, 0f, 0.35f, 0f);
+        if (positionMs >= seg.endMs) return targets.set(1f, 0f, 1f, 1f, 1f);
         float progress = progress01(positionMs, seg.startMs, seg.endMs);
-        return DOT_TARGETS.set(
+        return targets.set(
                 LyricAnimations.dotScaleSpline(progress),
                 LyricAnimations.dotYOffsetSpline(progress),
                 LyricAnimations.dotGlowSpline(progress),

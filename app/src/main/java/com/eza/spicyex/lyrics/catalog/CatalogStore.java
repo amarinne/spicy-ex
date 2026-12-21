@@ -37,6 +37,20 @@ import java.util.Set;
  */
 public final class CatalogStore {
     private static volatile Helper helper;
+    private static volatile ArtifactStore testArtifactStore;
+
+    /** Optional in-memory artifact store seam for JVM tests without Android SQLite. */
+    public interface ArtifactStore {
+        String get(String key);
+        boolean put(String key, ArtifactKind kind, String canonicalDigest, String payload);
+        boolean delete(ArtifactKind kind);
+        int count(ArtifactKind kind);
+        long bytes(ArtifactKind kind);
+    }
+
+    public static void setArtifactStoreForTest(ArtifactStore store) {
+        testArtifactStore = store;
+    }
 
     private CatalogStore() {
     }
@@ -390,6 +404,8 @@ public final class CatalogStore {
     /** Stored artifact payload for a content key, or null. Reads never mutate. */
     public static String artifact(Context context, String key) {
         if (context == null || key == null || key.isEmpty()) return null;
+        ArtifactStore store = testArtifactStore;
+        if (store != null) return store.get(key);
         try (Cursor cursor = helper(context).getReadableDatabase().query(
                 CatalogSchema.TABLE_ARTIFACTS, new String[]{"payload"}, "artifact_key = ?",
                 new String[]{key}, null, null, null)) {
@@ -410,6 +426,8 @@ public final class CatalogStore {
                 || payload.isEmpty()) {
             return false;
         }
+        ArtifactStore store = testArtifactStore;
+        if (store != null) return store.put(key, kind, canonicalDigest == null ? "" : canonicalDigest, payload);
         try {
             ContentValues row = new ContentValues();
             row.put("artifact_key", key);
@@ -430,6 +448,8 @@ public final class CatalogStore {
     /** Explicit scoped deletion of one artifact kind (settings clear action). */
     public static boolean deleteArtifacts(Context context, ArtifactKind kind) {
         if (context == null || kind == null) return false;
+        ArtifactStore store = testArtifactStore;
+        if (store != null) return store.delete(kind);
         try {
             helper(context).getWritableDatabase().delete(CatalogSchema.TABLE_ARTIFACTS,
                     "kind = ?", new String[]{kind.name()});
@@ -441,12 +461,17 @@ public final class CatalogStore {
     }
 
     public static int artifactCount(Context context, ArtifactKind kind) {
+        if (context == null || kind == null) return 0;
+        ArtifactStore store = testArtifactStore;
+        if (store != null) return Math.max(0, store.count(kind));
         return count(context, CatalogSchema.TABLE_ARTIFACTS, "kind = ?",
                 new String[]{kind.name()});
     }
 
     public static long artifactBytes(Context context, ArtifactKind kind) {
         if (context == null || kind == null) return 0L;
+        ArtifactStore store = testArtifactStore;
+        if (store != null) return Math.max(0L, store.bytes(kind));
         try (Cursor cursor = helper(context).getReadableDatabase().query(
                 CatalogSchema.TABLE_ARTIFACTS, new String[]{"COALESCE(SUM(payload_bytes), 0)"},
                 "kind = ?", new String[]{kind.name()}, null, null, null)) {

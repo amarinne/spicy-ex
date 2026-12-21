@@ -34,7 +34,48 @@ public class DiagnosticJsonPreviewFormatterTest {
         assertEquals("module line", preview.lsposedModuleLines);
         assertFalse(preview.reportJson.contains("rawDiagnostics"));
         assertTrue(preview.runtimeSettingsJson.contains("\n"));
+        assertEquals("", preview.aiJson);
         assertEquals(report, JsonParser.parseString(payload).getAsJsonObject());
+    }
+
+    @Test
+    public void includesRawDiagnosticsAiPayloadsVerbatimInPreview() {
+        JsonObject report = new JsonObject();
+        report.addProperty("reportId", "R1-00000000000000000000000002");
+        report.addProperty("productReportVersion", 4);
+        JsonObject raw = new JsonObject();
+        raw.addProperty("diagnosticEventsAndLogs", "");
+        raw.addProperty("crashExcerpt", "");
+        raw.addProperty("lsposedModuleLines", "");
+        raw.add("runtimeSettings", new JsonObject());
+        JsonObject ai = new JsonObject();
+        ai.addProperty("enabled", true);
+        ai.addProperty("provider", "custom");
+        ai.addProperty("endpointHost", "api.deepseek.com");
+        ai.addProperty("model", "deepseek-v4-flash");
+        JsonObject probeTrace = new JsonObject();
+        probeTrace.addProperty("request", "{\"prompt\":\"probe request\"}");
+        probeTrace.addProperty("response", "{\"items\":[{\"id\":\"P0\"}]}");
+        ai.add("probeTrace", probeTrace);
+        com.google.gson.JsonArray attempts = new com.google.gson.JsonArray();
+        JsonObject attempt = new JsonObject();
+        attempt.addProperty("phase", "failed");
+        attempt.addProperty("payload", "{\"lyrics\":\"sample lyric line\"}");
+        attempts.add(attempt);
+        ai.add("meaningAttempts", attempts);
+        raw.add("ai", ai);
+        report.add("rawDiagnostics", raw);
+
+        DiagnosticJsonPreviewFormatter.Preview preview =
+                DiagnosticJsonPreviewFormatter.format(report.toString());
+
+        assertNotNull(preview);
+        assertFalse(preview.aiJson.isEmpty());
+        assertTrue(preview.aiJson.contains("api.deepseek.com"));
+        assertTrue(preview.aiJson.contains("probeTrace"));
+        assertTrue(preview.aiJson.contains("meaningAttempts"));
+        assertTrue(preview.aiJson.contains("sample lyric line"));
+        assertEquals(ai, JsonParser.parseString(preview.aiJson).getAsJsonObject());
     }
 
     @Test

@@ -148,4 +148,17 @@ public class AiTextWireTest {
         String wire = AiTextWire.userTurn(committed, LayerKind.MEANING);
         assertTrue(wire.contains("\nCommitted address: anh → em (romantic ballad)\n\nLines:\n"));
     }
+
+    @Test
+    public void trailingNotesAfterBlankLineOrClosingFenceAreNotGluedOntoLastRow() {
+        Map<String, String> afterBlank = read(
+                "1. Hello\n2. World\n\nNote: kept chorus consistent.");
+        assertEquals("Hello", afterBlank.get("r0#a"));
+        assertEquals("World", afterBlank.get("r1#b"));
+
+        Map<String, String> afterFence = read(
+                "```\n1. Hello\n```\nHope this helps!");
+        assertEquals("Hello", afterFence.get("r0#a"));
+        assertEquals(1, afterFence.size());
+    }
 }
