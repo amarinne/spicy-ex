@@ -1,11 +1,18 @@
 package com.eza.spicyex.auto;
 
 import com.eza.spicyex.lyrics.DisplayLayoutGroup;
+import com.eza.spicyex.lyrics.render.LyricBreakSeams;
 
 import java.text.BreakIterator;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiPredicate;
 import java.util.function.IntPredicate;
 
@@ -20,6 +27,7 @@ final class AutoSurfaceFit {
     static final float TALL_SECONDARY_MIN_HEIGHT_DP = 380f;
     static final float TALL_SOFT_HEIGHT_FILL = 0.86f;
     static final String TARGET_PLAYER_META = "player-meta";
+    static final String TARGET_PLAYER_CARD = "player-card";
     private AutoSurfaceFit() { }
 
     /** Per-pass immutable geometry budget shared by planning, binary search, and mainFits. */
@@ -65,7 +73,7 @@ final class AutoSurfaceFit {
                             float density, float scaledDensity, float cardWidthDp, boolean duet) {
         int minSp = minimumSp(target, creditOutro);
         int maxSp = maximumSp(target, creditOutro, widthPx, heightPx, density, scaledDensity, cardWidthDp);
-        int maxLines = creditOutro ? 12 : maxMainLines(target, widthPx, heightPx, density, duet);
+        int maxLines = creditOutro ? Integer.MAX_VALUE : maxMainLines(target, widthPx, heightPx, density, duet);
         int hardHeight = Math.max(0, heightPx);
         int softHeight = fitHeightPx(target, widthPx, hardHeight, density);
         int gapPx = Math.round(duetGapDp(target, widthPx, heightPx, density) * Math.max(1f, density));
@@ -84,7 +92,7 @@ final class AutoSurfaceFit {
 
     static boolean secondaryAllowed(String target, float cardWidthDp,
                                     int widthPx, int heightPx, float density) {
-        if ("player-full".equals(target)) return true;
+        if ("player-full".equals(target) || TARGET_PLAYER_CARD.equals(target)) return true;
         if (TARGET_PLAYER_META.equals(target)) return AutoCompactPlacement.metadataAllowsSecondary(cardWidthDp);
         if ("player".equals(target)) {
             return toDp(heightPx, density) >= TALL_SECONDARY_MIN_HEIGHT_DP
@@ -95,12 +103,13 @@ final class AutoSurfaceFit {
 
     /** Duet scenes need room for two sung lines; the weather card stays single-section. */
     static boolean duetAllowed(String target) {
-        return "player".equals(target) || "player-full".equals(target) || TARGET_PLAYER_META.equals(target);
+        return "player".equals(target) || "player-full".equals(target)
+                || TARGET_PLAYER_META.equals(target) || TARGET_PLAYER_CARD.equals(target);
     }
 
     /** Compact surfaces give the extra vertical slot to the duet partner instead of secondary rows. */
     static boolean duetKeepsSecondary(String target) {
-        return "player-full".equals(target);
+        return "player-full".equals(target) || TARGET_PLAYER_CARD.equals(target);
     }
 
     /** Compact metadata draws the duet partner at secondary size beneath the main singer. */
@@ -138,11 +147,16 @@ final class AutoSurfaceFit {
             if (heightDp >= 340f) return duet ? 3 : 4;
             return duet ? 2 : 3;
         }
+        if (TARGET_PLAYER_CARD.equals(target)) {
+            if (tall) return duet ? 3 : 5;
+            if (heightDp >= 260f) return duet ? 3 : 4;
+            return duet ? 2 : 3;
+        }
         return 3;
     }
 
     static int minimumSp(String target, boolean creditOutro) {
-        if (creditOutro) return 20;
+        if (creditOutro) return AutoResponseCredit.minimumSp(target);
         if ("player".equals(target)) return PLAYER_MIN_SP;
         return MIN_SP;
     }
@@ -165,12 +179,17 @@ final class AutoSurfaceFit {
             if (isTallSurface(widthPx, heightPx, density)) {
                 if ("player".equals(target)) {
                     base = Math.max(base, Math.min(TALL_PLAYER_MAX_SP, Math.round(hSp / 7.5f)));
-                } else if ("player-full".equals(target)) {
+                } else if ("player-full".equals(target) || TARGET_PLAYER_CARD.equals(target)) {
                     base = Math.max(base, Math.min(MAX_SP, Math.round(hSp / 7.0f)));
                 }
             }
             int heightCeiling = Math.max(minSp, Math.round(hSp * 0.45f));
             base = Math.min(base, heightCeiling);
+        }
+        if (TARGET_PLAYER_CARD.equals(target) && widthPx > 0) {
+            float wSp = widthPx / Math.max(1f, scaledDensity);
+            int widthCeiling = Math.max(minSp, Math.round(wSp * 0.17f));
+            base = Math.min(base, widthCeiling);
         }
         return Math.max(minSp, Math.min(MAX_SP, base));
     }
@@ -178,7 +197,7 @@ final class AutoSurfaceFit {
     /** Soft optical height budget: preserves top/bottom breathing room on tall cards. */
     static int fitHeightPx(String target, int widthPx, int heightPx, float density) {
         if (heightPx <= 0) return 0;
-        if (("player".equals(target) || "player-full".equals(target))
+        if (("player".equals(target) || "player-full".equals(target) || TARGET_PLAYER_CARD.equals(target))
                 && isTallSurface(widthPx, heightPx, density)) {
             return Math.max(1, Math.round(heightPx * TALL_SOFT_HEIGHT_FILL));
         }
@@ -198,6 +217,9 @@ final class AutoSurfaceFit {
         }
         if ("player".equals(target)) {
             return Math.max(18f, Math.min(28f, mainFontSp * 0.56f));
+        }
+        if (TARGET_PLAYER_CARD.equals(target)) {
+            return Math.max(18f, Math.min(32f, mainFontSp * 0.56f));
         }
         return Math.max(20f, Math.min(32f, mainFontSp * 0.56f));
     }
@@ -251,9 +273,24 @@ final class AutoSurfaceFit {
         return best;
     }
 
-    /** Prefer language-aware line breaks. An oversized token uses character boundaries. */
+    /** Visual extent (e.g. font-measured pixel width) of {@code text[start..end]} for balancing. */
+    @FunctionalInterface
+    interface PageExtent {
+        int measure(int start, int end);
+    }
+
+    private static final int MAX_BALANCED_PAGES = 24;
+    private static final int MAX_BALANCE_RETRIES = 12;
+    private static final double RUNT_SHARE_OF_IDEAL = 0.42;
+    // Prefer natural phrasing seams when the resulting split stays reasonably balanced:
+    // CLAUSE (-0.18) wins up to ~35/65; STRONG (-0.26) wins up to ~32/68; runts still lose (>+1.0).
+    private static final double CLAUSE_SEAM_BONUS = -0.18;
+    private static final double STRONG_SEAM_BONUS = -0.26;
+    private static final double MID_RUN_BREAK_PENALTY = 0.04;
+
+    /** Prefer language-aware, visually balanced page breaks. Oversized tokens use grapheme cuts. */
     static List<int[]> pages(String text, BiPredicate<Integer, Integer> fits) {
-        return pages(text, null, fits);
+        return pages(text, null, fits, null);
     }
 
     static void validateGroups(String text, int[] ranges) {
@@ -272,75 +309,333 @@ final class AutoSurfaceFit {
 
     static List<int[]> pages(String text, List<DisplayLayoutGroup> groups,
                              BiPredicate<Integer, Integer> fits) {
-        List<int[]> result = new ArrayList<>();
+        return pages(text, groups, fits, null);
+    }
+
+    static List<int[]> pages(String text, List<DisplayLayoutGroup> groups,
+                             BiPredicate<Integer, Integer> fits, PageExtent extent) {
+        if (text == null || text.isEmpty()) return new ArrayList<>();
+        if (fits.test(0, text.length())) {
+            List<int[]> single = new ArrayList<>(1);
+            single.add(new int[]{0, text.length()});
+            return single;
+        }
+
         BreakIterator lines = BreakIterator.getLineInstance(Locale.ROOT);
         BreakIterator characters = BreakIterator.getCharacterInstance(Locale.ROOT);
-        lines.setText(text); characters.setText(text);
-        List<Integer> boundaries = new ArrayList<>();
-        for (int next = lines.first(); next != BreakIterator.DONE; next = lines.next()) boundaries.add(next);
+        lines.setText(text);
+        characters.setText(text);
+
+        List<Integer> primary = collectPrimaryBoundaries(text, lines, groups);
+        FitCache fitCache = new FitCache(fits);
+
+        // Pass 1: greedy forward scan establishes minimal feasible page count and identifies
+        // any oversized token requiring grapheme-level splitting.
+        List<int[]> greedy = new ArrayList<>();
+        TreeSet<Integer> allCuts = new TreeSet<>(primary);
         int start = 0;
         while (start < text.length()) {
             final int from = start;
             List<Integer> available = new ArrayList<>();
-            for (int boundary : boundaries) if (boundary > start && safeBoundary(boundary, groups)) available.add(boundary);
-            int count = largestSize(0, available.size(), n -> n == 0 || fits.test(from, available.get(n - 1)));
+            for (int boundary : primary) if (boundary > from) available.add(boundary);
+            int count = largestSize(0, available.size(), n -> n == 0 || fitCache.test(from, available.get(n - 1)));
             int end;
             if (count == 0) {
                 List<Integer> graphemes = new ArrayList<>();
-                for (int next = characters.following(start); next != BreakIterator.DONE; next = characters.next()) graphemes.add(next);
-                int fitted = largestSize(0, graphemes.size(), n -> n == 0 || fits.test(from, graphemes.get(n - 1)));
+                for (int next = characters.following(from); next != BreakIterator.DONE; next = characters.next()) {
+                    graphemes.add(next);
+                }
+                int fitted = largestSize(0, graphemes.size(),
+                        n -> n == 0 || fitCache.test(from, graphemes.get(n - 1)));
                 if (fitted == 0) return new ArrayList<>();
                 end = graphemes.get(fitted - 1);
+                int spanEnd = nextBoundaryAfter(primary, from, text.length());
+                for (int g : graphemes) {
+                    if (g > spanEnd) break;
+                    allCuts.add(g);
+                }
             } else {
-                int chosen = count - 1;
-                // A page break that leaves one word alone on the next page reads as a
-                // stray fragment. Step back to the largest break that keeps a real word
-                // pair on the following page, as long as this page still holds two words.
-                while (chosen > 0 && isolatedWord(text, available.get(chosen))
-                        && wordCount(text, from, available.get(chosen - 1)) > 1) chosen--;
-                end = available.get(chosen);
+                end = available.get(count - 1);
             }
-            result.add(new int[]{start, end}); start = end;
+            greedy.add(new int[]{start, end});
+            allCuts.add(end);
+            start = end;
         }
-        return result;
+
+        int pageCount = greedy.size();
+        if (pageCount <= 1 || pageCount > MAX_BALANCED_PAGES) return greedy;
+
+        int[] cuts = new int[allCuts.size()];
+        int m = 0;
+        for (int offset : allCuts) cuts[m++] = offset;
+        int lastIdx = cuts.length - 1;
+
+        int[] greedyIdx = new int[pageCount + 1];
+        greedyIdx[0] = 0;
+        for (int p = 0; p < pageCount; p++) {
+            greedyIdx[p + 1] = indexOf(cuts, greedy.get(p)[1]);
+            if (greedyIdx[p + 1] <= greedyIdx[p]) return greedy;
+        }
+
+        // Feasibility window [backwardStart[p], forwardEnd[p]] for each break p = 1..pageCount-1.
+        int[] forwardEnd = greedyIdx.clone();
+        int[] backwardStart = new int[pageCount + 1];
+        backwardStart[0] = 0;
+        backwardStart[pageCount] = lastIdx;
+        for (int p = pageCount - 1; p >= 1; p--) {
+            int endIdx = backwardStart[p + 1];
+            int lo = 0, hi = endIdx - 1;
+            int minStart;
+            if (hi < 0 || !fitCache.test(cuts[hi], cuts[endIdx])) {
+                minStart = greedyIdx[p];
+            } else {
+                while (lo < hi) {
+                    int mid = (lo + hi) >>> 1;
+                    if (fitCache.test(cuts[mid], cuts[endIdx])) hi = mid; else lo = mid + 1;
+                }
+                minStart = lo;
+            }
+            backwardStart[p] = Math.min(minStart, greedyIdx[p]);
+        }
+
+        PageExtent activeExtent = extent != null ? extent : defaultVisualExtent(text);
+        double totalW = Math.max(1.0, activeExtent.measure(0, text.length()));
+        double ideal = Math.max(1.0, totalW / pageCount);
+        boolean preferNaturalBreaks = hasSpaceOrGroups(text, groups);
+        double[] breakBias = new double[cuts.length];
+        for (int c = 1; c < lastIdx; c++) {
+            int pos = cuts[c];
+            int seam = LyricBreakSeams.classify(text, pos);
+            if (seam == LyricBreakSeams.STRONG) {
+                breakBias[c] = STRONG_SEAM_BONUS;
+            } else if (seam == LyricBreakSeams.CLAUSE) {
+                breakBias[c] = CLAUSE_SEAM_BONUS;
+            } else if (preferNaturalBreaks && !isSpaceBoundary(text, pos) && !isGroupBoundary(pos, groups)) {
+                breakBias[c] = MID_RUN_BREAK_PENALTY;
+            }
+        }
+
+        int[] maxReach = new int[cuts.length];
+        for (int i = 0; i < cuts.length; i++) maxReach[i] = lastIdx;
+        maxReach[0] = greedyIdx[1];
+        Set<Long> rejectedEdges = new HashSet<>();
+
+        // Pass 2: among minimal-page partitions, balance page widths via squared deviation from
+        // the mean + runt penalty, lazily verifying candidate pages against the real fits oracle.
+        for (int retry = 0; retry < MAX_BALANCE_RETRIES; retry++) {
+            double[][] dp = new double[pageCount + 1][cuts.length];
+            int[][] prev = new int[pageCount + 1][cuts.length];
+            for (int p = 0; p <= pageCount; p++) {
+                for (int j = 0; j < cuts.length; j++) {
+                    dp[p][j] = Double.POSITIVE_INFINITY;
+                    prev[p][j] = -1;
+                }
+            }
+            dp[0][0] = 0.0;
+
+            for (int p = 1; p <= pageCount; p++) {
+                int jMin = (p == pageCount) ? lastIdx : Math.max(p, backwardStart[p]);
+                int jMax = (p == pageCount) ? lastIdx : Math.min(lastIdx - (pageCount - p), forwardEnd[p]);
+                int iMin = (p == 1) ? 0 : Math.max(p - 1, backwardStart[p - 1]);
+                int iMax = (p == 1) ? 0 : Math.min(lastIdx - (pageCount - p + 1), forwardEnd[p - 1]);
+                for (int j = jMin; j <= jMax; j++) {
+                    double bestCost = Double.POSITIVE_INFINITY;
+                    int bestPrev = -1;
+                    int upperI = Math.min(j - 1, iMax);
+                    for (int i = upperI; i >= iMin; i--) {
+                        double prior = dp[p - 1][i];
+                        if (Double.isInfinite(prior)) continue;
+                        if (j > maxReach[i]) continue;
+                        if (rejectedEdges.contains(edgeKey(i, j))) continue;
+                        int w = activeExtent.measure(cuts[i], cuts[j]);
+                        if (w <= 0) continue;
+                        double cost = prior + pageCost(w, ideal, p, pageCount, breakBias[j]);
+                        if (cost < bestCost) {
+                            bestCost = cost;
+                            bestPrev = i;
+                        }
+                    }
+                    dp[p][j] = bestCost;
+                    prev[p][j] = bestPrev;
+                }
+            }
+
+            if (Double.isInfinite(dp[pageCount][lastIdx])) break;
+
+            int[] path = new int[pageCount + 1];
+            path[pageCount] = lastIdx;
+            for (int p = pageCount; p >= 1; p--) {
+                path[p - 1] = prev[p][path[p]];
+                if (path[p - 1] < 0) return greedy;
+            }
+
+            boolean allFit = true;
+            for (int p = 1; p <= pageCount; p++) {
+                int u = path[p - 1], v = path[p];
+                if (!fitCache.test(cuts[u], cuts[v])) {
+                    allFit = false;
+                    rejectedEdges.add(edgeKey(u, v));
+                    if (v - u > 1) {
+                        final int fromIdx = u;
+                        int reach = largestSize(u, v - 1, idx -> idx == fromIdx || fitCache.test(cuts[fromIdx], cuts[idx]));
+                        if (reach > u && reach < maxReach[u]) maxReach[u] = reach;
+                    }
+                }
+            }
+            if (allFit) {
+                List<int[]> balanced = new ArrayList<>(pageCount);
+                for (int p = 1; p <= pageCount; p++) {
+                    balanced.add(new int[]{cuts[path[p - 1]], cuts[path[p]]});
+                }
+                return balanced;
+            }
+        }
+        return greedy;
     }
 
-    /** True when the text after {@code end} is one unspaced word, so the next page is a stray fragment. */
-    private static boolean isolatedWord(String text, int end) {
-        int from = end;
-        while (from < text.length() && space(text.charAt(from))) from++;
-        if (from >= text.length()) return false;
-        boolean word = false;
-        for (int i = from; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (space(c) || unspacedScript(c)) return false;
-            if (Character.isLetterOrDigit(c)) word = true;
+    private static double pageCost(int width, double ideal, int page, int totalPages, double breakBias) {
+        double diff = (width - ideal) / ideal;
+        double cost = diff * diff;
+        double runtFloor = ideal * RUNT_SHARE_OF_IDEAL;
+        if (width < runtFloor) {
+            double deficit = (runtFloor - width) / ideal;
+            cost += 1.0 + 4.0 * deficit * deficit;
         }
-        return word;
+        // On ties (e.g. 3+2 vs 2+3), prefer slightly fuller earlier pages.
+        if (page < totalPages && width < ideal) {
+            cost += 0.002 * (totalPages - page) * ((ideal - width) / ideal);
+        }
+        return cost + breakBias;
     }
 
-    /** Space-delimited words in one candidate page; unspaced scripts stay on the raw boundary. */
-    private static int wordCount(String text, int start, int end) {
-        int words = 0;
-        boolean inside = false;
-        for (int i = start; i < end; i++) {
-            boolean boundary = space(text.charAt(i)) || unspacedScript(text.charAt(i));
-            if (!boundary && !inside) words++;
-            inside = !boundary;
+    private static List<Integer> collectPrimaryBoundaries(String text, BreakIterator lines,
+                                                          List<DisplayLayoutGroup> groups) {
+        List<Integer> primary = new ArrayList<>();
+        primary.add(0);
+        boolean seenNonSpace = false;
+        int cursor = 0;
+        for (int next = lines.next(); next != BreakIterator.DONE; next = lines.next()) {
+            while (cursor < next) {
+                if (!isSpace(text.charAt(cursor))) seenNonSpace = true;
+                cursor++;
+            }
+            if (next <= 0 || next >= text.length()) continue;
+            if (!seenNonSpace) continue;
+            if (!safeBoundary(next, groups)) continue;
+            if (isMidHangulWord(text, next)) continue;
+            primary.add(next);
         }
-        return words;
+        primary.add(text.length());
+        return primary;
     }
 
-    private static boolean space(char c) {
+    private static int nextBoundaryAfter(List<Integer> sorted, int value, int fallback) {
+        for (int boundary : sorted) if (boundary > value) return boundary;
+        return fallback;
+    }
+
+    private static int indexOf(int[] sorted, int value) {
+        int lo = 0, hi = sorted.length - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (sorted[mid] == value) return mid;
+            if (sorted[mid] < value) lo = mid + 1; else hi = mid - 1;
+        }
+        return -1;
+    }
+
+    private static long edgeKey(int u, int v) {
+        return (((long) u) << 32) | (v & 0xffffffffL);
+    }
+
+    private static final class FitCache {
+        private final BiPredicate<Integer, Integer> delegate;
+        private final Map<Long, Boolean> memo = new HashMap<>();
+
+        FitCache(BiPredicate<Integer, Integer> delegate) { this.delegate = delegate; }
+
+        boolean test(int start, int end) {
+            long key = edgeKey(start, end);
+            Boolean cached = memo.get(key);
+            if (cached != null) return cached;
+            boolean value = delegate.test(start, end);
+            memo.put(key, value);
+            return value;
+        }
+    }
+
+    private static PageExtent defaultVisualExtent(String text) {
+        int[] prefix = new int[text.length() + 1];
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            int count = Character.charCount(cp);
+            int weight = codePointVisualWeight(cp);
+            prefix[i + 1] = prefix[i] + weight;
+            if (count == 2) prefix[i + 2] = prefix[i + 1];
+            i += count;
+        }
+        return (start, end) -> {
+            int from = Math.max(0, start), to = Math.min(text.length(), end);
+            while (from < to && isSpace(text.charAt(from))) from++;
+            while (to > from && isSpace(text.charAt(to - 1))) to--;
+            return to <= from ? 0 : prefix[to] - prefix[from];
+        };
+    }
+
+    private static int codePointVisualWeight(int cp) {
+        if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) return 6;
+        int type = Character.getType(cp);
+        if (type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK || type == Character.FORMAT) {
+            return 0;
+        }
+        if (isWideCodePoint(cp)) return 20;
+        return 10;
+    }
+
+    static boolean isWideCodePoint(int cp) {
+        return cp >= 0x1100 && cp <= 0x115F
+                || cp >= 0x2E80 && cp <= 0xA4CF
+                || cp >= 0xAC00 && cp <= 0xD7A3
+                || cp >= 0xF900 && cp <= 0xFAFF
+                || cp >= 0xFE10 && cp <= 0xFE6F
+                || cp >= 0xFF00 && cp <= 0xFF60
+                || cp >= 0xFFE0 && cp <= 0xFFE6
+                || cp >= 0x1F300 && cp <= 0x1FAFF
+                || cp >= 0x20000 && cp <= 0x2FFFD;
+    }
+
+    /** Korean is space-separated, so keep Hangul words intact unless a single word overflows a page. */
+    private static boolean isMidHangulWord(String text, int offset) {
+        return offset > 0 && offset < text.length()
+                && isHangulSyllable(text.charAt(offset - 1))
+                && isHangulSyllable(text.charAt(offset));
+    }
+
+    private static boolean isHangulSyllable(char c) {
+        return c >= 0xAC00 && c <= 0xD7A3;
+    }
+
+    static boolean isSpace(char c) {
         return Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
-    /** Scripts that do not separate words with spaces, where an orphan-word rule would misfire. */
-    private static boolean unspacedScript(char c) {
-        return c >= 0x0E00 && c <= 0x0EFF || c >= 0x1000 && c <= 0x109F
-                || c >= 0x1780 && c <= 0x17FF || c >= 0x2E80 && c <= 0x9FFF
-                || c >= 0xA960 && c <= 0xA97F || c >= 0xAC00 && c <= 0xD7FF
-                || c >= 0xF900 && c <= 0xFAFF || c >= 0xFF65 && c <= 0xFF9F;
+    private static boolean isSpaceBoundary(String text, int pos) {
+        return (pos > 0 && isSpace(text.charAt(pos - 1)))
+                || (pos < text.length() && isSpace(text.charAt(pos)));
+    }
+
+    private static boolean isGroupBoundary(int pos, List<DisplayLayoutGroup> groups) {
+        if (groups == null) return false;
+        for (DisplayLayoutGroup group : groups) {
+            if (group.start == pos || group.end == pos) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasSpaceOrGroups(String text, List<DisplayLayoutGroup> groups) {
+        if (groups != null && !groups.isEmpty()) return true;
+        for (int i = 0; i < text.length(); i++) if (isSpace(text.charAt(i))) return true;
+        return false;
     }
 
     private static boolean safeBoundary(int offset, List<DisplayLayoutGroup> groups) {

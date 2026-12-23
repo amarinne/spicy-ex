@@ -41,7 +41,6 @@ public class AutoSymbolCacheTest {
         public Object table;
         public long sizeValue;
         public Object observerCallback;
-        public Object mediaIdentity;
         public Object badgeIcon;
 
         public static void weatherRenderer(Object a, Object b, Object c, int d) {}
@@ -84,9 +83,6 @@ public class AutoSymbolCacheTest {
         public void mediaModelDump() {}
         public Object mediaObservableRead() { return null; }
         public Object mediaModelGetter() { return null; }
-        public void metadataApply() {}
-        public void mediaPlaybackUpdate() {}
-        public void mediaIdentityWriter() {}
         public static void fullDispatcher(float a, float b, Object c, Object d, Object e, int f) {}
         public static void fullContent(Object a) {}
         public static void fullArtwork(Object a) {}
@@ -113,7 +109,37 @@ public class AutoSymbolCacheTest {
         public long templateTextPrimary() { return 0L; }
         public long templateTextSecondary() { return 0L; }
         public static int colorToArgb(long packed) { return 0; }
+        public static void cardBodyTall(Object a, Object b, Object c, Object d, long e, float f,
+                                        Object g, int h, int i, int j, int k) {}
+        public static void cardBodyWide(Object a, Object b, Object c, Object d, long e, float f,
+                                        Object g, int h, int i, int j, int k) {}
+        public static void cardBodyNormal(Object a, Object b, Object c, Object d, long e, float f,
+                                          Object g, int h, int i, int j, int k) {}
+        public static void mediaPrimaryTarget(Object a, Object b, Object c, Object d, Object e, Object f, int g, int h) {}
+        public Object railWidgetPriorityBuilder(Object builder) { return null; }
+        public Object railWidgetBuilderList;
+        public Object liveDataGetValue() { return null; }
+        public void liveDataSetValue(Object v) {}
+        public static Object liveDataBooleanAnd(Object a, Object b) { return a; }
+        public static void railHorizEntry(Object a, Object b, Object c, Object d, Object e, Object f, Object g, Object h, Object i) {}
+        public static void railVertEntry(Object a, Object b, Object c, Object d, Object e, Object f, Object g, Object h, Object i) {}
+        public boolean railHeroLayout;
+        public static boolean vertRailWidgetFlag() { return false; }
+        public static boolean vertRailWidgetAllFlag() { return false; }
     }
+
+    public static final class FakeMld {
+        public final Object value;
+        public FakeMld() { this(null); }
+        public FakeMld(Object value) { this.value = value; }
+    }
+
+    public static final class FakePair {
+        public final Object a, b;
+        public FakePair(Object a, Object b) { this.a = a; this.b = b; }
+    }
+
+    public enum FakeRailType { INACTIVE, NAVIGATION, IN_CALL, MEDIA }
 
     private AndroidAutoResolver.Results sampleResults(boolean gearhead181) throws Exception {
         return sampleResults(gearhead181 ? 22 : 21);
@@ -126,8 +152,6 @@ public class AutoSymbolCacheTest {
         r.weatherCallers = new java.lang.reflect.Method[]{
                 FakeHost.class.getDeclaredMethod("weatherCaller", Object.class, Object.class, int.class)};
         r.weatherViewModel = FakeWeatherVm.class;
-        r.weatherViewModelConstructor = FakeWeatherVm.class.getDeclaredConstructor();
-        r.weatherCandidateFields = FakeWeatherVm.class.getDeclaredFields();
         r.dashboardDispatcher = FakeHost.class.getDeclaredMethod("weatherCaller", Object.class, Object.class, int.class);
         r.dashboardLayout = FakeHost.class.getDeclaredMethod("dashboardLayout",
                 boolean.class, Object.class, Object.class, boolean.class, Object.class, Object.class, Object.class, int.class, int.class);
@@ -209,10 +233,6 @@ public class AutoSymbolCacheTest {
         r.mediaModelDump = FakeHost.class.getDeclaredMethod("mediaModelDump");
         r.mediaObservableRead = FakeHost.class.getDeclaredMethod("mediaObservableRead");
         r.mediaModelGetters = new java.lang.reflect.Method[]{FakeHost.class.getDeclaredMethod("mediaModelGetter")};
-        r.metadataApply = FakeHost.class.getDeclaredMethod("metadataApply");
-        r.mediaPlaybackUpdate = FakeHost.class.getDeclaredMethod("mediaPlaybackUpdate");
-        r.mediaIdentityWriter = FakeHost.class.getDeclaredMethod("mediaIdentityWriter");
-        r.mediaIdentity = FakeHost.class.getDeclaredField("mediaIdentity");
         r.fullMediaDispatcher = FakeHost.class.getDeclaredMethod("fullDispatcher",
                 float.class, float.class, Object.class, Object.class, Object.class, int.class);
         r.fullMediaContent = new java.lang.reflect.Method[]{FakeHost.class.getDeclaredMethod("fullContent", Object.class)};
@@ -242,10 +262,77 @@ public class AutoSymbolCacheTest {
         r.templateTextPrimary = FakeHost.class.getDeclaredMethod("templateTextPrimary");
         r.templateTextSecondary = FakeHost.class.getDeclaredMethod("templateTextSecondary");
         r.colorToArgb = FakeHost.class.getDeclaredMethod("colorToArgb", long.class);
+        r.mediaCardBodies = new java.lang.reflect.Method[]{
+                FakeHost.class.getDeclaredMethod("cardBodyTall", Object.class, Object.class, Object.class,
+                        Object.class, long.class, float.class, Object.class, int.class, int.class, int.class, int.class),
+                FakeHost.class.getDeclaredMethod("cardBodyWide", Object.class, Object.class, Object.class,
+                        Object.class, long.class, float.class, Object.class, int.class, int.class, int.class, int.class),
+                FakeHost.class.getDeclaredMethod("cardBodyNormal", Object.class, Object.class, Object.class,
+                        Object.class, long.class, float.class, Object.class, int.class, int.class, int.class, int.class)
+        };
+        r.mediaPrimaryTarget = FakeHost.class.getDeclaredMethod("mediaPrimaryTarget",
+                Object.class, Object.class, Object.class, Object.class, Object.class, Object.class, int.class, int.class);
+        r.railWidgetVmClass = FakeHost.class;
+        r.railWidgetPriorityBuilder = FakeHost.class.getDeclaredMethod("railWidgetPriorityBuilder", Object.class);
+        r.railWidgetBuilderClass = FakeHost.class;
+        r.railWidgetBuilderListField = FakeHost.class.getDeclaredField("railWidgetBuilderList");
+        r.railWidgetPairClass = FakePair.class;
+        r.railWidgetPairCtor = FakePair.class.getDeclaredConstructor(Object.class, Object.class);
+        r.railWidgetPairFirst = FakePair.class.getDeclaredField("a");
+        r.railWidgetPairSecond = FakePair.class.getDeclaredField("b");
+        r.railWidgetMutableLiveDataCtor = FakeMld.class.getDeclaredConstructor(Object.class);
+        r.liveDataGetValue = FakeHost.class.getDeclaredMethod("liveDataGetValue");
+        r.liveDataSetValue = FakeHost.class.getDeclaredMethod("liveDataSetValue", Object.class);
+        r.liveDataBooleanAnd = FakeHost.class.getDeclaredMethod("liveDataBooleanAnd", Object.class, Object.class);
+        r.railWidgetTypeEnum = FakeRailType.class;
+        r.railWidgetTypeInactive = FakeRailType.INACTIVE;
+        r.railWidgetTypeMedia = FakeRailType.MEDIA;
+        r.railHorizEntry = FakeHost.class.getDeclaredMethod("railHorizEntry",
+                Object.class, Object.class, Object.class, Object.class, Object.class,
+                Object.class, Object.class, Object.class, Object.class);
+        r.railVertEntry = FakeHost.class.getDeclaredMethod("railVertEntry",
+                Object.class, Object.class, Object.class, Object.class, Object.class,
+                Object.class, Object.class, Object.class, Object.class);
+        r.railHeroLayoutField = FakeHost.class.getDeclaredField("railHeroLayout");
+        r.vertRailWidgetFlagGetter = FakeHost.class.getDeclaredMethod("vertRailWidgetFlag");
+        r.vertRailWidgetAllFlagGetter = FakeHost.class.getDeclaredMethod("vertRailWidgetAllFlag");
         // Informational diagnostics must not block caching.
         r.diagnostics.put("legacyWeatherUnresolved", "No unique model-owned legacy entry");
-        r.diagnostics.put("temperatureUnresolved", "Observable field semantics require runtime validation");
-        r.diagnostics.put("expandedActivationUnresolved", "Legacy native component not verified on current template");
+        return r;
+    }
+
+    private AndroidAutoResolver.Results cieloOnlyResults(int slotArity) throws Exception {
+        AndroidAutoResolver.Results r = sampleResults(slotArity);
+        r.weatherRenderer = null;
+        r.legacyWeatherRenderer = null;
+        r.weatherCallers = new java.lang.reflect.Method[0];
+        r.weatherViewModel = null;
+        r.dashboardDispatcher = null;
+        r.dashboardLayout = null;
+        r.dashboardCardsRead = null;
+        r.navigationSuggestionCardField = null;
+        r.navigationSuggestionCard = null;
+        r.weatherCardField = null;
+        r.weatherCard = null;
+        r.dashboardCardPayloadField = null;
+        r.compositionTables = new java.lang.reflect.Field[0];
+        r.compositionSlots = null;
+        r.weatherSizeModifier = null;
+        r.weatherSizeValue = null;
+        r.weatherObserverCallback = null;
+        r.weatherModifierAll = null;
+        r.coolwalkSchemeReader = null;
+        r.coolwalkIsDark = null;
+        r.coolwalkSurface = null;
+        r.coolwalkOnSurface = null;
+        r.coolwalkTextPrimary = null;
+        r.coolwalkTextSecondary = null;
+        r.diagnostics.clear();
+        r.diagnostics.put("weatherAbsent", "weatherManager: expected one match, got 0");
+        r.diagnostics.put("dashboardCardsAbsent", "dashboardLayout: expected one match, got 0");
+        r.diagnostics.put("compositionRecoveryAbsent", "compositionSlotReader: expected one match, got 0");
+        r.diagnostics.put("weatherGeometryAbsent", "sizeObserverNode: expected one match, got 0");
+        r.diagnostics.put("coolwalkThemeUnresolved", "coolwalkColorScheme: expected one match, got 0");
         return r;
     }
 
@@ -263,8 +350,6 @@ public class AutoSymbolCacheTest {
             assertEquals(original.weatherRenderer, loaded.weatherRenderer);
             assertArrayEquals(original.weatherCallers, loaded.weatherCallers);
             assertEquals(original.weatherViewModel, loaded.weatherViewModel);
-            assertEquals(original.weatherViewModelConstructor, loaded.weatherViewModelConstructor);
-            assertEquals(1, loaded.weatherCandidateFields.length);
             assertSame(FakeHost.NAV_CARD, loaded.navigationSuggestionCard);
             assertEquals(original.mediaContentSlot, loaded.mediaContentSlot);
             assertEquals(original.mediaTextContainer, loaded.mediaTextContainer);
@@ -285,6 +370,17 @@ public class AutoSymbolCacheTest {
             assertEquals(original.coolwalkSchemeReader, loaded.coolwalkSchemeReader);
             assertEquals(original.templateSchemeReader, loaded.templateSchemeReader);
             assertEquals(original.colorToArgb, loaded.colorToArgb);
+            assertArrayEquals(original.mediaCardBodies, loaded.mediaCardBodies);
+            assertEquals(original.mediaPrimaryTarget, loaded.mediaPrimaryTarget);
+            assertEquals(original.railWidgetPriorityBuilder, loaded.railWidgetPriorityBuilder);
+            assertEquals(original.liveDataBooleanAnd, loaded.liveDataBooleanAnd);
+            assertSame(FakeRailType.INACTIVE, loaded.railWidgetTypeInactive);
+            assertSame(FakeRailType.MEDIA, loaded.railWidgetTypeMedia);
+            assertEquals(original.railHorizEntry, loaded.railHorizEntry);
+            assertEquals(original.railVertEntry, loaded.railVertEntry);
+            assertEquals(original.railHeroLayoutField, loaded.railHeroLayoutField);
+            assertEquals(original.vertRailWidgetFlagGetter, loaded.vertRailWidgetFlagGetter);
+            assertEquals(original.vertRailWidgetAllFlagGetter, loaded.vertRailWidgetAllFlagGetter);
         }
     }
 
@@ -340,7 +436,7 @@ public class AutoSymbolCacheTest {
     }
 
     @Test public void resolverRevisionInvalidatesStaleCacheEntries() throws Exception {
-        assertEquals(5, AutoSymbolCache.RESOLVER_REVISION);
+        assertEquals(8, AutoSymbolCache.RESOLVER_REVISION);
         String currentId = AutoSymbolCache.apkIdentity("/nonexistent/gearhead.apk", 1, 2);
         assertTrue(currentId.startsWith("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|"));
         String staleId = currentId.replace("resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|", "resolver=1|");
@@ -408,6 +504,141 @@ public class AutoSymbolCacheTest {
         assertNull("Cache missing both compositionSlots and compositionTables must be rejected",
                 AutoSymbolCache.load(missingCompRecovery, id, getClass().getClassLoader()));
         assertFalse(missingCompRecovery.exists());
+    }
+
+    @Test public void cieloOnlyWithoutCoolwalkIsCachedAndRoundTrips() throws Exception {
+        String id = "resolver=" + AutoSymbolCache.RESOLVER_REVISION + "|gearhead|cielo-only";
+        AndroidAutoResolver.Results cieloOnly = cieloOnlyResults(24);
+        cieloOnly.fullBadgePainter = null;
+        cieloOnly.fullBadgeDrawable = null;
+        cieloOnly.fullBadgeIcon = null;
+        cieloOnly.carIconRead = null;
+        cieloOnly.iconResourceId = null;
+        cieloOnly.iconResourcePackage = null;
+        cieloOnly.diagnostics.put("fullBadgeAbsent", "fullBadgePainter: expected one match, got 0");
+
+        File file = new File(temp.getRoot(), "cielo-only.properties");
+        assertTrue("Cielo-only host without Coolwalk or fullBadge must be cacheable",
+                AutoSymbolCache.save(file, id, cieloOnly));
+        AndroidAutoResolver.Results loaded = AutoSymbolCache.load(file, id, getClass().getClassLoader());
+        assertNotNull(loaded);
+        assertTrue(loaded.fromCache);
+        assertEquals("hit", loaded.diagnostics.get("symbolCache"));
+        assertEquals("0", loaded.diagnostics.get("weatherCallerCount"));
+        assertFalse(loaded.diagnostics.containsKey("weatherRenderer"));
+        assertFalse(loaded.diagnostics.containsKey("dashboardLayout"));
+        assertNotNull(loaded.diagnostics.get("mediaContentSlot"));
+        assertNull(loaded.weatherRenderer);
+        assertEquals(0, loaded.weatherCallers.length);
+        assertNull(loaded.weatherViewModel);
+        assertNull(loaded.dashboardDispatcher);
+        assertNull(loaded.dashboardLayout);
+        assertNull(loaded.navigationSuggestionCard);
+        assertNull(loaded.compositionSlots);
+        assertEquals(0, loaded.compositionTables.length);
+        assertNull(loaded.weatherSizeModifier);
+        assertNull(loaded.fullBadgePainter);
+        assertEquals(cieloOnly.mediaComposeEntry, loaded.mediaComposeEntry);
+        assertEquals(cieloOnly.mediaContentSlot, loaded.mediaContentSlot);
+        assertEquals(cieloOnly.fullMediaDispatcher, loaded.fullMediaDispatcher);
+        assertEquals(cieloOnly.androidViewEmitter, loaded.androidViewEmitter);
+        assertEquals(cieloOnly.currentScope, loaded.currentScope);
+        assertEquals(cieloOnly.templateSchemeReader, loaded.templateSchemeReader);
+
+        // Cielo-only host where generic Compose helpers (compositionRecovery + weatherGeometry) still resolve.
+        AndroidAutoResolver.Results cieloWithComposeHelpers = cieloOnlyResults(24);
+        cieloWithComposeHelpers.diagnostics.remove("compositionRecoveryAbsent");
+        cieloWithComposeHelpers.diagnostics.remove("weatherGeometryAbsent");
+        cieloWithComposeHelpers.compositionTables = new java.lang.reflect.Field[]{FakeHost.class.getDeclaredField("table")};
+        cieloWithComposeHelpers.compositionSlots = FakeHost.class.getDeclaredField("slots");
+        cieloWithComposeHelpers.weatherSizeModifier = FakeHost.class.getDeclaredMethod("weatherSizeModifier", Object.class, Object.class);
+        cieloWithComposeHelpers.weatherSizeValue = FakeHost.class.getDeclaredField("sizeValue");
+        cieloWithComposeHelpers.weatherObserverCallback = FakeHost.class.getDeclaredField("observerCallback");
+        cieloWithComposeHelpers.weatherModifierAll = FakeHost.class.getDeclaredMethod("weatherModifierAll", Object.class);
+        File helperFile = new File(temp.getRoot(), "cielo-with-helpers.properties");
+        assertTrue(AutoSymbolCache.save(helperFile, id, cieloWithComposeHelpers));
+        AndroidAutoResolver.Results loadedHelpers = AutoSymbolCache.load(helperFile, id, getClass().getClassLoader());
+        assertNotNull(loadedHelpers);
+        assertNull(loadedHelpers.weatherRenderer);
+        assertEquals(cieloWithComposeHelpers.compositionSlots, loadedHelpers.compositionSlots);
+        assertEquals(cieloWithComposeHelpers.weatherSizeModifier, loadedHelpers.weatherSizeModifier);
+    }
+
+    @Test public void partialCoolwalkAndOptionalGroupsAreRejected() throws Exception {
+        // weatherUnresolved alongside partial or populated weather fields must be rejected.
+        AndroidAutoResolver.Results partialWeather = cieloOnlyResults(24);
+        partialWeather.weatherRenderer = FakeHost.class.getDeclaredMethod(
+                "weatherRenderer", Object.class, Object.class, Object.class, int.class);
+        assertFalse(AutoSymbolCache.isCacheable(partialWeather));
+
+        AndroidAutoResolver.Results weatherWithUnresolved = sampleResults(24);
+        weatherWithUnresolved.diagnostics.put("weatherUnresolved", "late failure");
+        assertFalse(AutoSymbolCache.isCacheable(weatherWithUnresolved));
+
+        // Legacy weather without primary weather renderer must be rejected.
+        AndroidAutoResolver.Results orphanLegacyWeather = cieloOnlyResults(24);
+        orphanLegacyWeather.diagnostics.remove("weatherAbsent");
+        orphanLegacyWeather.legacyWeatherRenderer = FakeHost.class.getDeclaredMethod(
+                "weatherRenderer", Object.class, Object.class, Object.class, int.class);
+        assertFalse(AutoSymbolCache.isCacheable(orphanLegacyWeather));
+
+        // Partial dashboardCards or dashboardCards without weather must be rejected.
+        AndroidAutoResolver.Results partialDashboard = sampleResults(24);
+        partialDashboard.dashboardCardsRead = null;
+        assertFalse(AutoSymbolCache.isCacheable(partialDashboard));
+
+        AndroidAutoResolver.Results orphanDashboard = cieloOnlyResults(24);
+        orphanDashboard.diagnostics.remove("dashboardCardsAbsent");
+        orphanDashboard.dashboardLayout = FakeHost.class.getDeclaredMethod("dashboardLayout",
+                boolean.class, Object.class, Object.class, boolean.class, Object.class,
+                Object.class, Object.class, int.class, int.class);
+        orphanDashboard.dashboardCardsRead = FakeHost.class.getDeclaredMethod("dashboardCardsRead", Object.class);
+        orphanDashboard.navigationSuggestionCardField = FakeHost.class.getDeclaredField("NAV_CARD");
+        orphanDashboard.navigationSuggestionCard = FakeHost.NAV_CARD;
+        assertFalse(AutoSymbolCache.isCacheable(orphanDashboard));
+
+        // Weather card presence without dashboardCards must be rejected.
+        AndroidAutoResolver.Results orphanWeatherCard = cieloOnlyResults(24);
+        orphanWeatherCard.weatherCardField = FakeHost.class.getDeclaredField("WEATHER_CARD");
+        orphanWeatherCard.weatherCard = FakeHost.WEATHER_CARD;
+        orphanWeatherCard.dashboardCardPayloadField = FakeHost.class.getDeclaredField("payloadCard");
+        assertFalse(AutoSymbolCache.isCacheable(orphanWeatherCard));
+
+        // Partial compositionRecovery on Cielo-only must be rejected.
+        AndroidAutoResolver.Results partialComp = cieloOnlyResults(24);
+        partialComp.diagnostics.remove("compositionRecoveryAbsent");
+        partialComp.compositionSlots = FakeHost.class.getDeclaredField("slots");
+        assertFalse(AutoSymbolCache.isCacheable(partialComp));
+
+        // Partial weatherGeometry on Cielo-only must be rejected.
+        AndroidAutoResolver.Results partialGeom = cieloOnlyResults(24);
+        partialGeom.diagnostics.remove("weatherGeometryAbsent");
+        partialGeom.weatherSizeModifier = FakeHost.class.getDeclaredMethod("weatherSizeModifier", Object.class, Object.class);
+        partialGeom.weatherSizeValue = FakeHost.class.getDeclaredField("sizeValue");
+        partialGeom.weatherObserverCallback = FakeHost.class.getDeclaredField("observerCallback");
+        assertFalse(AutoSymbolCache.isCacheable(partialGeom));
+
+        // Partial fullBadge (with or without fullBadgeUnresolved) must be rejected.
+        AndroidAutoResolver.Results partialBadge = sampleResults(24);
+        partialBadge.fullBadgeDrawable = null;
+        assertFalse(AutoSymbolCache.isCacheable(partialBadge));
+        partialBadge.diagnostics.put("fullBadgeUnresolved", "partial");
+        assertFalse(AutoSymbolCache.isCacheable(partialBadge));
+
+        // Core and optional *Unresolved query errors must never persist empty families as warm absence.
+        for (String key : new String[]{
+                "resolverUnresolved", "mediaUnresolved", "interopUnresolved", "fullTemplateUnresolved",
+                "weatherUnresolved", "dashboardCardsUnresolved", "compositionRecoveryUnresolved",
+                "weatherGeometryUnresolved", "playerSpaceUnresolved", "mediaBadgesUnresolved",
+                "compactBadgeUnresolved", "fullBadgeUnresolved"}) {
+            AndroidAutoResolver.Results errored = cieloOnlyResults(24);
+            errored.diagnostics.put(key, "java.lang.RuntimeException: transient DexKit query failure");
+            assertFalse("Query error " + key + " must block caching even when family is empty",
+                    AutoSymbolCache.isCacheable(errored));
+            File errFile = new File(temp.getRoot(), "err-" + key + ".properties");
+            assertFalse("save() must refuse to persist " + key, AutoSymbolCache.save(errFile, "id", errored));
+            assertFalse(errFile.exists());
+        }
     }
 
     @Test public void weatherRecoveryPolicySkipsScanWhenScopeWasCapturedOnWarmStart() {

@@ -135,10 +135,19 @@ final class AutoCompactPlacement {
             return frozen;
         }
 
+        /**
+         * Milliseconds remaining before a frozen drag may settle, or {@code 0} when not frozen
+         * or already ready to settle.
+         */
+        long remainingSettleMs(long nowMs) {
+            if (!frozen || nowMs < lastChangeMs) return 0L;
+            long elapsed = nowMs - lastChangeMs;
+            return elapsed >= DRAG_SETTLE_MS ? 0L : DRAG_SETTLE_MS - elapsed;
+        }
+
         /** Called when the settle timer fires. Returns {@code true} if the view was frozen and must re-plan. */
         boolean settle(long nowMs) {
-            if (!frozen) return false;
-            if (nowMs >= lastChangeMs && (nowMs - lastChangeMs) < DRAG_SETTLE_MS) return false;
+            if (!frozen || remainingSettleMs(nowMs) > 0L) return false;
             frozen = false;
             return true;
         }

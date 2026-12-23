@@ -531,7 +531,25 @@ public final class LyricsRowViewFactory {
                 : com.eza.spicyex.lyrics.render.DisplayLayoutGroupPlanner.forLine(line);
         flex.setAdaptiveSectioning(true,
                 adaptiveForbiddenBreaks(groups, childRanges),
-                adaptiveKeepTogetherGroups(groups, childRanges));
+                adaptiveKeepTogetherGroups(groups, childRanges),
+                adaptiveBreakSeamTiers(text, childRanges));
+    }
+
+    static int[] adaptiveBreakSeamTiers(String text, List<int[]> childRanges) {
+        if (text == null || text.isEmpty() || childRanges == null || childRanges.size() < 2) {
+            return new int[0];
+        }
+        int[] tiers = new int[childRanges.size() - 1];
+        for (int i = 0; i < tiers.length; i++) {
+            int[] left = childRanges.get(i);
+            int[] right = childRanges.get(i + 1);
+            if (left == null || right == null || left[1] < 0 || right[0] < left[1]
+                    || right[0] >= text.length()) {
+                continue;
+            }
+            tiers[i] = LyricBreakSeams.classify(text, right[0]);
+        }
+        return tiers;
     }
 
     /** A mapped range is certain only when the UTF-16 slice really is the word's own text;
@@ -677,7 +695,8 @@ public final class LyricsRowViewFactory {
             List<DisplayLayoutGroup> groups = com.eza.spicyex.lyrics.render.DisplayLayoutGroupPlanner.forLine(line);
             flex.setAdaptiveSectioning(true,
                     adaptiveForbiddenBreaks(groups, adaptiveRomanRanges),
-                    adaptiveKeepTogetherGroups(groups, adaptiveRomanRanges));
+                    adaptiveKeepTogetherGroups(groups, adaptiveRomanRanges),
+                    adaptiveBreakSeamTiers(LyricUtils.safe(line.text), adaptiveRomanRanges));
         }
 
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(

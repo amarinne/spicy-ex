@@ -39,6 +39,7 @@ public class GlowFlexbox extends FlexboxLayout {
     private boolean adaptiveSectioning;
     private boolean[] adaptiveForbiddenBreaks = new boolean[0];
     private int[][] adaptiveKeepTogetherGroups = new int[0][];
+    private int[] adaptiveBreakSeams = new int[0];
     private long adaptiveSignature = Long.MIN_VALUE; // sentinel: nothing planned yet
     private boolean adaptiveWrapApplied;
 
@@ -56,11 +57,18 @@ public class GlowFlexbox extends FlexboxLayout {
      */
     public void setAdaptiveSectioning(boolean enabled, boolean[] forbiddenBreakAfter,
                                       int[][] keepTogetherGroups) {
+        setAdaptiveSectioning(enabled, forbiddenBreakAfter, keepTogetherGroups, null);
+    }
+
+    public void setAdaptiveSectioning(boolean enabled, boolean[] forbiddenBreakAfter,
+                                      int[][] keepTogetherGroups, int[] breakSeamsAfter) {
         adaptiveSectioning = enabled;
         adaptiveForbiddenBreaks = forbiddenBreakAfter == null
                 ? new boolean[0] : forbiddenBreakAfter.clone();
         adaptiveKeepTogetherGroups = keepTogetherGroups == null
                 ? new int[0][] : cloneGroups(keepTogetherGroups);
+        adaptiveBreakSeams = breakSeamsAfter == null
+                ? new int[0] : breakSeamsAfter.clone();
         adaptiveSignature = Long.MIN_VALUE;
     }
 
@@ -80,7 +88,7 @@ public class GlowFlexbox extends FlexboxLayout {
         if (signature == adaptiveSignature) return; // width, count and widths unchanged
         adaptiveSignature = signature;
         boolean[] plan = AdaptiveBreakPlanner.plan(childOuterWidths(childCount), available,
-                adaptiveForbiddenBreaks, adaptiveKeepTogetherGroups);
+                adaptiveForbiddenBreaks, adaptiveKeepTogetherGroups, adaptiveBreakSeams);
         if (applyWrapBefore(plan)) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec); // bounded second measure
         }

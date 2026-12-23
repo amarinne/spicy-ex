@@ -111,6 +111,26 @@ public class AutoSurfaceFitTest {
         assertEquals(28, weather.maximumSp);
         assertEquals(3, weather.maxMainLines);
         assertFalse(weather.secondaryAllowed);
+
+        // Full-card Cielo lyric takeover (player-card) unlocks centered multi-line + reading/translation + duet + 80sp ceiling.
+        AutoSurfaceFit.FitBudget cardWide = AutoSurfaceFit.budget(AutoSurfaceFit.TARGET_PLAYER_CARD, false, 600, 196, 1f, 1f, 600f, false);
+        assertEquals(24, cardWide.minimumSp);
+        assertEquals(80, cardWide.maximumSp);
+        assertEquals(3, cardWide.maxMainLines);
+        assertTrue(cardWide.secondaryAllowed);
+        assertEquals(2, cardWide.secondaryLineCap);
+        assertTrue(AutoSurfaceFit.duetAllowed(AutoSurfaceFit.TARGET_PLAYER_CARD));
+        assertTrue(AutoSurfaceFit.duetKeepsSecondary(AutoSurfaceFit.TARGET_PLAYER_CARD));
+
+        AutoSurfaceFit.FitBudget cardTall = AutoSurfaceFit.budget(AutoSurfaceFit.TARGET_PLAYER_CARD, false, 496, 690, 1f, 1f, 544f, false);
+        assertEquals(80, cardTall.maximumSp);
+        assertEquals(5, cardTall.maxMainLines);
+        assertEquals(Math.round(690 * 0.86f), cardTall.fitHeightPx);
+        assertTrue(cardTall.secondaryAllowed);
+
+        // Narrow tall card (~355dp wide) caps font proportionally so short CJK/Latin tokens don't explode into 3-char towers.
+        AutoSurfaceFit.FitBudget cardNarrowTall = AutoSurfaceFit.budget(AutoSurfaceFit.TARGET_PLAYER_CARD, false, 355, 670, 1f, 1f, 355f, false);
+        assertEquals(60, cardNarrowTall.maximumSp);
     }
 
     @Test public void smoothWidthAndSecondaryScalingStayMonotonic() {
@@ -156,7 +176,23 @@ public class AutoSurfaceFitTest {
                 new com.eza.spicyex.lyrics.DisplayLayoutGroup(10, 13, "ja", true, 1));
         List<int[]> pages = AutoSurfaceFit.pages(line.text, line.displayLayoutGroups,
                 (start, end) -> end - start <= 11);
-        assertEquals(10, pages.get(0)[1]);
+        assertEquals(2, pages.size());
+        // Balanced split lands on the space boundary (6), keeping both verbs whole instead of
+        // packing 10 characters on page 1 and stranding "繋いだ" on page 2.
+        assertEquals(6, pages.get(0)[1]);
+        assertEquals("曖昧な心を", line.text.substring(pages.get(0)[0], pages.get(0)[1]).trim());
+        assertEquals("解かして繋いだ", line.text.substring(pages.get(1)[0], pages.get(1)[1]).trim());
+        // Even without spaces, a midpoint inside "解かして" [5,9] snaps to a group boundary.
+        AppliedLine unspaced = new AppliedLine(); unspaced.text = "曖昧な心を解かして繋いだ";
+        unspaced.displayLayoutGroups = java.util.Arrays.asList(
+                new com.eza.spicyex.lyrics.DisplayLayoutGroup(0, 3, "ja", true, 1),
+                new com.eza.spicyex.lyrics.DisplayLayoutGroup(3, 5, "ja", true, 1),
+                new com.eza.spicyex.lyrics.DisplayLayoutGroup(5, 9, "ja", true, 1),
+                new com.eza.spicyex.lyrics.DisplayLayoutGroup(9, 12, "ja", true, 1));
+        List<int[]> unspacedPages = AutoSurfaceFit.pages(unspaced.text, unspaced.displayLayoutGroups,
+                (start, end) -> end - start <= 9);
+        assertEquals(2, unspacedPages.size());
+        assertEquals(5, unspacedPages.get(0)[1]);
         AppliedLine last = AutoLyricsView.slice(line, 10, 13);
         assertEquals("繋いだ", last.text);
         assertEquals(0, last.displayLayoutGroups.get(0).start);
@@ -174,28 +210,139 @@ public class AutoSurfaceFitTest {
         assertEquals(2, pages.size());
         assertEquals(0, pages.get(0)[0]); assertEquals(3, pages.get(1)[1]);
     }
-    @Test public void pageBreakAvoidsLeavingOneWordAloneOnTheNextPage() {
+    @Test public void pageBreakBalancesTwoPageLinesInsteadOfGreedyFill() {
         String text = "alpha beta gamma delta";
         List<int[]> pages = AutoSurfaceFit.pages(text, (start, end) -> wordsIn(text, start, end) <= 3);
         assertEquals(2, pages.size());
         assertEquals(2, wordsIn(text, pages.get(0)[0], pages.get(0)[1]));
         assertEquals(2, wordsIn(text, pages.get(1)[0], pages.get(1)[1]));
+
+        // Two short trailing words used to bypass the 1-word orphan guard ([7] | [2]).
+        String nine = "one two three four five six seven eight nine";
+        List<int[]> ninePages = AutoSurfaceFit.pages(nine, (start, end) -> wordsIn(nine, start, end) <= 7);
+        assertEquals(2, ninePages.size());
+        assertEquals(5, wordsIn(nine, ninePages.get(0)[0], ninePages.get(0)[1]));
+        assertEquals(4, wordsIn(nine, ninePages.get(1)[0], ninePages.get(1)[1]));
     }
-    @Test public void pageBreakKeepsTheLargestFitWhenTheNextPageHasCompany() {
+    @Test public void pageBreakKeepsEarlierPageSlightlyFullerOnNearTie() {
         String text = "alpha beta gamma delta epsilon";
         List<int[]> pages = AutoSurfaceFit.pages(text, (start, end) -> wordsIn(text, start, end) <= 3);
         assertEquals(2, pages.size());
         assertEquals(3, wordsIn(text, pages.get(0)[0], pages.get(0)[1]));
         assertEquals(2, wordsIn(text, pages.get(1)[0], pages.get(1)[1]));
     }
-    @Test public void strayWordRuleSkipsUnspacedScriptsAndUnavoidableOneWordLines() {
+    @Test public void pageBreakBalancesThreePagesAndPrefersClausePunctuation() {
+        String threePage = "I don't know why I keep waiting for you to call me back tonight";
+        List<int[]> pages = AutoSurfaceFit.pages(threePage, (start, end) -> wordsIn(threePage, start, end) <= 6);
+        assertEquals(3, pages.size());
+        int shortest = Integer.MAX_VALUE, longest = 0;
+        for (int[] page : pages) {
+            int len = threePage.substring(page[0], page[1]).trim().length();
+            shortest = Math.min(shortest, len);
+            longest = Math.max(longest, len);
+        }
+        // Greedy would cut 23 | 26 | 12 (ratio 0.46); balanced splits 23 | 18 | 20 (ratio 0.78).
+        assertTrue("expected visually balanced 3-page lengths, got min=" + shortest + " max=" + longest,
+                shortest / (float) longest >= 0.75f);
+
+        String clause = "Don't stop believing, hold on to that feeling!";
+        List<int[]> clausePages = AutoSurfaceFit.pages(clause, (start, end) -> end - start <= 32);
+        assertEquals(2, clausePages.size());
+        assertEquals("Don't stop believing,", clause.substring(clausePages.get(0)[0], clausePages.get(0)[1]).trim());
+        assertEquals("hold on to that feeling!", clause.substring(clausePages.get(1)[0], clausePages.get(1)[1]).trim());
+    }
+    @Test public void pageBreakPrefersNaturalPunctuationAndDelimiterSeamsWhenSuitable() {
+        // 41% / 59% comma seam beats exact 50/50 cut after "I'll".
+        String comma = "When the lights go down, I'll still be waiting here for you";
+        List<int[]> commaPages = AutoSurfaceFit.pages(comma, (start, end) -> end - start <= 38);
+        assertEquals(2, commaPages.size());
+        assertEquals("When the lights go down,", comma.substring(commaPages.get(0)[0], commaPages.get(0)[1]).trim());
+        assertEquals("I'll still be waiting here for you", comma.substring(commaPages.get(1)[0], commaPages.get(1)[1]).trim());
+
+        // Strong punctuation (! at 33% / 67%) keeps the exclamation intact.
+        String exclaim = "I love you! Never gonna let you go";
+        List<int[]> exclaimPages = AutoSurfaceFit.pages(exclaim, (start, end) -> end - start <= 24);
+        assertEquals(2, exclaimPages.size());
+        assertEquals("I love you!", exclaim.substring(exclaimPages.get(0)[0], exclaimPages.get(0)[1]).trim());
+        assertEquals("Never gonna let you go", exclaim.substring(exclaimPages.get(1)[0], exclaimPages.get(1)[1]).trim());
+
+        // Opening parenthesis stays with its parenthetical ad-lib on page 2.
+        String paren = "Hold on to me (don't let me go)";
+        List<int[]> parenPages = AutoSurfaceFit.pages(paren, (start, end) -> end - start <= 20);
+        assertEquals(2, parenPages.size());
+        assertEquals("Hold on to me", paren.substring(parenPages.get(0)[0], parenPages.get(0)[1]).trim());
+        assertEquals("(don't let me go)", paren.substring(parenPages.get(1)[0], parenPages.get(1)[1]).trim());
+
+        // CJK comma seam beats raw midpoint.
+        String zhComma = "今天天气真不错，我们一起去散步吧";
+        List<int[]> zhPages = AutoSurfaceFit.pages(zhComma, (start, end) -> end - start <= 12);
+        assertEquals(2, zhPages.size());
+        assertEquals("今天天气真不错，", zhComma.substring(zhPages.get(0)[0], zhPages.get(0)[1]));
+        assertEquals("我们一起去散步吧", zhComma.substring(zhPages.get(1)[0], zhPages.get(1)[1]));
+
+        // Early lopsided comma ("Yeah,") is NOT suitable (would create a 13% runt); balance instead.
+        String lopsided = "Yeah, I've been waiting for you all night long";
+        List<int[]> lopsidedPages = AutoSurfaceFit.pages(lopsided, (start, end) -> end - start <= 42);
+        assertEquals(2, lopsidedPages.size());
+        assertNotEquals("Yeah,", lopsided.substring(lopsidedPages.get(0)[0], lopsidedPages.get(0)[1]).trim());
+        assertTrue(lopsided.substring(lopsidedPages.get(0)[0], lopsidedPages.get(0)[1]).trim().length() >= 18);
+
+        // Title abbreviation ("Mr.") is not a sentence seam.
+        String abbrev = "Mr. Brightside is playing on the radio";
+        List<int[]> abbrevPages = AutoSurfaceFit.pages(abbrev, (start, end) -> end - start <= 35);
+        assertEquals(2, abbrevPages.size());
+        assertNotEquals("Mr.", abbrev.substring(abbrevPages.get(0)[0], abbrevPages.get(0)[1]).trim());
+    }
+    @Test public void pageBreakBalancesCjkKoreanMixedAndUnavoidableOneWordLines() {
+        // Mixed Latin + CJK balances at the space rather than stranding "世界" alone.
         String mixed = "hello world 世界";
         List<int[]> mixedPages = AutoSurfaceFit.pages(mixed, (start, end) -> end - start <= 12);
-        assertEquals("hello world", mixed.substring(mixedPages.get(0)[0], mixedPages.get(0)[1]).trim());
+        assertEquals(2, mixedPages.size());
+        assertEquals("hello", mixed.substring(mixedPages.get(0)[0], mixedPages.get(0)[1]).trim());
+        assertEquals("world 世界", mixed.substring(mixedPages.get(1)[0], mixedPages.get(1)[1]).trim());
+
+        // Korean is space-separated: never split inside a Hangul word when word boundaries fit.
+        String korean = "사랑해요 너를 정말로 많이 보고싶어";
+        List<int[]> koPages = AutoSurfaceFit.pages(korean, (start, end) -> end - start <= 14);
+        assertEquals(2, koPages.size());
+        String koFirst = korean.substring(koPages.get(0)[0], koPages.get(0)[1]).trim();
+        String koSecond = korean.substring(koPages.get(1)[0], koPages.get(1)[1]).trim();
+        assertEquals("사랑해요 너를 정말로", koFirst);
+        assertEquals("많이 보고싶어", koSecond);
+
+        // Unspaced Chinese balances evenly instead of cutting [12] | [3].
+        String chinese = "今天天气真不错我们一起去散步吧";
+        List<int[]> zhPages = AutoSurfaceFit.pages(chinese, (start, end) -> end - start <= 12);
+        assertEquals(2, zhPages.size());
+        int firstLen = zhPages.get(0)[1] - zhPages.get(0)[0];
+        int secondLen = zhPages.get(1)[1] - zhPages.get(1)[0];
+        assertTrue("expected balanced Chinese split, got " + firstLen + " | " + secondLen,
+                Math.abs(firstLen - secondLen) <= 1);
+
+        // Unavoidable 1-word pages still succeed.
         String pair = "alpha beta";
         List<int[]> pairPages = AutoSurfaceFit.pages(pair, (start, end) -> wordsIn(pair, start, end) <= 1);
         assertEquals(2, pairPages.size());
         assertEquals(1, wordsIn(pair, pairPages.get(0)[0], pairPages.get(0)[1]));
+    }
+    @Test public void pageBreakHonorsCustomProportionalExtentAndNonUniformFits() {
+        // "iii iii iii WWW WWW": by char count the midpoint is after word 3, but with real
+        // proportional widths (W = 3x i) the balanced midpoint moves right to keep widths even.
+        String text = "iii iii iii WWW WWW";
+        AutoSurfaceFit.PageExtent proportional = (start, end) -> {
+            int w = 0;
+            String s = text.substring(start, end).trim();
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                w += c == 'W' ? 30 : c == ' ' ? 6 : 8;
+            }
+            return w;
+        };
+        List<int[]> pages = AutoSurfaceFit.pages(text, null,
+                (start, end) -> proportional.measure(start, end) <= 220, proportional);
+        assertEquals(2, pages.size());
+        assertEquals("iii iii iii WWW", text.substring(pages.get(0)[0], pages.get(0)[1]).trim());
+        assertEquals("WWW", text.substring(pages.get(1)[0], pages.get(1)[1]).trim());
     }
     @Test public void bridgeRejectsOverlappingOutOfRangeAndSurrogateSplitGroups() {
         AutoSurfaceFit.validateGroups("🎵繋いだ", new int[]{0, 2, 2, 5});

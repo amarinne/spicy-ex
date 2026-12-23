@@ -30,21 +30,28 @@ import java.util.Properties;
  */
 final class AutoSymbolCache {
     // Bump when AndroidAutoResolver matchers or persisted field semantics change.
-    static final int RESOLVER_REVISION = 5;
+    static final int RESOLVER_REVISION = 8;
     private static final String SCHEMA_VERSION = "1";
     private static final String FILE_NAME = "spicy-auto-symbols.properties";
     private static final long MAX_CACHE_BYTES = 256 * 1024;
-    private static final String[] CORE_UNRESOLVED_KEYS = {
+    // Any query/reflection/ambiguity error in core or optional hook families blocks persistence so
+    // transient failures never harden into permanent feature absence on warm restarts. Clean 0-match
+    // absences record *Absent instead and remain cacheable for optional Coolwalk/badge families.
+    private static final String[] BLOCKING_UNRESOLVED_KEYS = {
             "resolverUnresolved",
-            "weatherUnresolved",
-            "dashboardCardsUnresolved",
             "mediaUnresolved",
             "interopUnresolved",
+            "fullTemplateUnresolved",
+            "weatherUnresolved",
+            "dashboardCardsUnresolved",
             "compositionRecoveryUnresolved",
             "weatherGeometryUnresolved",
-            "fullTemplateUnresolved",
             "playerSpaceUnresolved",
-            "fullBadgeUnresolved"
+            "mediaBadgesUnresolved",
+            "compactBadgeUnresolved",
+            "fullBadgeUnresolved",
+            "mediaCardTakeoverUnresolved",
+            "railWidgetDockUnresolved"
     };
 
     private AutoSymbolCache() {}
@@ -102,14 +109,10 @@ final class AutoSymbolCache {
 
     static boolean isCacheable(AndroidAutoResolver.Results r) {
         if (r == null) return false;
-        for (String key : CORE_UNRESOLVED_KEYS) {
+        for (String key : BLOCKING_UNRESOLVED_KEYS) {
             if (r.diagnostics.containsKey(key)) return false;
         }
-        if (r.weatherRenderer == null || r.weatherCallers == null || r.weatherCallers.length == 0
-                || r.weatherViewModel == null || r.weatherViewModelConstructor == null
-                || r.dashboardDispatcher == null || r.dashboardLayout == null || r.dashboardCardsRead == null
-                || r.navigationSuggestionCardField == null || r.navigationSuggestionCard == null
-                || r.mediaComposeEntry == null || r.mediaModelDump == null || r.mediaObservableRead == null
+        if (r.mediaComposeEntry == null || r.mediaModelDump == null || r.mediaObservableRead == null
                 || r.mediaModelGetters == null || r.mediaModelGetters.length == 0
                 || r.mediaArtwork == null || r.mediaArtworkContent == null || r.mediaArtworkModifier == null
                 || r.mediaContentSlot == null || r.mediaTextContainer == null
@@ -120,7 +123,6 @@ final class AutoSymbolCache {
                 || r.invalidateScope == null || r.markScopeUsed == null
                 || r.androidViewEmitter == null || r.androidViewNoOpField == null || r.androidViewNoOp == null
                 || r.emptyModifierField == null || r.emptyModifier == null
-                || r.compositionSlots == null || r.compositionTables == null || r.compositionTables.length == 0
                 || r.fullMediaDispatcher == null || r.fullMediaContent == null || r.fullMediaContent.length == 0
                 || r.fullMediaArtwork == null || r.fullMediaArtwork.length == 0) {
             return false;
@@ -137,26 +139,60 @@ final class AutoSymbolCache {
             int layerParams = r.graphicsLayer.getParameterCount();
             if (layerParams != 9 && layerParams != 10) return false;
         }
-        // Dependent optional groups must be complete so partial cache records never disable a stage.
-        if (!allOrNone(r.graphicsLayer, r.floatStateConstructor, r.floatStateRead, r.floatStateWrite)) return false;
+        // Coolwalk families (weather, dashboardCards, compositionRecovery, weatherGeometry):
+        // optional when Coolwalk is confirmed absent (*Absent / omitted without *Unresolved) on
+        // Cielo-only Gearhead, atomic whenever present, and never persisted with partial resolution.
+        Object weatherCallers = nonEmpty(r.weatherCallers);
+        if (!allOrNone(r.weatherRenderer, weatherCallers, r.weatherViewModel, r.dashboardDispatcher)) {
+            return false;
+        }
+        boolean hasWeather = r.weatherRenderer != null;
+        if (r.legacyWeatherRenderer != null && !hasWeather) return false;
+        if (!allOrNone(r.dashboardLayout, r.dashboardCardsRead,
+                r.navigationSuggestionCardField, r.navigationSuggestionCard)) {
+            return false;
+        }
+        boolean hasDashboardCards = r.dashboardLayout != null;
+        if (hasDashboardCards && !hasWeather) return false;
+        Object compositionTables = nonEmpty(r.compositionTables);
+        if (!allOrNone(r.compositionSlots, compositionTables)) return false;
+        if (hasWeather && r.compositionSlots == null) return false;
         if (!allOrNone(r.weatherSizeModifier, r.weatherSizeValue, r.weatherObserverCallback, r.weatherModifierAll)) {
             return false;
         }
+        // Dependent optional groups must be complete so partial cache records never disable a stage.
+        if (!allOrNone(r.graphicsLayer, r.floatStateConstructor, r.floatStateRead, r.floatStateWrite)) return false;
         if (!allOrNone(r.fullMediaProgress, r.mediaThumbnail)) return false;
         if (!allOrNone(r.mediaBadgeContent, r.mediaBadgeListRead, r.mediaBadgeTextScope)) return false;
         if (!allOrNone(r.fullBadgePainter, r.fullBadgeDrawable, r.fullBadgeIcon,
                 r.carIconRead, r.iconResourceId, r.iconResourcePackage)) {
             return false;
         }
-        if (!allOrNone(r.metadataApply, r.mediaPlaybackUpdate, r.mediaIdentityWriter, r.mediaIdentity)) return false;
         // Optional theme and weather-presence groups are independently isolated:
         // absence never blocks caching, and partial groups are never persisted.
         if (!allOrNone(r.weatherCardField, r.weatherCard, r.dashboardCardPayloadField)) return false;
+        if (r.weatherCardField != null && !hasDashboardCards) return false;
         if (!allOrNone(r.coolwalkSchemeReader, r.coolwalkIsDark)) return false;
         if (!allOrNone(r.coolwalkSurface, r.coolwalkOnSurface, r.coolwalkTextPrimary, r.coolwalkTextSecondary)) return false;
         if (!allOrNone(r.templateSchemeReader, r.templateIsDark)) return false;
         if (!allOrNone(r.templateSurface, r.templateOnSurface, r.templateTextPrimary, r.templateTextSecondary)) return false;
+        Object cardBodies = nonEmpty(r.mediaCardBodies);
+        if (!allOrNone(cardBodies, r.mediaPrimaryTarget)) return false;
+        if (r.mediaCardBodies != null && r.mediaCardBodies.length > 0 && r.mediaCardBodies.length < 3) return false;
+        if (!allOrNone(r.railWidgetVmClass, r.railWidgetPriorityBuilder, r.railWidgetBuilderClass,
+                r.railWidgetBuilderListField, r.railWidgetPairClass, r.railWidgetPairCtor,
+                r.railWidgetPairFirst, r.railWidgetPairSecond, r.railWidgetMutableLiveDataCtor,
+                r.liveDataGetValue, r.liveDataSetValue, r.liveDataBooleanAnd,
+                r.railWidgetTypeEnum, r.railWidgetTypeInactive, r.railWidgetTypeMedia,
+                r.railHorizEntry, r.railVertEntry, r.railHeroLayoutField,
+                r.vertRailWidgetFlagGetter, r.vertRailWidgetAllFlagGetter)) {
+            return false;
+        }
         return true;
+    }
+
+    private static Object nonEmpty(Object[] array) {
+        return (array != null && array.length > 0) ? array : null;
     }
 
     private static boolean allOrNone(Object... values) {
@@ -178,7 +214,6 @@ final class AutoSymbolCache {
         putMethod(props, "weatherRenderer", r.weatherRenderer);
         putMethod(props, "legacyWeatherRenderer", r.legacyWeatherRenderer);
         putMethods(props, "weatherCallers", r.weatherCallers);
-        putConstructor(props, "weatherViewModelConstructor", r.weatherViewModelConstructor);
         putClass(props, "weatherViewModel", r.weatherViewModel);
 
         putMethod(props, "dashboardDispatcher", r.dashboardDispatcher);
@@ -224,11 +259,6 @@ final class AutoSymbolCache {
         putMethod(props, "mediaObservableRead", r.mediaObservableRead);
         putMethods(props, "mediaModelGetters", r.mediaModelGetters);
 
-        putMethod(props, "metadataApply", r.metadataApply);
-        putMethod(props, "mediaPlaybackUpdate", r.mediaPlaybackUpdate);
-        putMethod(props, "mediaIdentityWriter", r.mediaIdentityWriter);
-        putField(props, "mediaIdentity", r.mediaIdentity);
-
         putMethod(props, "fullMediaDispatcher", r.fullMediaDispatcher);
         putMethods(props, "fullMediaContent", r.fullMediaContent);
         putMethods(props, "fullMediaArtwork", r.fullMediaArtwork);
@@ -260,6 +290,27 @@ final class AutoSymbolCache {
         putMethod(props, "templateTextPrimary", r.templateTextPrimary);
         putMethod(props, "templateTextSecondary", r.templateTextSecondary);
         putMethod(props, "colorToArgb", r.colorToArgb);
+
+        putMethods(props, "mediaCardBodies", r.mediaCardBodies);
+        putMethod(props, "mediaPrimaryTarget", r.mediaPrimaryTarget);
+        putClass(props, "railWidgetVmClass", r.railWidgetVmClass);
+        putMethod(props, "railWidgetPriorityBuilder", r.railWidgetPriorityBuilder);
+        putClass(props, "railWidgetBuilderClass", r.railWidgetBuilderClass);
+        putField(props, "railWidgetBuilderListField", r.railWidgetBuilderListField);
+        putClass(props, "railWidgetPairClass", r.railWidgetPairClass);
+        putConstructor(props, "railWidgetPairCtor", r.railWidgetPairCtor);
+        putField(props, "railWidgetPairFirst", r.railWidgetPairFirst);
+        putField(props, "railWidgetPairSecond", r.railWidgetPairSecond);
+        putConstructor(props, "railWidgetMutableLiveDataCtor", r.railWidgetMutableLiveDataCtor);
+        putMethod(props, "liveDataGetValue", r.liveDataGetValue);
+        putMethod(props, "liveDataSetValue", r.liveDataSetValue);
+        putMethod(props, "liveDataBooleanAnd", r.liveDataBooleanAnd);
+        putClass(props, "railWidgetTypeEnum", r.railWidgetTypeEnum);
+        putMethod(props, "railHorizEntry", r.railHorizEntry);
+        putMethod(props, "railVertEntry", r.railVertEntry);
+        putField(props, "railHeroLayoutField", r.railHeroLayoutField);
+        putMethod(props, "vertRailWidgetFlagGetter", r.vertRailWidgetFlagGetter);
+        putMethod(props, "vertRailWidgetAllFlagGetter", r.vertRailWidgetAllFlagGetter);
 
         File temporary = null;
         try {
@@ -299,24 +350,22 @@ final class AutoSymbolCache {
             AndroidAutoResolver.Results r = new AndroidAutoResolver.Results();
             r.fromCache = true;
 
-            r.weatherRenderer = readMethod(props, "weatherRenderer", loader, true);
+            r.weatherRenderer = readMethod(props, "weatherRenderer", loader, false);
             r.legacyWeatherRenderer = readMethod(props, "legacyWeatherRenderer", loader, false);
             r.weatherCallers = readMethods(props, "weatherCallers", loader);
-            r.weatherViewModelConstructor = readConstructor(props, "weatherViewModelConstructor", loader, true);
-            r.weatherViewModel = readClass(props, "weatherViewModel", loader, true);
-            Field[] modelFields = r.weatherViewModel.getDeclaredFields();
-            for (Field field : modelFields) field.setAccessible(true);
-            r.weatherCandidateFields = modelFields;
+            r.weatherViewModel = readClass(props, "weatherViewModel", loader, false);
 
-            r.dashboardDispatcher = readMethod(props, "dashboardDispatcher", loader, true);
-            r.dashboardLayout = readMethod(props, "dashboardLayout", loader, true);
-            r.dashboardCardsRead = readMethod(props, "dashboardCardsRead", loader, true);
-            r.navigationSuggestionCardField = readField(props, "navigationSuggestionCardField", loader, true);
-            if (!Modifier.isStatic(r.navigationSuggestionCardField.getModifiers())
-                    || !Modifier.isFinal(r.navigationSuggestionCardField.getModifiers())) {
-                throw new IllegalStateException("Cached navigation card is not static final");
+            r.dashboardDispatcher = readMethod(props, "dashboardDispatcher", loader, false);
+            r.dashboardLayout = readMethod(props, "dashboardLayout", loader, false);
+            r.dashboardCardsRead = readMethod(props, "dashboardCardsRead", loader, false);
+            r.navigationSuggestionCardField = readField(props, "navigationSuggestionCardField", loader, false);
+            if (r.navigationSuggestionCardField != null) {
+                if (!Modifier.isStatic(r.navigationSuggestionCardField.getModifiers())
+                        || !Modifier.isFinal(r.navigationSuggestionCardField.getModifiers())) {
+                    throw new IllegalStateException("Cached navigation card is not static final");
+                }
+                r.navigationSuggestionCard = requireNonNull(r.navigationSuggestionCardField.get(null), "navigationSuggestionCard");
             }
-            r.navigationSuggestionCard = requireNonNull(r.navigationSuggestionCardField.get(null), "navigationSuggestionCard");
             try {
                 Field wField = readField(props, "weatherCardField", loader, false);
                 Field payloadField = readField(props, "dashboardCardPayloadField", loader, false);
@@ -381,11 +430,6 @@ final class AutoSymbolCache {
             r.mediaModelDump = readMethod(props, "mediaModelDump", loader, true);
             r.mediaObservableRead = readMethod(props, "mediaObservableRead", loader, true);
             r.mediaModelGetters = readMethods(props, "mediaModelGetters", loader);
-
-            r.metadataApply = readMethod(props, "metadataApply", loader, false);
-            r.mediaPlaybackUpdate = readMethod(props, "mediaPlaybackUpdate", loader, false);
-            r.mediaIdentityWriter = readMethod(props, "mediaIdentityWriter", loader, false);
-            r.mediaIdentity = readField(props, "mediaIdentity", loader, false);
 
             r.fullMediaDispatcher = readMethod(props, "fullMediaDispatcher", loader, false);
             r.fullMediaContent = readMethods(props, "fullMediaContent", loader);
@@ -456,12 +500,97 @@ final class AutoSymbolCache {
             } catch (Throwable ignored) {
                 r.colorToArgb = null;
             }
+            try {
+                Method[] bodies = readMethods(props, "mediaCardBodies", loader);
+                Method pt = readMethod(props, "mediaPrimaryTarget", loader, false);
+                if (bodies.length >= 3 && pt != null) {
+                    r.mediaCardBodies = bodies;
+                    r.mediaPrimaryTarget = pt;
+                }
+            } catch (Throwable ignored) {
+                r.mediaCardBodies = new Method[0];
+                r.mediaPrimaryTarget = null;
+            }
+            try {
+                Class<?> vmClass = readClass(props, "railWidgetVmClass", loader, false);
+                Method prio = readMethod(props, "railWidgetPriorityBuilder", loader, false);
+                Class<?> builderClass = readClass(props, "railWidgetBuilderClass", loader, false);
+                Field builderListField = readField(props, "railWidgetBuilderListField", loader, false);
+                Class<?> pairClass = readClass(props, "railWidgetPairClass", loader, false);
+                Constructor<?> pairCtor = readConstructor(props, "railWidgetPairCtor", loader, false);
+                Field pairFirst = readField(props, "railWidgetPairFirst", loader, false);
+                Field pairSecond = readField(props, "railWidgetPairSecond", loader, false);
+                Constructor<?> mldCtor = readConstructor(props, "railWidgetMutableLiveDataCtor", loader, false);
+                Method getVal = readMethod(props, "liveDataGetValue", loader, false);
+                Method setVal = readMethod(props, "liveDataSetValue", loader, false);
+                Method boolAnd = readMethod(props, "liveDataBooleanAnd", loader, false);
+                Class<?> enumClass = readClass(props, "railWidgetTypeEnum", loader, false);
+                Object inactiveEnum = AndroidAutoResolver.findInactiveEnumConstant(enumClass);
+                Object mediaEnum = AndroidAutoResolver.findMediaEnumConstant(enumClass);
+                Method railHoriz = readMethod(props, "railHorizEntry", loader, false);
+                Method railVert = readMethod(props, "railVertEntry", loader, false);
+                Field heroField = readField(props, "railHeroLayoutField", loader, false);
+                Method vertFlag = readMethod(props, "vertRailWidgetFlagGetter", loader, false);
+                Method vertAllFlag = readMethod(props, "vertRailWidgetAllFlagGetter", loader, false);
+                if (vmClass != null && prio != null && builderClass != null && builderListField != null
+                        && pairClass != null && pairCtor != null && pairFirst != null && pairSecond != null
+                        && mldCtor != null && getVal != null && setVal != null && boolAnd != null
+                        && enumClass != null && inactiveEnum != null && mediaEnum != null
+                        && railHoriz != null && railVert != null && heroField != null
+                        && vertFlag != null && vertAllFlag != null) {
+                    r.railWidgetVmClass = vmClass;
+                    r.railWidgetPriorityBuilder = prio;
+                    r.railWidgetBuilderClass = builderClass;
+                    r.railWidgetBuilderListField = builderListField;
+                    r.railWidgetPairClass = pairClass;
+                    r.railWidgetPairCtor = pairCtor;
+                    r.railWidgetPairFirst = pairFirst;
+                    r.railWidgetPairSecond = pairSecond;
+                    r.railWidgetMutableLiveDataCtor = mldCtor;
+                    r.liveDataGetValue = getVal;
+                    r.liveDataSetValue = setVal;
+                    r.liveDataBooleanAnd = boolAnd;
+                    r.railWidgetTypeEnum = enumClass;
+                    r.railWidgetTypeInactive = inactiveEnum;
+                    r.railWidgetTypeMedia = mediaEnum;
+                    r.railHorizEntry = railHoriz;
+                    r.railVertEntry = railVert;
+                    r.railHeroLayoutField = heroField;
+                    r.vertRailWidgetFlagGetter = vertFlag;
+                    r.vertRailWidgetAllFlagGetter = vertAllFlag;
+                }
+            } catch (Throwable ignored) {
+                r.railWidgetVmClass = null;
+                r.railWidgetPriorityBuilder = null;
+                r.railWidgetBuilderClass = null;
+                r.railWidgetBuilderListField = null;
+                r.railWidgetPairClass = null;
+                r.railWidgetPairCtor = null;
+                r.railWidgetPairFirst = null;
+                r.railWidgetPairSecond = null;
+                r.railWidgetMutableLiveDataCtor = null;
+                r.liveDataGetValue = null;
+                r.liveDataSetValue = null;
+                r.liveDataBooleanAnd = null;
+                r.railWidgetTypeEnum = null;
+                r.railWidgetTypeInactive = null;
+                r.railWidgetTypeMedia = null;
+                r.railHorizEntry = null;
+                r.railVertEntry = null;
+                r.railHeroLayoutField = null;
+                r.vertRailWidgetFlagGetter = null;
+                r.vertRailWidgetAllFlagGetter = null;
+            }
 
             if (!isCacheable(r)) throw new IllegalStateException("Cached results failed integrity check");
             r.diagnostics.put("symbolCache", "hit");
             r.diagnostics.put("weatherCallerCount", String.valueOf(r.weatherCallers.length));
-            r.diagnostics.put("weatherRenderer", r.weatherRenderer.getDeclaringClass().getName() + "." + r.weatherRenderer.getName());
-            r.diagnostics.put("dashboardLayout", r.dashboardLayout.getDeclaringClass().getName() + "." + r.dashboardLayout.getName());
+            if (r.weatherRenderer != null) {
+                r.diagnostics.put("weatherRenderer", r.weatherRenderer.getDeclaringClass().getName() + "." + r.weatherRenderer.getName());
+            }
+            if (r.dashboardLayout != null) {
+                r.diagnostics.put("dashboardLayout", r.dashboardLayout.getDeclaringClass().getName() + "." + r.dashboardLayout.getName());
+            }
             r.diagnostics.put("mediaContentSlot", r.mediaContentSlot.getDeclaringClass().getName() + "." + r.mediaContentSlot.getName());
             return r;
         } catch (Throwable ignored) {

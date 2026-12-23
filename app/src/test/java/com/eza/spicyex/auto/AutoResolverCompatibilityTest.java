@@ -223,4 +223,22 @@ public class AutoResolverCompatibilityTest {
                 Arrays.asList("androidx.car.app.model.CarIcon", "gko", "hvp"),
                 "android.graphics.drawable.Drawable"));
     }
+
+    @Test public void mediaCardBodyAndPrimaryTargetSignaturesMatchGearhead177To183() {
+        List<String> body183 = Arrays.asList(
+                "agsp", "agsp", "agsp", "ayc", "long", "float",
+                "boolean", "boolean", "boolean", "boolean",
+                "com.google.android.apps.auto.components.graphics.icon.GhIcon", "otz", "float", "boolean",
+                "agrz", "boolean", "long", "long", "agso", "nnp", "nnp", "nnp", "java.util.List",
+                "com.google.android.apps.auto.components.media.compat.AaPlaybackState", "boolean", "long",
+                "cuy", "agrz", "ctn", "float", "boolean", "boolean", "boolean", "cfh", "int", "int", "int", "int");
+        assertTrue(AndroidAutoResolver.matchesMediaCardBodySignature(Modifier.STATIC, body183, "void", "agsp", "cfh"));
+        assertFalse(AndroidAutoResolver.matchesMediaCardBodySignature(Modifier.PUBLIC, body183, "void", "agsp", "cfh"));
+        assertFalse(AndroidAutoResolver.matchesMediaCardBodySignature(Modifier.STATIC, body183, "void", "agsp", "other"));
+
+        List<String> pt183 = Arrays.asList("azk", "agrz", "ayc", "ctn", "crb", "cfh", "int", "int");
+        assertTrue(AndroidAutoResolver.matchesMediaPrimaryTargetSignature(Modifier.STATIC, pt183, "void", "ayc", "cfh"));
+        assertFalse(AndroidAutoResolver.matchesMediaPrimaryTargetSignature(Modifier.STATIC, pt183, "void", "other", "cfh"));
+        assertFalse(AndroidAutoResolver.matchesMediaPrimaryTargetSignature(Modifier.PUBLIC, pt183, "void", "ayc", "cfh"));
+    }
 }

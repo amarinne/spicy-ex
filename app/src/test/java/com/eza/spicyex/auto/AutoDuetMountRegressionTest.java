@@ -30,6 +30,30 @@ public class AutoDuetMountRegressionTest {
         assertNotEquals(AutoLyricsView.sampleKey(solo), AutoLyricsView.sampleKey(duet));
     }
 
+    @Test public void duetIntroPrerollKeepsEarliestSlotVisibleAndDefersLaterPartner() {
+        // During 500ms intro preroll before first vocal (pos=4700, primary=5000, partner=6000),
+        // primary must stay visible unsung while the later-starting partner stays deferred.
+        assertFalse("earliest slot stays visible during intro preroll",
+                AutoLyricsView.shouldDeferDuetSlot(true, false, 5000, 6000, 4700));
+        assertTrue("later-starting partner defers during intro preroll",
+                AutoLyricsView.shouldDeferDuetSlot(true, false, 6000, 5000, 4700));
+
+        // Co-timed duet opening (both at 5000ms during preroll): neither slot blanks out.
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(true, false, 5000, 5000, 4700));
+
+        // Mid-song active primary (pos=5200): primary visible, future partner deferred until 6000ms.
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(true, false, 5000, 6000, 5200));
+        assertTrue(AutoLyricsView.shouldDeferDuetSlot(true, false, 6000, 5000, 5200));
+
+        // At and after partner start (pos=6000): both visible.
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(true, false, 5000, 6000, 6000));
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(true, false, 6000, 5000, 6000));
+
+        // Solo and non-lyric scenes never defer.
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(false, false, 6000, 5000, 4700));
+        assertFalse(AutoLyricsView.shouldDeferDuetSlot(true, true, 6000, 5000, 4700));
+    }
+
     private static Bundle packet(boolean withDuet) {
         Bundle value = new Bundle();
         value.putInt("generation", 7);

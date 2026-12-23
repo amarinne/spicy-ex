@@ -31,6 +31,16 @@ final class AdaptiveBreakPlanner {
      */
     static boolean[] plan(int[] widths, int availableWidth, boolean[] forbiddenBreakAfter,
                           int[][] keepTogetherGroups) {
+        return plan(widths, availableWidth, forbiddenBreakAfter, keepTogetherGroups, null);
+    }
+
+    /**
+     * Overload accepting optional natural seam tiers ({@link LyricBreakSeams}) per inter-child
+     * boundary {@code breakSeamAfter[j - 1]} so multi-line wraps prefer punctuation and delimiter
+     * seams when balance stays reasonable.
+     */
+    static boolean[] plan(int[] widths, int availableWidth, boolean[] forbiddenBreakAfter,
+                          int[][] keepTogetherGroups, int[] breakSeamAfter) {
         int n = widths == null ? 0 : widths.length;
         boolean[] wrapBefore = new boolean[Math.max(0, n)];
         if (n == 0 || availableWidth <= 0) return wrapBefore;
@@ -61,18 +71,14 @@ final class AdaptiveBreakPlanner {
         if (minLines[n] == inf) return wrapBefore;
 
         // Pass 2: among minimal-line layouts, minimize the sum of squared row slack (raggedness),
-        // plus a penalty for any "runt" row - one left nearly empty while its neighbours are full.
-        //
-        // The penalty used to fire on any row holding exactly ONE child, which is the wrong
-        // measure twice over. It punished a row holding a single wide word that fills the line
-        // perfectly - the balanced layout was then rejected in favour of a ragged one, which is
-        // how rows ended up looking like [9 words][1 word] or [1][9][1]. And it did nothing about
-        // a row holding two or three tiny fragments, which strands them just as visibly. What
-        // actually looks wrong is a row whose content occupies almost none of the width, so that
-        // is what is measured.
-        long runtPenalty = Math.max(1L, availableWidth);
-        runtPenalty *= runtPenalty;
-        runtPenalty = runtPenalty > Long.MAX_VALUE / 8L ? Long.MAX_VALUE / 8L : runtPenalty * 4L;
+        // plus a penalty for any "runt" row - one left nearly empty while its neighbours are full,
+        // and a modest non-seam penalty so breaks prefer punctuation/delimiter seams when balanced.
+        long aw = Math.max(1L, availableWidth);
+        long unitSq = aw > 1_000_000_000L ? Long.MAX_VALUE / 16L : aw * aw;
+        long runtPenalty = unitSq > Long.MAX_VALUE / 8L ? Long.MAX_VALUE / 8L : unitSq * 4L;
+        long clauseBreakPenalty = unitSq * 3L / 100L;
+        long plainBreakPenalty = unitSq * 10L / 100L;
+        boolean useSeams = breakSeamAfter != null && breakSeamAfter.length > 0;
         long runtThreshold = (long) availableWidth * RUNT_FILL_PERCENT / 100L;
         long[] best = new long[n + 1];
         int[] from = new int[n + 1];
@@ -92,6 +98,12 @@ final class AdaptiveBreakPlanner {
                 // Never charged against the only row of a single-row layout, which cannot be a
                 // runt however short it is.
                 if (n > 1 && line < runtThreshold) cost = safeAdd(cost, runtPenalty);
+                if (useSeams && j > 0) {
+                    int tier = j - 1 < breakSeamAfter.length ? breakSeamAfter[j - 1] : LyricBreakSeams.NONE;
+                    long seamPenalty = tier >= LyricBreakSeams.STRONG ? 0L
+                            : tier == LyricBreakSeams.CLAUSE ? clauseBreakPenalty : plainBreakPenalty;
+                    cost = safeAdd(cost, seamPenalty);
+                }
                 if (cost < best[i]) {
                     best[i] = cost;
                     from[i] = j;

@@ -3,7 +3,9 @@ package com.eza.spicyex.auto;
 import com.eza.spicyex.xposed.platform.ResolvedSymbolCache;
 import com.eza.spicyex.xposed.platform.XpLog;
 import org.luckypray.dexkit.DexKitBridge;
+import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
+import org.luckypray.dexkit.query.matchers.ClassMatcher;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.result.ClassData;
 import org.luckypray.dexkit.result.FieldData;
@@ -46,7 +48,6 @@ public final class AndroidAutoResolver {
     public static final class Results {
         public Method weatherRenderer, legacyWeatherRenderer;
         public Method[] weatherCallers = new Method[0];
-        public Constructor<?> weatherViewModelConstructor;
         public Class<?> weatherViewModel;
         public Method dashboardDispatcher;
         public Method dashboardLayout, dashboardCardsRead;
@@ -82,11 +83,6 @@ public final class AndroidAutoResolver {
         public Method mediaModelDump;
         public Method mediaObservableRead;
         public Method[] mediaModelGetters = new Method[0];
-        public Field[] weatherCandidateFields = new Field[0];
-        public Method metadataApply;
-        public Method mediaPlaybackUpdate;
-        public Method mediaIdentityWriter;
-        public Field mediaIdentity;
         public Method fullMediaDispatcher;
         public Method[] fullMediaContent = new Method[0];
         public Method[] fullMediaArtwork = new Method[0];
@@ -101,8 +97,24 @@ public final class AndroidAutoResolver {
         public Method templateSchemeReader, templateIsDark;
         public Method templateSurface, templateOnSurface, templateTextPrimary, templateTextSecondary;
         public Method colorToArgb;
-        /** No field is exposed until its temperature semantics are proven. */
-        public final Field temperatureObservable = null;
+        // Optional Cielo full-card lyric takeover & standalone dock mini-player promotion.
+        public Method[] mediaCardBodies = new Method[0];
+        public Method mediaPrimaryTarget;
+        public Class<?> railWidgetVmClass;
+        public Method railWidgetPriorityBuilder;
+        public Class<?> railWidgetBuilderClass;
+        public Field railWidgetBuilderListField;
+        public Class<?> railWidgetPairClass;
+        public Constructor<?> railWidgetPairCtor;
+        public Field railWidgetPairFirst, railWidgetPairSecond;
+        public Constructor<?> railWidgetMutableLiveDataCtor;
+        public Method liveDataGetValue, liveDataSetValue, liveDataBooleanAnd;
+        public Class<?> railWidgetTypeEnum;
+        public Object railWidgetTypeInactive;
+        public Object railWidgetTypeMedia;
+        public Method railHorizEntry, railVertEntry;
+        public Field railHeroLayoutField;
+        public Method vertRailWidgetFlagGetter, vertRailWidgetAllFlagGetter;
         public final Map<String, String> diagnostics = new LinkedHashMap<>();
 
         public boolean weatherMapped() { return weatherRenderer != null; }
@@ -141,8 +153,9 @@ public final class AndroidAutoResolver {
         family(run, r, "compactBadge", r.mediaBadgeContent);
         family(run, r, "fullBadge", r.fullBadgePainter);
         family(run, r, "explicitBadgeProducer", r.explicitBadgeProducer);
-        family(run, r, "expandedMedia", r.metadataApply);
         family(run, r, "theme", r.coolwalkSchemeReader != null ? r.coolwalkSchemeReader : r.templateSchemeReader);
+        family(run, r, "mediaCardTakeover", r.mediaPrimaryTarget);
+        family(run, r, "railWidgetDock", r.railWidgetPriorityBuilder);
         return r;
     }
 
@@ -186,7 +199,18 @@ public final class AndroidAutoResolver {
             System.loadLibrary("dexkit");
             try (DexKitBridge dex = DexKitBridge.create(apk)) {
                 dex.setThreadNum(2);
+                // Resolve and hook the upstream RailWidgetVM priority builder first: it is a single
+                // string-anchored lookup (<100ms) and Gearhead builds the priority table once during
+                // early projection startup, before the full multi-family scan completes.
+                try { railWidgetDock(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("railWidgetDockAbsent", absent.getMessage()); }
+                catch (Throwable error) { result.diagnostics.put("railWidgetDockUnresolved", error.toString()); }
+                if (onWeatherReady != null && result.railWidgetPriorityBuilder != null) {
+                    try { onWeatherReady.accept(result); }
+                    catch (Throwable error) { result.diagnostics.put("railWidgetDockInstallUnresolved", error.toString()); }
+                }
                 try { weather(dex, loader, temperatureId, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("weatherAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("weatherUnresolved", error.toString()); }
                 // Install the weather hook here, before the unrelated families delay it.
                 if (onWeatherReady != null) {
@@ -194,25 +218,31 @@ public final class AndroidAutoResolver {
                     catch (Throwable error) { result.diagnostics.put("weatherInstallUnresolved", error.toString()); }
                 }
                 try { dashboardCards(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("dashboardCardsAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("dashboardCardsUnresolved", error.toString()); }
                 try { media(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("mediaUnresolved", error.toString()); }
                 try { interop(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("interopUnresolved", error.toString()); }
                 try { compositionRecovery(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("compositionRecoveryAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("compositionRecoveryUnresolved", error.toString()); }
                 try { weatherGeometry(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("weatherGeometryAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("weatherGeometryUnresolved", error.toString()); }
                 try { fullTemplate(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("fullTemplateUnresolved", error.toString()); }
                 try { playerSpace(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("playerSpaceAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("playerSpaceUnresolved", error.toString()); }
                 try { mediaBadges(dex, loader, explicitId, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("mediaBadgesAbsent", absent.getMessage()); }
                 catch (Throwable error) { result.diagnostics.put("mediaBadgesUnresolved", error.toString()); }
-                try { expanded(dex, loader, result); }
-                catch (Throwable error) { result.diagnostics.put("expandedMediaUnresolved", error.toString()); }
                 try { theme(dex, loader, result); }
                 catch (Throwable error) { result.diagnostics.put("themeUnresolved", error.toString()); }
+                try { mediaCardTakeover(dex, loader, result); }
+                catch (AnchorAbsentException absent) { result.diagnostics.put("mediaCardTakeoverAbsent", absent.getMessage()); }
+                catch (Throwable error) { result.diagnostics.put("mediaCardTakeoverUnresolved", error.toString()); }
             }
         } catch (Throwable error) {
             result.diagnostics.put("resolverUnresolved", error.toString());
@@ -224,6 +254,11 @@ public final class AndroidAutoResolver {
         return trace(identity, result, "scan", start);
     }
 
+    /** Signals a clean 0-match anchor absence (distinct from transient query/reflection/ambiguity errors). */
+    static final class AnchorAbsentException extends IllegalStateException {
+        AnchorAbsentException(String message) { super(message); }
+    }
+
     private static List<MethodData> find(DexKitBridge dex, MethodMatcher matcher) {
         return dex.findMethod(FindMethod.create().matcher(matcher));
     }
@@ -231,6 +266,12 @@ public final class AndroidAutoResolver {
     private static MethodData one(String role, List<MethodData> methods) {
         if (methods.size() != 1) throw new IllegalStateException(role + ": expected one match, got " + methods.size());
         return methods.get(0);
+    }
+
+    /** Only for top-level presence anchors of optional families: 0 matches means confirmed absence, >1 is an error. */
+    private static MethodData oneOrAbsent(String role, List<MethodData> methods) {
+        if (methods.isEmpty()) throw new AnchorAbsentException(role + ": expected one match, got 0");
+        return one(role, methods);
     }
 
     private static boolean invokesOwner(MethodData method, String owner) {
@@ -465,6 +506,78 @@ public final class AndroidAutoResolver {
                 && "androidx.car.app.model.CarIcon".equals(params.get(1));
     }
 
+    static boolean matchesMediaCardBodySignature(int modifiers, List<String> params, String returnType,
+                                                 String slotLambdaType, String composerType) {
+        if (!Modifier.isStatic(modifiers) || !"void".equals(returnType)
+                || params == null || params.size() < 30
+                || slotLambdaType == null || composerType == null) {
+            return false;
+        }
+        int n = params.size();
+        return slotLambdaType.equals(params.get(0))
+                && slotLambdaType.equals(params.get(1))
+                && slotLambdaType.equals(params.get(2))
+                && isReferenceType(params.get(3))
+                && "long".equals(params.get(4))
+                && "float".equals(params.get(5))
+                && composerType.equals(params.get(n - 5))
+                && "int".equals(params.get(n - 4))
+                && "int".equals(params.get(n - 3))
+                && "int".equals(params.get(n - 2))
+                && "int".equals(params.get(n - 1));
+    }
+
+    static boolean matchesMediaPrimaryTargetSignature(int modifiers, List<String> params, String returnType,
+                                                      String interactionType, String composerType) {
+        return Modifier.isStatic(modifiers) && "void".equals(returnType)
+                && params != null && params.size() == 8
+                && interactionType != null && interactionType.equals(params.get(2))
+                && composerType != null && composerType.equals(params.get(5))
+                && "int".equals(params.get(6))
+                && "int".equals(params.get(7));
+    }
+
+    static Object findInactiveEnumConstant(Class<?> enumClass) {
+        return findEnumConstant(enumClass, "INACTIVE");
+    }
+
+    static Object findMediaEnumConstant(Class<?> enumClass) {
+        return findEnumConstant(enumClass, "MEDIA");
+    }
+
+    static Object findEnumConstant(Class<?> enumClass, String name) {
+        if (enumClass == null || !enumClass.isEnum() || name == null) return null;
+        Object[] constants = enumClass.getEnumConstants();
+        if (constants == null) return null;
+        for (Object constant : constants) {
+            if (constant instanceof Enum<?> && name.equals(((Enum<?>) constant).name())) {
+                return constant;
+            }
+        }
+        return null;
+    }
+
+    static Field[] identifyPairFields(Class<?> pairClass, Constructor<?> pairCtor) throws Exception {
+        List<Field> objectFields = new ArrayList<>();
+        for (Field field : pairClass.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) && field.getType() == Object.class) {
+                field.setAccessible(true);
+                objectFields.add(field);
+            }
+        }
+        if (objectFields.size() != 2) {
+            throw new IllegalStateException("Pair fields ambiguous: " + objectFields.size());
+        }
+        Object sentinelFirst = new Object();
+        Object sentinelSecond = new Object();
+        Object probe = pairCtor.newInstance(sentinelFirst, sentinelSecond);
+        Field f0 = objectFields.get(0), f1 = objectFields.get(1);
+        Object v0 = f0.get(probe), v1 = f1.get(probe);
+        if (v0 == sentinelFirst && v1 == sentinelSecond) return new Field[]{f0, f1};
+        if (v0 == sentinelSecond && v1 == sentinelFirst) return new Field[]{f1, f0};
+        throw new IllegalStateException("Pair constructor did not bind expected fields");
+    }
+
     private static boolean isUnaryFunctionInterface(DexKitBridge dex, String typeName) {
         if (!isReferenceType(typeName)) return false;
         ClassData type = dex.getClassData(typeName);
@@ -527,8 +640,8 @@ public final class AndroidAutoResolver {
     }
 
     private static void weather(DexKitBridge dex, ClassLoader loader, int temperatureId, Results result) throws Exception {
-        if (temperatureId == 0) throw new IllegalArgumentException("Missing current_temperature resource");
-        MethodData manager = one("weatherManager", find(dex, MethodMatcher.create().usingStrings("GH.WeatherManager")));
+        if (temperatureId == 0) throw new AnchorAbsentException("Missing current_temperature resource");
+        MethodData manager = oneOrAbsent("weatherManager", find(dex, MethodMatcher.create().usingStrings("GH.WeatherManager")));
         List<MethodData> constructors = new ArrayList<>();
         for (MethodData method : find(dex, MethodMatcher.create().usingNumbers(temperatureId))) {
             if (method.isConstructor() && method.getParamCount() == 0 && invokesOwner(method, manager.getClassName()))
@@ -550,14 +663,9 @@ public final class AndroidAutoResolver {
         if (!consumesModel(renderer, model.getClassName()))
             throw new IllegalStateException("Weather renderer has no bounded model consumer path");
         Class<?> modelClass = Class.forName(model.getClassName(), false, loader);
-        Constructor<?> constructor = modelClass.getDeclaredConstructor();
-        constructor.setAccessible(true);
         Method render = reflective(renderer, loader);
         Method dispatch = reflective(dispatcher, loader);
-        Field[] modelFields = modelClass.getDeclaredFields();
-        for (Field field : modelFields) field.setAccessible(true);
         result.weatherViewModel = modelClass;
-        result.weatherViewModelConstructor = constructor;
         result.dashboardDispatcher = dispatch;
         result.weatherRenderer = render;
         List<Method> callers = new ArrayList<>();
@@ -582,10 +690,8 @@ public final class AndroidAutoResolver {
         } else result.diagnostics.put("legacyWeatherUnresolved", "No unique model-owned legacy entry");
         result.weatherCallers = callers.toArray(new Method[0]);
         result.diagnostics.put("weatherCallerCount", String.valueOf(callers.size()));
-        result.weatherCandidateFields = modelFields;
         result.diagnostics.put("weatherRenderer", renderer.getDescriptor());
         result.diagnostics.put("weatherViewModel", model.getDescriptor());
-        result.diagnostics.put("temperatureUnresolved", "Observable field semantics require runtime validation");
     }
 
     private static MethodData resolveWeatherRenderer(DexKitBridge dex, String modelClass) {
@@ -1028,7 +1134,7 @@ public final class AndroidAutoResolver {
 
     private static void compositionRecovery(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
         if (result.currentScope == null) throw new IllegalStateException("Composer unresolved");
-        MethodData reader = one("compositionSlotReader", find(dex, MethodMatcher.create()
+        MethodData reader = oneOrAbsent("compositionSlotReader", find(dex, MethodMatcher.create()
                 .usingStrings("Cannot read while a writer is pending").paramCount(0)));
         Class<?> tableType = Class.forName(reader.getClassName(), false, loader);
         if (!Iterable.class.isAssignableFrom(tableType)) throw new IllegalStateException("Slot table structure changed");
@@ -1106,7 +1212,7 @@ public final class AndroidAutoResolver {
         List<MethodData> nodes = new ArrayList<>();
         for (MethodData method : find(dex, MethodMatcher.create().paramTypes(function)
                 .usingNumbers(-9223372034707292160L))) if (method.isConstructor()) nodes.add(method);
-        MethodData node = one("sizeObserverNode", nodes);
+        MethodData node = oneOrAbsent("sizeObserverNode", nodes);
         MethodData measure = one("sizeObserverMeasure", find(dex, MethodMatcher.create()
                 .declaredClass(node.getClassName()).paramTypes("long").returnType("void")));
         List<MethodData> boxes = new ArrayList<>(), creators = new ArrayList<>();
@@ -1318,20 +1424,24 @@ public final class AndroidAutoResolver {
     }
 
     private static void mediaBadges(DexKitBridge dex, ClassLoader loader, int explicitId, Results result) throws Exception {
-        if (explicitId == 0) throw new IllegalStateException("Explicit drawable resource missing");
+        if (explicitId == 0) throw new AnchorAbsentException("Explicit drawable resource missing");
         try {
-            MethodData producer = one("explicitMetadataProducer", find(dex, MethodMatcher.create()
+            MethodData producer = oneOrAbsent("explicitMetadataProducer", find(dex, MethodMatcher.create()
                     .usingStrings("android.media.IS_EXPLICIT").usingNumbers(explicitId)));
             result.explicitBadgeProducer = reflective(producer, loader);
             result.diagnostics.put("explicitBadgeProducer", producer.getDescriptor());
+        } catch (AnchorAbsentException absent) {
+            result.diagnostics.put("explicitBadgeProducerAbsent", absent.getMessage());
         } catch (Throwable error) {
             result.diagnostics.put("explicitBadgeProducerUnresolved", error.toString());
         }
         // Compact and full badge paths are independent. A template change in one must
         // not prevent the other from installing.
         try { compactBadge(dex, loader, result); }
+        catch (AnchorAbsentException absent) { result.diagnostics.put("compactBadgeAbsent", absent.getMessage()); }
         catch (Throwable error) { result.diagnostics.put("compactBadgeUnresolved", error.toString()); }
         try { fullBadge(dex, loader, result); }
+        catch (AnchorAbsentException absent) { result.diagnostics.put("fullBadgeAbsent", absent.getMessage()); }
         catch (Throwable error) { result.diagnostics.put("fullBadgeUnresolved", error.toString()); }
     }
 
@@ -1389,7 +1499,7 @@ public final class AndroidAutoResolver {
             }
         }
         if (!candidates.isEmpty()) return one("mediaBadgeContent", new ArrayList<>(candidates.values()));
-        return one("mediaBadgeContent", find(dex, MethodMatcher.create().usingNumbers(-1612190263, 168862689)));
+        return oneOrAbsent("mediaBadgeContent", find(dex, MethodMatcher.create().usingNumbers(-1612190263, 168862689)));
     }
 
     private static void fullBadge(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
@@ -1434,7 +1544,7 @@ public final class AndroidAutoResolver {
             }
         }
         if (!structural.isEmpty()) return one("fullBadgePainter", new ArrayList<>(structural.values()));
-        return one("fullBadgePainter", find(dex, MethodMatcher.create().usingNumbers(-1585463547)));
+        return oneOrAbsent("fullBadgePainter", find(dex, MethodMatcher.create().usingNumbers(-1585463547)));
     }
 
     private static boolean isFullBadgePainter(MethodData method, String composer) {
@@ -1456,39 +1566,6 @@ public final class AndroidAutoResolver {
             }
         }
         return new ArrayList<>(drawables.values());
-    }
-
-    private static void expanded(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
-        String playbackOwner = "com.google.android.apps.auto.components.ui.media.MediaPlaybackView";
-        MethodData metadata = one("metadataApply", find(dex, MethodMatcher.create()
-                .usingStrings("No content image supplied. Clearing the image view.")));
-        if (!metadata.getClassName().equals("com.google.android.apps.auto.components.metadataview.MetadataView"))
-            throw new IllegalStateException("Metadata owner changed");
-        List<MethodData> updates = new ArrayList<>();
-        for (MethodData caller : metadata.getCallers()) if (playbackOwner.equals(caller.getClassName())) updates.add(caller);
-        MethodData update = one("mediaPlaybackUpdate", updates);
-        List<FieldData> identities = new ArrayList<>();
-        for (FieldData field : update.getDeclaredClass().getFields())
-            if ("android.content.ComponentName".equals(field.getTypeName())) identities.add(field);
-        if (identities.size() != 1) throw new IllegalStateException("Media identity field ambiguous");
-        FieldData identity = identities.get(0);
-        List<MethodData> writers = new ArrayList<>();
-        for (MethodData writer : identity.getWriters()) {
-            if (writer.getParamTypeNames().equals(Arrays.asList("android.content.ComponentName", "android.content.ComponentName")))
-                writers.add(writer);
-        }
-        MethodData writer = one("mediaIdentityWriter", writers);
-        Method apply = reflective(metadata, loader);
-        Method playback = reflective(update, loader);
-        Method identityWriter = reflective(writer, loader);
-        Field field = Class.forName(identity.getClassName(), false, loader).getDeclaredField(identity.getName());
-        field.setAccessible(true);
-        result.metadataApply = apply;
-        result.mediaIdentity = field;
-        result.mediaIdentityWriter = identityWriter;
-        result.mediaPlaybackUpdate = playback;
-        result.diagnostics.put("mediaPlaybackUpdate", update.getDescriptor());
-        result.diagnostics.put("expandedActivationUnresolved", "Legacy native component not verified on current template");
     }
 
     private static void theme(DexKitBridge dex, ClassLoader loader, Results result) {
@@ -1611,5 +1688,344 @@ public final class AndroidAutoResolver {
             }
         }
         return null;
+    }
+
+    private static void mediaCardTakeover(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
+        if (result.mediaContentSlot == null) return;
+        Class<?>[] slotParamClasses = result.mediaContentSlot.getParameterTypes();
+        String[] slotParamNames = new String[slotParamClasses.length];
+        for (int i = 0; i < slotParamClasses.length; i++) slotParamNames[i] = slotParamClasses[i].getName();
+        String slotOwner = result.mediaContentSlot.getDeclaringClass().getName();
+        String slotLambdaType = slotParamNames[0];
+        String composerType = mediaContentSlotComposerType(result.mediaContentSlot);
+        MethodData slot = oneOrAbsent("mediaContentSlotData", find(dex, MethodMatcher.create()
+                .declaredClass(slotOwner)
+                .name(result.mediaContentSlot.getName())
+                .paramTypes(slotParamNames)
+                .returnType("void")));
+        Map<String, MethodData> bodiesMap = new LinkedHashMap<>();
+        for (MethodData caller : slot.getCallers()) {
+            if (!slotOwner.equals(caller.getClassName())) continue;
+            if (matchesMediaCardBodySignature(caller.getModifiers(), caller.getParamTypeNames(),
+                    caller.getReturnTypeName(), slotLambdaType, composerType)) {
+                bodiesMap.put(caller.getDescriptor(), caller);
+            }
+        }
+        if (bodiesMap.size() < 3) {
+            throw new AnchorAbsentException("mediaCardBodies: expected >=3, got " + bodiesMap.size());
+        }
+        List<MethodData> sortedBodies = new ArrayList<>(bodiesMap.values());
+        sortedBodies.sort(Comparator.comparing(MethodData::getDescriptor));
+        HashSet<String> interactionTypes = new HashSet<>();
+        for (MethodData body : sortedBodies) interactionTypes.add(body.getParamTypeNames().get(3));
+        if (interactionTypes.size() != 1) {
+            throw new IllegalStateException("mediaCardBodyInteractionType ambiguous: " + interactionTypes);
+        }
+        String interactionType = interactionTypes.iterator().next();
+        List<MethodData> ptCandidates = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create()
+                .declaredClass(slotOwner).usingStrings("primary_target").paramCount(8).returnType("void"))) {
+            if (matchesMediaPrimaryTargetSignature(candidate.getModifiers(), candidate.getParamTypeNames(),
+                    candidate.getReturnTypeName(), interactionType, composerType)) {
+                ptCandidates.add(candidate);
+            }
+        }
+        MethodData primaryTarget = one("mediaPrimaryTarget", ptCandidates);
+        List<Method> bodies = new ArrayList<>(sortedBodies.size());
+        for (MethodData body : sortedBodies) bodies.add(reflective(body, loader));
+        result.mediaCardBodies = bodies.toArray(new Method[0]);
+        result.mediaPrimaryTarget = reflective(primaryTarget, loader);
+        result.diagnostics.put("mediaCardBodies", String.valueOf(bodies.size()));
+        result.diagnostics.put("mediaPrimaryTarget", primaryTarget.getDescriptor());
+    }
+
+    private static void railWidgetDock(DexKitBridge dex, ClassLoader loader, Results result) throws Exception {
+        List<MethodData> enumClinits = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create()
+                .usingStrings("INACTIVE", "IN_CALL", "MEDIA", "NAVIGATION").name("<clinit>"))) {
+            ClassData owner = candidate.getDeclaredClass();
+            if (owner != null && owner.getSuperClass() != null
+                    && "java.lang.Enum".equals(owner.getSuperClass().getName())) {
+                enumClinits.add(candidate);
+            }
+        }
+        MethodData enumClinit = oneOrAbsent("railWidgetTypeEnum", enumClinits);
+        String enumType = enumClinit.getClassName();
+
+        List<MethodData> vmCtors = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create()
+                .usingStrings("key_settings_show_rail_widget").paramCount(1))) {
+            ClassData owner = candidate.getDeclaredClass();
+            if (candidate.isConstructor() && owner != null && owner.getFields().size() >= 10) {
+                vmCtors.add(candidate);
+            }
+        }
+        MethodData vmCtor = one("railWidgetVmCtor", vmCtors);
+        String vmOwner = vmCtor.getClassName();
+        String liveDataType = vmCtor.getParamTypeNames().get(0);
+
+        Map<String, MethodData> prioCandidates = new LinkedHashMap<>();
+        for (MethodData inv : vmCtor.getInvokes()) {
+            if (!inv.isConstructor()) continue;
+            ClassData lambdaClass = inv.getDeclaredClass();
+            if (lambdaClass == null || countInstanceFieldsOfType(lambdaClass, "java.lang.Object") != 2) continue;
+            for (MethodData m : lambdaClass.getMethods()) {
+                if (!"invoke".equals(m.getMethodName())
+                        || !m.getParamTypeNames().equals(Arrays.asList("java.lang.Object"))
+                        || !"java.lang.Object".equals(m.getReturnTypeName())) continue;
+                HashSet<String> enumReads = new HashSet<>();
+                HashSet<String> vmReads = new HashSet<>();
+                for (UsingFieldData use : m.getUsingFields()) {
+                    if (!use.getUsingType().isRead()) continue;
+                    FieldData f = use.getField();
+                    if (enumType.equals(f.getClassName()) && enumType.equals(f.getTypeName())) {
+                        enumReads.add(f.getFieldName());
+                    } else if (vmOwner.equals(f.getClassName()) && liveDataType.equals(f.getTypeName())) {
+                        vmReads.add(f.getFieldName());
+                    }
+                }
+                if (enumReads.size() != 4 || vmReads.size() < 4) continue;
+                boolean hasAdd = false, hasAnd = false;
+                for (MethodData call : m.getInvokes()) {
+                    if (!Modifier.isStatic(call.getModifiers()) && "void".equals(call.getReturnTypeName())
+                            && call.getParamTypeNames().equals(Arrays.asList(liveDataType, "java.lang.Object"))) {
+                        hasAdd = true;
+                    }
+                    if (Modifier.isStatic(call.getModifiers()) && liveDataType.equals(call.getReturnTypeName())
+                            && call.getParamTypeNames().equals(Arrays.asList(liveDataType, liveDataType))) {
+                        hasAnd = true;
+                    }
+                }
+                if (hasAdd && hasAnd) prioCandidates.put(m.getDescriptor(), m);
+            }
+        }
+        MethodData prio = one("railWidgetPriorityBuilder", new ArrayList<>(prioCandidates.values()));
+        Map<String, MethodData> ruleAdds = new LinkedHashMap<>();
+        Map<String, MethodData> booleanAnds = new LinkedHashMap<>();
+        for (MethodData call : prio.getInvokes()) {
+            if (!Modifier.isStatic(call.getModifiers()) && "void".equals(call.getReturnTypeName())
+                    && call.getParamTypeNames().equals(Arrays.asList(liveDataType, "java.lang.Object"))) {
+                ruleAdds.put(call.getDescriptor(), call);
+            }
+            if (Modifier.isStatic(call.getModifiers()) && liveDataType.equals(call.getReturnTypeName())
+                    && call.getParamTypeNames().equals(Arrays.asList(liveDataType, liveDataType))) {
+                booleanAnds.put(call.getDescriptor(), call);
+            }
+        }
+        MethodData ruleAdd = one("railWidgetRuleAdd", new ArrayList<>(ruleAdds.values()));
+        MethodData booleanAnd = one("liveDataBooleanAnd", new ArrayList<>(booleanAnds.values()));
+
+        ClassData builderClassData = ruleAdd.getDeclaredClass();
+        List<FieldData> builderListFields = new ArrayList<>();
+        if (builderClassData != null) {
+            for (FieldData f : builderClassData.getFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) && "java.lang.Object".equals(f.getTypeName())) {
+                    builderListFields.add(f);
+                }
+            }
+        }
+        if (builderListFields.size() != 1) {
+            throw new IllegalStateException("railWidgetBuilderListField ambiguous: " + builderListFields.size());
+        }
+
+        Map<String, MethodData> pairCtors = new LinkedHashMap<>();
+        for (MethodData call : ruleAdd.getInvokes()) {
+            if (call.isConstructor()
+                    && call.getParamTypeNames().equals(Arrays.asList("java.lang.Object", "java.lang.Object"))) {
+                pairCtors.put(call.getDescriptor(), call);
+            }
+        }
+        MethodData pairCtorData = one("railWidgetPairCtor", new ArrayList<>(pairCtors.values()));
+
+        List<ClassData> mldClasses = new ArrayList<>();
+        for (ClassData cls : dex.findClass(FindClass.create().matcher(
+                ClassMatcher.create().superClass(liveDataType)))) {
+            List<MethodData> ms = cls.getMethods();
+            if (ms.size() != 2) continue;
+            boolean hasZero = false, hasObj = false;
+            for (MethodData m : ms) {
+                if (!m.isConstructor()) continue;
+                if (m.getParamCount() == 0) hasZero = true;
+                else if (m.getParamTypeNames().equals(Arrays.asList("java.lang.Object"))) hasObj = true;
+            }
+            if (hasZero && hasObj) mldClasses.add(cls);
+        }
+        if (mldClasses.size() != 1) {
+            throw new IllegalStateException("railWidgetMutableLiveData ambiguous: " + mldClasses.size());
+        }
+
+        ClassData liveDataClass = dex.getClassData(liveDataType);
+        List<MethodData> getVals = new ArrayList<>(), setVals = new ArrayList<>();
+        if (liveDataClass != null) {
+            for (MethodData m : liveDataClass.getMethods()) {
+                if (Modifier.isStatic(m.getModifiers())) continue;
+                if (m.getParamCount() == 0 && "java.lang.Object".equals(m.getReturnTypeName())) {
+                    getVals.add(m);
+                } else if (m.getParamTypeNames().equals(Arrays.asList("java.lang.Object"))
+                        && "void".equals(m.getReturnTypeName()) && m.getUsingStrings().contains("setValue")) {
+                    setVals.add(m);
+                }
+            }
+        }
+        MethodData getValData = one("liveDataGetValue", getVals);
+        MethodData setValData = one("liveDataSetValue", setVals);
+
+        Class<?> enumClass = Class.forName(enumType, false, loader);
+        Object inactiveEnum = findInactiveEnumConstant(enumClass);
+        Object mediaEnum = findMediaEnumConstant(enumClass);
+        if (inactiveEnum == null) throw new IllegalStateException("RailWidgetType.INACTIVE missing");
+        if (mediaEnum == null) throw new IllegalStateException("RailWidgetType.MEDIA missing");
+
+        // Resolve read-only rail orientation observers + vertical-rail widget render gate (never hooked).
+        List<MethodData> vertFocusHits = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create()
+                .usingStrings("VerticalRailWidget area focused"))) {
+            if (candidate.getUsingStrings().contains("VerticalRailWidget area focused")) {
+                vertFocusHits.add(candidate);
+            }
+        }
+        MethodData vertFocus = oneOrAbsent("vertRailFocusOwner", vertFocusHits);
+        String vertOwner = vertFocus.getClassName();
+        List<MethodData> vertEntries = new ArrayList<>(), horizEntries = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create().returnType("void"))) {
+            if (!Modifier.isStatic(candidate.getModifiers()) || candidate.isConstructor()) continue;
+            List<String> params = candidate.getParamTypeNames();
+            if (params.size() < 9 || !params.contains(vmOwner)) continue;
+            if (vertOwner.equals(candidate.getClassName())) vertEntries.add(candidate);
+            else horizEntries.add(candidate);
+        }
+        MethodData vertEntryData = one("railVertEntry", vertEntries);
+        MethodData horizEntryData = one("railHorizEntry", horizEntries);
+        String cfgType = vertEntryData.getParamTypeNames().get(2);
+        if (cfgType == null || !cfgType.equals(horizEntryData.getParamTypeNames().get(2))) {
+            throw new IllegalStateException("railUiConfigParam mismatch: vert=" + cfgType
+                    + " horiz=" + horizEntryData.getParamTypeNames().get(2));
+        }
+
+        MethodData flag1Data = resolveStaticFlagGetter(dex, "vertRailWidgetFlagGetter",
+                "SystemUi__vertical_rail_widget_enabled");
+        MethodData flag2Data = resolveStaticFlagGetter(dex, "vertRailWidgetAllFlagGetter",
+                "SystemUi__vertical_rail_widget_enabled_all");
+        Map<String, MethodData> flag1Callers = new LinkedHashMap<>();
+        for (MethodData c : flag1Data.getCallers()) flag1Callers.put(c.getDescriptor(), c);
+        HashSet<String> flag2Callers = new HashSet<>();
+        for (MethodData c : flag2Data.getCallers()) flag2Callers.add(c.getDescriptor());
+        List<MethodData> gateCandidates = new ArrayList<>();
+        for (Map.Entry<String, MethodData> entry : flag1Callers.entrySet()) {
+            if (!flag2Callers.contains(entry.getKey())) continue;
+            if (!readBooleanFieldsOfOwner(entry.getValue(), cfgType).isEmpty()) {
+                gateCandidates.add(entry.getValue());
+            }
+        }
+        MethodData gateData = one("vertRailWidgetGate", gateCandidates);
+        Map<String, FieldData> gateCfgBools = readBooleanFieldsOfOwner(gateData, cfgType);
+        Map<String, FieldData> horizCfgBools = readBooleanFieldsOfOwner(horizEntryData, cfgType);
+        List<FieldData> heroFields = new ArrayList<>();
+        for (Map.Entry<String, FieldData> entry : gateCfgBools.entrySet()) {
+            if (horizCfgBools.containsKey(entry.getKey())) heroFields.add(entry.getValue());
+        }
+        if (heroFields.size() != 1) {
+            throw new IllegalStateException("railHeroLayoutField ambiguous: " + heroFields.size());
+        }
+
+        Class<?> vmClass = Class.forName(vmOwner, false, loader);
+        Class<?> builderClass = Class.forName(ruleAdd.getClassName(), false, loader);
+        Field builderListField = builderListFields.get(0).getFieldInstance(loader);
+        builderListField.setAccessible(true);
+        Class<?> pairClass = Class.forName(pairCtorData.getClassName(), false, loader);
+        Constructor<?> pairCtor = pairCtorData.getConstructorInstance(loader);
+        pairCtor.setAccessible(true);
+        Field[] pairFields = identifyPairFields(pairClass, pairCtor);
+        Class<?> mldClass = Class.forName(mldClasses.get(0).getName(), false, loader);
+        Constructor<?> mldCtor = mldClass.getDeclaredConstructor(Object.class);
+        mldCtor.setAccessible(true);
+        Field heroLayoutField = heroFields.get(0).getFieldInstance(loader);
+        heroLayoutField.setAccessible(true);
+
+        result.railWidgetVmClass = vmClass;
+        result.railWidgetPriorityBuilder = reflective(prio, loader);
+        result.railWidgetBuilderClass = builderClass;
+        result.railWidgetBuilderListField = builderListField;
+        result.railWidgetPairClass = pairClass;
+        result.railWidgetPairCtor = pairCtor;
+        result.railWidgetPairFirst = pairFields[0];
+        result.railWidgetPairSecond = pairFields[1];
+        result.railWidgetMutableLiveDataCtor = mldCtor;
+        result.liveDataGetValue = reflective(getValData, loader);
+        result.liveDataSetValue = reflective(setValData, loader);
+        result.liveDataBooleanAnd = reflective(booleanAnd, loader);
+        result.railWidgetTypeEnum = enumClass;
+        result.railWidgetTypeInactive = inactiveEnum;
+        result.railWidgetTypeMedia = mediaEnum;
+        result.railHorizEntry = reflective(horizEntryData, loader);
+        result.railVertEntry = reflective(vertEntryData, loader);
+        result.railHeroLayoutField = heroLayoutField;
+        result.vertRailWidgetFlagGetter = reflective(flag1Data, loader);
+        result.vertRailWidgetAllFlagGetter = reflective(flag2Data, loader);
+        result.diagnostics.put("railWidgetPriorityBuilder", prio.getDescriptor());
+        result.diagnostics.put("liveDataBooleanAnd", booleanAnd.getDescriptor());
+        result.diagnostics.put("railVertEntry", vertEntryData.getDescriptor());
+        result.diagnostics.put("railHorizEntry", horizEntryData.getDescriptor());
+        result.diagnostics.put("vertRailWidgetFlagGetter", flag1Data.getDescriptor());
+        result.diagnostics.put("vertRailWidgetAllFlagGetter", flag2Data.getDescriptor());
+        result.diagnostics.put("railHeroLayoutField", heroFields.get(0).getDescriptor());
+    }
+
+    private static MethodData resolveStaticFlagGetter(DexKitBridge dex, String anchorName,
+                                                      String flagStr) throws Exception {
+        List<MethodData> rawHits = new ArrayList<>();
+        for (MethodData candidate : find(dex, MethodMatcher.create()
+                .usingStrings(flagStr).paramCount(0).returnType("boolean"))) {
+            if (!candidate.isConstructor() && candidate.getUsingStrings().contains(flagStr)) {
+                rawHits.add(candidate);
+            }
+        }
+        MethodData raw = one(anchorName + "Raw", rawHits);
+        if (Modifier.isStatic(raw.getModifiers())) {
+            return raw;
+        }
+        ClassData owner = raw.getDeclaredClass();
+        List<MethodData> ifaceMethods = new ArrayList<>();
+        if (owner != null) {
+            for (ClassData iface : owner.getInterfaces()) {
+                for (MethodData m : iface.getMethods()) {
+                    if (raw.getMethodName().equals(m.getMethodName())
+                            && m.getParamCount() == 0 && "boolean".equals(m.getReturnTypeName())) {
+                        ifaceMethods.add(m);
+                    }
+                }
+            }
+        }
+        MethodData ifaceMethod = one(anchorName + "Iface", ifaceMethods);
+        List<MethodData> staticWrappers = new ArrayList<>();
+        for (MethodData caller : ifaceMethod.getCallers()) {
+            if (Modifier.isStatic(caller.getModifiers()) && caller.getParamCount() == 0
+                    && "boolean".equals(caller.getReturnTypeName())) {
+                staticWrappers.add(caller);
+            }
+        }
+        return one(anchorName, staticWrappers);
+    }
+
+    private static Map<String, FieldData> readBooleanFieldsOfOwner(MethodData method, String ownerType) {
+        Map<String, FieldData> out = new LinkedHashMap<>();
+        if (method == null || ownerType == null) return out;
+        for (UsingFieldData use : method.getUsingFields()) {
+            if (!use.getUsingType().isRead()) continue;
+            FieldData f = use.getField();
+            if (ownerType.equals(f.getClassName()) && "boolean".equals(f.getTypeName())) {
+                out.put(f.getFieldName(), f);
+            }
+        }
+        return out;
+    }
+
+    private static int countInstanceFieldsOfType(ClassData owner, String typeName) {
+        if (owner == null || typeName == null) return 0;
+        int count = 0;
+        for (FieldData field : owner.getFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) && typeName.equals(field.getTypeName())) count++;
+        }
+        return count;
     }
 }

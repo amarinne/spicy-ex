@@ -67,5 +67,9 @@ public final class ResponseCreditOutro {
         public long remainingMs(long nowMs) {
             return startedAt < 0 ? 0 : Math.max(0, VISIBLE_MS - Math.max(0, nowMs - startedAt));
         }
+
+        public long startedAtMs() {
+            return startedAt;
+        }
     }
 }

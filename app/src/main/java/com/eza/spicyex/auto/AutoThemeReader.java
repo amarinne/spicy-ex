@@ -16,6 +16,22 @@ final class AutoThemeReader {
 
     private AutoThemeReader() {}
 
+    static String diagnosticsSummary() {
+        return "coolwalk=" + stateName(coolwalkGettersVerified)
+                + ",template=" + stateName(templateGettersVerified);
+    }
+
+    static void resetVerificationForTest() {
+        coolwalkGettersVerified = 0;
+        templateGettersVerified = 0;
+    }
+
+    private static String stateName(int state) {
+        if (state > 0) return "verified";
+        if (state < 0) return "fallback";
+        return "unverified";
+    }
+
     static LyricsInk readInk(Object composer, boolean preferTemplate, AndroidAutoResolver.Results symbols) {
         if (composer == null || symbols == null) return null;
         LyricsInk primary = preferTemplate

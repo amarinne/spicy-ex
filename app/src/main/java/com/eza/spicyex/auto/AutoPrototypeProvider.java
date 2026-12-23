@@ -15,16 +15,17 @@ public final class AutoPrototypeProvider extends ContentProvider {
     public static final Uri URI = Uri.parse("content://com.eza.spicyex.autoprototype/session");
     public static final String HOST_ACTION = "com.eza.spicyex.AUTO_HOST_CHANGED";
     public static final String HOST_PERMISSION = "com.eza.spicyex.permission.AUTO_HOST";
-    private Bundle state = new Bundle();
-    private Bundle host = new Bundle();
-    private final AutoHostDemand hostDemand = new AutoHostDemand();
-    private boolean enabled, stress;
+    private final Core core = new Core(this::persistEnabled, this::notifyHost);
 
     @Override public boolean onCreate() {
         instance = this;
         AutoBridgeAccess.grant(getContext());
-        enabled = getContext().getSharedPreferences("auto-prototype", 0).getBoolean("enabled", false);
+        core.setEnabledFromPrefs(getContext().getSharedPreferences("auto-prototype", 0).getBoolean("enabled", false));
         return true;
+    }
+
+    private void persistEnabled(boolean on) {
+        getContext().getSharedPreferences("auto-prototype", 0).edit().putBoolean("enabled", on).apply();
     }
 
     private void notifyHost() {
@@ -43,76 +44,112 @@ public final class AutoPrototypeProvider extends ContentProvider {
     @Override public synchronized Bundle call(String method, String arg, Bundle extras) {
         boolean shell = Binder.getCallingUid() == 2000 || Binder.getCallingUid() == 0;
         boolean spotify = caller("com.spotify.music"), auto = caller("com.google.android.projection.gearhead");
-        if (!shell && !spotify && !auto) throw new SecurityException("Untrusted prototype caller");
-        if ("configure".equals(method)) {
-            if (!spotify) throw new SecurityException("Spotify settings owner required");
-            if (extras == null) throw new IllegalArgumentException("Missing configuration");
-            boolean on = extras.getBoolean("enabled");
-            if (enabled != on) {
-                enabled = on;
-                state.clear();
-                getContext().getSharedPreferences("auto-prototype", 0).edit().putBoolean("enabled", enabled).apply();
-            }
-            AutoDisplaySettings.sanitize(extras, state);
-        } else if ("enable".equals(method)) {
-            if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
-            enabled = "true".equals(arg);
-            state.clear();
-            getContext().getSharedPreferences("auto-prototype", 0).edit().putBoolean("enabled", enabled).apply();
-        } else if ("stress".equals(method)) {
-            if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
-            stress = "true".equals(arg);
-        } else if ("notify".equals(method)) {
-            if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
-            notifyHost();
-        } else if ("publish".equals(method)) {
-            if (!spotify) throw new SecurityException("Spotify producer required");
-            if (enabled && extras != null) {
-                Bundle clean = sanitize(extras, state);
-                Bundle next = extras.getBundle("next");
-                if (next != null) {
-                    clean.putBundle("next", sanitizeRow(next));
-                    clean.putLong("nextAtMs", extras.getLong("nextAtMs"));
-                }
-                Bundle duet = extras.getBundle("duet");
-                if (duet != null) clean.putBundle("duet", sanitizeRow(duet));
-                state = clean;
-                state.putLong("receivedAt", SystemClock.elapsedRealtime());
-            }
-        } else if ("host".equals(method)) {
-            if (!auto) throw new SecurityException("Android Auto host required");
-            host = extras == null ? new Bundle() : new Bundle(extras);
-            if (hostDemand.update(host.getBoolean("connected"), SystemClock.elapsedRealtime()))
-                notifyHost();
-        } else if (!"state".equals(method) && !"status".equals(method)) {
-            throw new IllegalArgumentException("Unknown command");
+        return core.call(method, arg, extras, shell, spotify, auto);
+    }
+
+    /** Heavy stringified diagnostics travel only on status and debug shell calls, not hot 10 Hz IPC. */
+    static boolean includeDiagnosticStrings(String method) {
+        return "status".equals(method) || "enable".equals(method)
+                || "stress".equals(method) || "notify".equals(method);
+    }
+
+    interface EnabledSink {
+        void persist(boolean enabled);
+    }
+
+    static final class Core {
+        private final EnabledSink enabledSink;
+        private final Runnable hostNotifier;
+        private Bundle state = new Bundle();
+        private Bundle host = new Bundle();
+        private final AutoHostDemand hostDemand = new AutoHostDemand();
+        private boolean enabled, stress;
+
+        Core(EnabledSink enabledSink, Runnable hostNotifier) {
+            this.enabledSink = enabledSink;
+            this.hostNotifier = hostNotifier;
         }
-        Bundle reply = new Bundle();
-        reply.putString("moduleBuild", com.eza.spicyex.BuildStamp.FULL);
-        reply.putBoolean("documentResolved", state.getBoolean("documentResolved"));
-        reply.putBoolean("hasSyncedLyrics", state.getBoolean("hasSyncedLyrics"));
-        reply.putLong("firstVocalStartMs", state.getLong("firstVocalStartMs", Long.MAX_VALUE));
-        reply.putLong("lastVocalEndMs", state.getLong("lastVocalEndMs"));
-        reply.putLong("positionMs", AutoPrototypePolicy.position(state.getLong("positionMs"),
-                state.getLong("sampledAt"), state.getBoolean("playing"), state.getDouble("playbackRate", 1d), SystemClock.elapsedRealtime()));
-        reply.putBoolean("enabled", enabled);
-        reply.putBoolean("hostActive", hostDemand.active(SystemClock.elapsedRealtime()));
-        reply.putBoolean("stress", stress);
-        Bundle displaySettings = new Bundle();
-        AutoDisplaySettings.sanitize(state, displaySettings);
-        reply.putString("displaySettings", displaySettings.toString());
-        host.keySet();
-        reply.putString("host", host.toString());
-        boolean fresh = enabled && AutoPrototypePolicy.fresh(state.getLong("sampledAt"), SystemClock.elapsedRealtime());
-        reply.putBoolean("hasLyrics", fresh && !state.getString("line", "").isEmpty());
-        reply.putInt("lineIndex", state.getInt("lineIndex", -1));
-        reply.putBoolean("playing", state.getBoolean("playing"));
-        reply.putDouble("playbackRate", state.getDouble("playbackRate", 1d));
-        reply.putBoolean("orgSource", state.getBoolean("orgSource"));
-        reply.putInt("creditCount", state.getStringArrayList("creditLabels") == null ? 0 : state.getStringArrayList("creditLabels").size());
-        if ("state".equals(method) && (auto || spotify) && enabled
-                && fresh) reply.putBundle("state", new Bundle(state));
-        return reply;
+
+        synchronized void setEnabledFromPrefs(boolean on) {
+            enabled = on;
+        }
+
+        synchronized Bundle call(String method, String arg, Bundle extras,
+                boolean shell, boolean spotify, boolean auto) {
+            if (!shell && !spotify && !auto) throw new SecurityException("Untrusted prototype caller");
+            if ("configure".equals(method)) {
+                if (!spotify) throw new SecurityException("Spotify settings owner required");
+                if (extras == null) throw new IllegalArgumentException("Missing configuration");
+                boolean on = extras.getBoolean("enabled");
+                if (enabled != on) {
+                    enabled = on;
+                    state = new Bundle();
+                    enabledSink.persist(enabled);
+                }
+                AutoDisplaySettings.sanitize(extras, state);
+            } else if ("enable".equals(method)) {
+                if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
+                enabled = "true".equals(arg);
+                state = new Bundle();
+                enabledSink.persist(enabled);
+            } else if ("stress".equals(method)) {
+                if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
+                stress = "true".equals(arg);
+            } else if ("notify".equals(method)) {
+                if (!BuildConfig.DEBUG || !shell) throw new SecurityException("Debug owner shell required");
+                hostNotifier.run();
+            } else if ("publish".equals(method)) {
+                if (!spotify) throw new SecurityException("Spotify producer required");
+                if (enabled && extras != null) {
+                    Bundle clean = sanitize(extras, state);
+                    Bundle next = extras.getBundle("next");
+                    if (next != null) {
+                        clean.putBundle("next", sanitizeRow(next));
+                        clean.putLong("nextAtMs", extras.getLong("nextAtMs"));
+                    }
+                    Bundle duet = extras.getBundle("duet");
+                    if (duet != null) clean.putBundle("duet", sanitizeRow(duet));
+                    state = clean;
+                    state.putLong("receivedAt", SystemClock.elapsedRealtime());
+                }
+            } else if ("host".equals(method)) {
+                if (!auto) throw new SecurityException("Android Auto host required");
+                host = extras == null ? new Bundle() : new Bundle(extras);
+                if (hostDemand.update(host.getBoolean("connected"), SystemClock.elapsedRealtime()))
+                    hostNotifier.run();
+            } else if (!"state".equals(method) && !"status".equals(method)) {
+                throw new IllegalArgumentException("Unknown command");
+            }
+            long now = SystemClock.elapsedRealtime();
+            Bundle reply = new Bundle();
+            reply.putString("moduleBuild", com.eza.spicyex.BuildStamp.FULL);
+            reply.putBoolean("documentResolved", state.getBoolean("documentResolved"));
+            reply.putBoolean("hasSyncedLyrics", state.getBoolean("hasSyncedLyrics"));
+            reply.putLong("firstVocalStartMs", state.getLong("firstVocalStartMs", Long.MAX_VALUE));
+            reply.putLong("lastVocalEndMs", state.getLong("lastVocalEndMs"));
+            reply.putLong("positionMs", AutoPrototypePolicy.position(state.getLong("positionMs"),
+                    state.getLong("sampledAt"), state.getBoolean("playing"), state.getDouble("playbackRate", 1d), now));
+            reply.putBoolean("enabled", enabled);
+            reply.putBoolean("hostActive", hostDemand.active(now));
+            reply.putBoolean("stress", stress);
+            if (includeDiagnosticStrings(method)) {
+                Bundle displaySettings = new Bundle();
+                AutoDisplaySettings.sanitize(state, displaySettings);
+                reply.putString("displaySettings", displaySettings.toString());
+                host.keySet();
+                reply.putString("host", host.toString());
+            }
+            boolean fresh = enabled && AutoPrototypePolicy.fresh(state.getLong("sampledAt"), now);
+            reply.putBoolean("hasLyrics", fresh && !state.getString("line", "").isEmpty());
+            reply.putInt("lineIndex", state.getInt("lineIndex", -1));
+            reply.putBoolean("playing", state.getBoolean("playing"));
+            reply.putDouble("playbackRate", state.getDouble("playbackRate", 1d));
+            reply.putBoolean("orgSource", state.getBoolean("orgSource"));
+            reply.putInt("creditCount", state.getStringArrayList("creditLabels") == null ? 0 : state.getStringArrayList("creditLabels").size());
+            if ("state".equals(method) && (auto || spotify) && enabled
+                    && fresh) reply.putBundle("state", new Bundle(state));
+            return reply;
+        }
     }
     /** Prefetched rows may replace row content, never session metadata or display settings. */
     static Bundle sanitizeRow(Bundle extras) {

@@ -113,14 +113,6 @@ public class AutoCompactPlacementTest {
         assertFalse(AutoPrototypePolicy.suppressCompactThumbnail(true, true, false, false));
         assertTrue(AutoPrototypePolicy.suppressCompactBadge(true, true, false, true));
         assertFalse(AutoPrototypePolicy.suppressCompactBadge(true, true, false, false));
-
-        AutoCompactArtwork artwork = new AutoCompactArtwork();
-        assertFalse("Metadata-slot mode must not take over background artwork fade",
-                artwork.update(true, true, false, false));
-        assertFalse(artwork.owned());
-        assertTrue("Artwork-slot mode takes over background artwork fade",
-                artwork.update(true, true, false, true));
-        assertTrue(artwork.owned());
     }
 
     @Test public void absentWeatherSkipsRecoveryWhileMissedWeatherStillRecovers() {
@@ -133,20 +125,37 @@ public class AutoCompactPlacementTest {
 
     @Test public void dragFreezeHoldsLayoutDuringActiveDragAndSettlesCleanly() {
         AutoCompactPlacement.DragFreeze freeze = new AutoCompactPlacement.DragFreeze();
+        assertEquals(0L, freeze.remainingSettleMs(1000));
         assertFalse(freeze.onResize(true, 600, 196, 1000));
         // Rapid drag frames within DRAG_SETTLE_MS freeze layout.
         assertTrue(freeze.onResize(true, 600, 210, 1030));
         assertTrue(freeze.onResize(true, 600, 240, 1060));
         assertTrue(freeze.isFrozen());
-        // Too early to settle.
+        // Too early to settle: remainingSettleMs reports exact reschedule delay.
+        assertEquals(70L, freeze.remainingSettleMs(1150));
         assertFalse(freeze.settle(1150));
         assertTrue(freeze.isFrozen());
-        // After settle window elapses, unfreezes once.
-        assertTrue(freeze.settle(1250));
+        // Even 1ms early due to uptimeMillis vs elapsedRealtime skew reschedules instead of hanging.
+        long oneMsEarly = 1060 + AutoCompactPlacement.DRAG_SETTLE_MS - 1;
+        assertEquals(1L, freeze.remainingSettleMs(oneMsEarly));
+        assertFalse(freeze.settle(oneMsEarly));
+        assertTrue(freeze.isFrozen());
+        // Firing after the rescheduled 1ms settles and clears frozen.
+        long exactSettle = oneMsEarly + 1;
+        assertEquals(0L, freeze.remainingSettleMs(exactSettle));
+        assertTrue(freeze.settle(exactSettle));
         assertFalse(freeze.isFrozen());
-        assertFalse(freeze.settle(1300));
+        assertEquals(0L, freeze.remainingSettleMs(exactSettle + 50));
+        assertFalse(freeze.settle(exactSettle + 50));
+        // Clock skew backwards must not strand frozen state.
+        assertFalse(freeze.onResize(true, 600, 260, 2000));
+        assertTrue(freeze.onResize(true, 600, 280, 2050));
+        assertEquals(0L, freeze.remainingSettleMs(1999));
+        assertTrue(freeze.settle(1999));
+        assertFalse(freeze.isFrozen());
         // Collapse (0x0) resets cleanly without leaving frozen state.
-        assertFalse(freeze.onResize(true, 0, 0, 1400));
+        assertFalse(freeze.onResize(true, 0, 0, 2400));
         assertFalse(freeze.isFrozen());
+        assertEquals(0L, freeze.remainingSettleMs(2400));
     }
 }

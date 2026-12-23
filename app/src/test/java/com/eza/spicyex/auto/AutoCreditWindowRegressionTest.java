@@ -34,11 +34,17 @@ public class AutoCreditWindowRegressionTest {
 
     @Test public void delayedMountDoesNotConsumeCreditAndLaterRemountDoesNotRestartIt() {
         AutoResponseCredit.Window host = new AutoResponseCredit.Window();
+        assertEquals(-1L, host.startedAtMs());
         assertTrue(host.update("song", true, true, true, 8000, 20000, true, false, 1000));
+        assertEquals(-1L, host.startedAtMs());
         assertTrue(host.update("song", true, true, true, 8000, 40000, true, false, 21000));
+        assertEquals(-1L, host.startedAtMs());
         assertTrue(host.update("song", true, true, true, 8000, 40100, true, true, 21100));
+        assertEquals(21100L, host.startedAtMs());
         assertTrue(host.update("song", true, true, true, 8000, 41100, true, false, 22100));
+        assertEquals(21100L, host.startedAtMs());
         assertTrue(host.update("song", true, true, true, 8000, 45100, true, true, 26100));
+        assertEquals(21100L, host.startedAtMs());
         assertFalse(host.update("song", true, true, true, 8000, 50100, true, false, 31100));
         assertFalse(host.update("song", true, true, true, 8000, 50200, true, true, 31200));
     }
@@ -115,6 +121,37 @@ public class AutoCreditWindowRegressionTest {
         assertFalse(tick(window, "stale-other-song", 0, 2000, false, false));
         assertFalse(tick(window, "song", 18700, 11000, true, true));
         assertFalse(tick(window, "song", 19700, 12000, true, true));
+    }
+
+    @Test public void openOutroWindowCannotKeepStaleOrExpiredSessionValidOrBlockPauseRelease() {
+        AutoResponseCredit.Window window = new AutoResponseCredit.Window();
+        AutoPrototypePolicy.PlaybackHold playback = new AutoPrototypePolicy.PlaybackHold();
+        // Enter open outro window while playing and fresh.
+        assertTrue(AutoResponseCredit.outroWindow(true, 8000, 8700, true));
+        boolean valid = AutoPrototypePolicy.sessionValid(true, true, true, true, true);
+        boolean held = playback.update(valid, AutoPrototypePolicy.playbackActive(true, false), 1000);
+        assertTrue(window.update("song", valid, held, true, 8000, 8700, true, true, 1000));
+
+        // Pausing during an open outro window must still release after PAUSE_RELEASE_MS.
+        assertTrue(AutoResponseCredit.outroWindow(true, 8000, 8700, true));
+        assertTrue(playback.update(valid, AutoPrototypePolicy.playbackActive(false, false), 1100));
+        assertTrue(playback.update(valid, AutoPrototypePolicy.playbackActive(false, false), 4099));
+        held = playback.update(valid, AutoPrototypePolicy.playbackActive(false, false), 4100);
+        assertFalse(held);
+        assertFalse(window.update("song", valid, held, true, 8000, 8700, true, true, 4100));
+
+        // Resuming fresh re-enters, then a stale (>8s) or expired credit packet immediately invalidates.
+        held = playback.update(valid, AutoPrototypePolicy.playbackActive(true, false), 4200);
+        assertTrue(held);
+        boolean staleValid = AutoPrototypePolicy.sessionValid(true, true, true,
+                AutoPrototypePolicy.fresh(1000, 1000 + AutoPrototypePolicy.MAX_AGE_MS), true);
+        assertFalse(staleValid);
+        assertFalse(playback.update(staleValid, AutoPrototypePolicy.playbackActive(true, false), 9000));
+        assertFalse(window.update("song", staleValid, false, true, 8000, 8700, true, true, 9000));
+
+        boolean expiredCreditValid = AutoPrototypePolicy.sessionValid(true, true, true, true, false);
+        assertFalse(expiredCreditValid);
+        assertFalse(playback.update(expiredCreditValid, AutoPrototypePolicy.playbackActive(true, false), 9100));
     }
 
     private static boolean tick(AutoResponseCredit.Window window, String session, long position,

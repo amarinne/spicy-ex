@@ -44,6 +44,7 @@ public final class AndroidAutoRenderingInstrumentation {
         check(failures, "duet.two_sections", this::checkDuet);
         check(failures, "duet.off_and_weather", this::checkDuetSurfaces);
         check(failures, "duet.compact_partner_line", this::checkCompactDuet);
+        check(failures, "player-meta.balanced_pages", this::checkCompactBalancedPages);
         check(failures, "duet.survivor_size", () -> AutoDuetTransitionChecks.replacement(host.getTargetContext()));
         check(failures, "duet.reserved_fade", () -> AutoDuetTransitionChecks.deferred(host.getTargetContext()));
         check(failures, "repeat.line_sync", () -> AutoRepeatTransitionChecks.lineSyncedRepeat(activity));
@@ -53,8 +54,8 @@ public final class AndroidAutoRenderingInstrumentation {
         check(failures, "duet.independent_slots", () -> AutoRepeatTransitionChecks.duetIndependentSlots(activity));
         host.runOnMainSync(() -> activity.finish());
         Bundle result = new Bundle();
-        result.putInt("expectedCases", 34); result.putInt("completedCases", completed);
-        result.putString("stream", failures.isEmpty() ? "PASS: 34 Android Auto rendering cases\n"
+        result.putInt("expectedCases", 35); result.putInt("completedCases", completed);
+        result.putString("stream", failures.isEmpty() ? "PASS: 35 Android Auto rendering cases\n"
                 : "FAIL: " + String.join("\n", failures) + "\n");
         host.finish(failures.isEmpty() ? -1 : 0, result);
     }
@@ -202,6 +203,95 @@ public final class AndroidAutoRenderingInstrumentation {
         } finally { for (Bitmap bitmap : frames) bitmap.recycle(); view.stop(); }
     }
 
+    /** Single-line compact metadata splits long lines evenly across pages instead of stranding a short tail. */
+    private void checkCompactBalancedPages() {
+        com.eza.spicyex.ui.Motion.setTransitionFeel("Instant");
+        AutoLyricsView view = new AutoLyricsView(host.getTargetContext());
+        view.setTag(AutoSurfaceFit.TARGET_PLAYER_META);
+        view.setCardWidthDp(420f);
+        float density = view.getResources().getDisplayMetrics().density;
+        int wPx = Math.round(300 * density), hPx = Math.round(52 * density);
+        activity.setContentView(view, new ViewGroup.LayoutParams(wPx, hPx));
+        layout(view, wPx, hPx);
+        List<Bitmap> frames = new ArrayList<>();
+        try {
+            // English 2-page line that previously cut greedily into a full page 1 + 2-word tail.
+            Bundle english = textPacket("Never gonna give you up never gonna let you down", 91);
+            assertBalancedTwoPages(view, english, "English", 0.75f, frames);
+
+            // Comma-separated English clause breaks cleanly at the comma seam (41% / 59%).
+            Bundle comma = textPacket("When the lights go down, I'll still be waiting here", 94);
+            assertBalancedTwoPages(view, comma, "English comma seam", 0.65f, frames);
+
+            // Korean line must split cleanly between words and balance page widths.
+            Bundle korean = textPacket("사랑해요 너를 정말로 많이 보고싶어", 92);
+            assertBalancedTwoPages(view, korean, "Korean", 0.55f, frames);
+
+            // Chinese line with comma breaks cleanly at the Chinese comma seam.
+            Bundle chinese = textPacket("今天天气真不错，我们一起去散步吧", 93);
+            assertBalancedTwoPages(view, chinese, "Chinese", 0.75f, frames);
+
+            saveFrames("player-meta-balanced-pages", view, frames);
+        } finally { for (Bitmap bitmap : frames) bitmap.recycle(); view.stop(); }
+    }
+
+    private static void assertBalancedTwoPages(AutoLyricsView view, Bundle packet, String label,
+                                               float minRatio, List<Bitmap> frames) {
+        Bitmap page1 = pausedFrame(view, packet, 100);
+        Bundle m1 = view.metrics();
+        List<int[]> rows1 = rows(view);
+        Bitmap page2 = pausedFrame(view, packet, 1800);
+        Bundle m2 = view.metrics();
+        List<int[]> rows2 = rows(view);
+        frames.add(page1);
+        frames.add(page2);
+        if (m1.getInt("pages") != 2 || m2.getInt("pages") != 2)
+            throw new AssertionError(label + ": expected 2 pages, got " + m1.getInt("pages") + " / " + m2.getInt("pages"));
+        if (m1.getInt("page") != 1 || m2.getInt("page") != 2)
+            throw new AssertionError(label + ": did not advance pages: " + m1.getInt("page") + " -> " + m2.getInt("page"));
+        if (page1.sameAs(page2))
+            throw new AssertionError(label + ": page 1 and page 2 rendered identically");
+        if (rows1.size() != 1 || rows2.size() != 1)
+            throw new AssertionError(label + ": player-meta must render 1 visual line per page: "
+                    + rows1.size() + ", " + rows2.size());
+        if (m1.getInt("fontSp") != m2.getInt("fontSp"))
+            throw new AssertionError(label + ": paged fontSp drifted: " + m1.getInt("fontSp") + " vs " + m2.getInt("fontSp"));
+        int span1 = drawnSpan(page1), span2 = drawnSpan(page2);
+        float ratio = Math.min(span1, span2) / (float) Math.max(1, Math.max(span1, span2));
+        if (ratio < minRatio)
+            throw new AssertionError(label + ": pages unevenly cut: span1=" + span1 + " span2=" + span2 + " ratio=" + ratio);
+    }
+
+    private static int drawnSpan(Bitmap bitmap) {
+        int left = bitmap.getWidth(), right = -1;
+        for (int y = 0; y < bitmap.getHeight(); y++) {
+            for (int x = 0; x < bitmap.getWidth(); x++) {
+                if (Color.alpha(bitmap.getPixel(x, y)) > 16) {
+                    if (x < left) left = x;
+                    if (x > right) right = x;
+                }
+            }
+        }
+        return right >= left ? right - left + 1 : 0;
+    }
+
+    private static Bundle textPacket(String text, int generation) {
+        Bundle packet = new Bundle();
+        packet.putInt("generation", generation);
+        packet.putInt("lineIndex", 0);
+        packet.putString("line", text);
+        packet.putString("presentation", "lyric");
+        packet.putLong("lineStartMs", 0);
+        packet.putLong("lineEndMs", 2000);
+        packet.putLong("positionMs", 0);
+        packet.putBoolean("playing", false);
+        packet.putBoolean("hasSyncedLyrics", true);
+        packet.putLong("firstVocalStartMs", 0);
+        packet.putString("auto_secondary_text", "Main only");
+        packet.putBoolean("lineLevelSync", true);
+        return packet;
+    }
+
     private static void assertCompactDuetLeads(AutoLyricsView view, String label) {
         Bundle metrics = view.metrics();
         if (!metrics.getBoolean("duet") || metrics.getInt("duetSections") != 2)
@@ -334,7 +424,109 @@ public final class AndroidAutoRenderingInstrumentation {
             view.update(packet); layout(view, view.getWidth(), view.getHeight());
             if (view.metrics().getBoolean("creditVisible")) throw new AssertionError("credit persisted after seek");
         } finally { view.stop(); }
+        checkLongCreditDisplay(surface);
         checkUnfitCreditRecovery(surface);
+    }
+
+    private void checkLongCreditDisplay(String surface) {
+        AutoLyricsView view = newView(surface);
+        try {
+            float density = view.getResources().getDisplayMetrics().density;
+            int width = Math.round(320 * density), height = Math.round(100 * density);
+            layout(view, width, height);
+            Bundle packet = sample(8700, 4, 63);
+            packet.putLong("lastVocalEndMs", 8000);
+            packet.putBoolean("creditOutroVisible", true);
+            packet.putString("creditWriters",
+                    "Writer One, Writer Two, Writer Three, Writer Four, Writer Five, Writer Six, "
+                            + "Writer Seven, Writer Eight, Writer Nine, Writer Ten, Writer Eleven, Writer Twelve");
+            ArrayList<String> labels = new ArrayList<>();
+            labels.add("Lyrics from Spicy Lyrics");
+            labels.add("uploaded by spikerko");
+            labels.add("made by gc");
+            packet.putStringArrayList("creditLabels", labels);
+            view.update(packet); layout(view, width, height);
+            int totalPages = view.metrics().getInt("pages");
+            if (totalPages < 2)
+                throw new AssertionError("long credit on compact box should paginate, got " + totalPages);
+            if (view.metrics().getInt("page") != 1)
+                throw new AssertionError("long credit did not start on page 1");
+            int firstFontSp = view.metrics().getInt("fontSp");
+            if (firstFontSp < AutoResponseCredit.minimumSp(surface) || firstFontSp > 24)
+                throw new AssertionError("long credit font size out of range: " + firstFontSp);
+            List<TextView> firstCredits = new ArrayList<>(); collectSecondary(view, firstCredits);
+            if (firstCredits.size() != 1) throw new AssertionError("expected 1 credit view on page 1");
+            String firstText = firstCredits.get(0).getText().toString();
+            if (firstCredits.get(0).getHeight() > view.getHeight() - view.getPaddingTop() - view.getPaddingBottom())
+                throw new AssertionError("paged credit page 1 exceeds the surface");
+
+            // Advance into the second half of the outro episode: page must advance at the same font size.
+            packet.putLong("positionMs", 8700 + com.eza.spicyex.lyrics.render.ResponseCreditOutro.VISIBLE_MS - 500);
+            view.update(packet); layout(view, width, height);
+            if (view.metrics().getInt("page") != totalPages)
+                throw new AssertionError("long credit did not advance to final page: " + view.metrics().getInt("page") + "/" + totalPages);
+            if (view.metrics().getInt("fontSp") != firstFontSp)
+                throw new AssertionError("credit font size jumped across pages: " + firstFontSp + " -> " + view.metrics().getInt("fontSp"));
+            List<TextView> lastCredits = new ArrayList<>(); collectSecondary(view, lastCredits);
+            if (lastCredits.size() != 1) throw new AssertionError("expected 1 credit view on final page");
+            String lastText = lastCredits.get(0).getText().toString();
+            if (firstText.equals(lastText)) throw new AssertionError("credit page did not change content");
+            if (!lastText.contains("made by gc")) throw new AssertionError("final page missing trailing attribution: " + lastText);
+            if (lastCredits.get(0).getHeight() > view.getHeight() - view.getPaddingTop() - view.getPaddingBottom())
+                throw new AssertionError("paged credit final page exceeds the surface");
+        } finally { view.stop(); }
+        if ("player".equals(surface)) {
+            checkCompactMetaLongCredit();
+        }
+    }
+
+    private void checkCompactMetaLongCredit() {
+        AutoLyricsView meta = new AutoLyricsView(host.getTargetContext());
+        meta.setTag(AutoSurfaceFit.TARGET_PLAYER_META);
+        meta.setCardWidthDp(628f);
+        float density = meta.getResources().getDisplayMetrics().density;
+        int width = Math.round(340 * density), height = Math.round(68 * density);
+        List<Bitmap> frames = new ArrayList<>();
+        try {
+            layout(meta, width, height);
+            Bundle medium = sample(8700, 4, 64);
+            medium.putLong("lastVocalEndMs", 8000);
+            medium.putBoolean("creditOutroVisible", true);
+            medium.putString("creditWriters", "Casey Luong, Elie Rizk");
+            ArrayList<String> labels = new ArrayList<>();
+            labels.add("Lyrics from Spicy Lyrics");
+            labels.add("uploaded by spikerko");
+            labels.add("made by gc");
+            medium.putStringArrayList("creditLabels", labels);
+            meta.update(medium); layout(meta, width, height);
+            if (meta.metrics().getInt("pages") < 1)
+                throw new AssertionError("compact metadata failed to display 3-line credit");
+            if (meta.metrics().getInt("fontSp") < AutoResponseCredit.minimumSp(AutoSurfaceFit.TARGET_PLAYER_META))
+                throw new AssertionError("compact metadata credit shrank below floor: " + meta.metrics().getInt("fontSp"));
+            Bitmap medBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            meta.draw(new Canvas(medBmp)); frames.add(medBmp);
+
+            Bundle longPacket = sample(8700, 4, 65);
+            longPacket.putLong("lastVocalEndMs", 8000);
+            longPacket.putBoolean("creditOutroVisible", true);
+            longPacket.putString("creditWriters",
+                    "Writer One, Writer Two, Writer Three, Writer Four, Writer Five, Writer Six, "
+                            + "Writer Seven, Writer Eight, Writer Nine, Writer Ten");
+            longPacket.putStringArrayList("creditLabels", labels);
+            meta.update(longPacket); layout(meta, width, height);
+            int totalPages = meta.metrics().getInt("pages");
+            if (totalPages < 2)
+                throw new AssertionError("compact metadata long credit should paginate, got " + totalPages);
+            Bitmap page1 = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            meta.draw(new Canvas(page1)); frames.add(page1);
+            longPacket.putLong("positionMs", 8700 + com.eza.spicyex.lyrics.render.ResponseCreditOutro.VISIBLE_MS - 500);
+            meta.update(longPacket); layout(meta, width, height);
+            if (meta.metrics().getInt("page") != totalPages)
+                throw new AssertionError("compact metadata long credit did not advance to final page");
+            Bitmap pageLast = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            meta.draw(new Canvas(pageLast)); frames.add(pageLast);
+            saveFrames("player-meta-credit", meta, frames);
+        } finally { for (Bitmap b : frames) b.recycle(); meta.stop(); }
     }
 
     private void checkUnfitCreditRecovery(String surface) {
@@ -349,7 +541,8 @@ public final class AndroidAutoRenderingInstrumentation {
         AutoLyricsView replacement = null;
         try {
             float density = view.getResources().getDisplayMetrics().density;
-            int width = Math.round(320 * density), height = Math.round(100 * density);
+            // 28dp outer minus 24dp vertical padding leaves 4dp inner height: cannot fit even one line.
+            int width = Math.round(320 * density), height = Math.round(28 * density);
             Bundle packet = sample(400, 4, 61);
             packet.putBoolean("creditOutroVisible", true);
             ArrayList<String> labels = new ArrayList<>();
@@ -359,7 +552,7 @@ public final class AndroidAutoRenderingInstrumentation {
             view.update(packet); layout(view, width, height);
             String creditKey = AutoLyricsView.sampleKey(packet);
             if (view.metrics().getInt("pages") != 0 || readiness.allows(surface, creditKey))
-                throw new AssertionError("oversized credit must keep native content");
+                throw new AssertionError("impossible-height credit box must keep native content");
             replacement = new AutoLyricsView(host.getTargetContext());
             replacement.setTag(surface);
             layout(replacement, width, height);
@@ -369,7 +562,7 @@ public final class AndroidAutoRenderingInstrumentation {
             if (!readiness.allows(surface, AutoLyricsView.sampleKey(next)))
                 throw new AssertionError("unfit credit blocked the next song's lyrics");
             layout(view, width, Math.round(600 * density));
-            if (!readiness.allows(surface, creditKey) || view.metrics().getInt("pages") != 1)
+            if (!readiness.allows(surface, creditKey) || view.metrics().getInt("pages") < 1)
                 throw new AssertionError("resized surface did not display the credit");
             view.update(next); layout(view, width, Math.round(600 * density));
             if (view.metrics().getBoolean("creditVisible") || view.metrics().getInt("pages") == 0)
