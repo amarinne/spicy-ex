@@ -41,6 +41,22 @@ public final class BoundedLyricWindow {
         return new Range(start, end, false);
     }
 
+    /**
+     * Expands the bounded window around {@code activeIndex} when needed so an active focus group
+     * (such as a concurrent duet spanning long background runs plus its leading previous line)
+     * remains mounted alongside the standard look-behind and look-ahead window.
+     */
+    public Range rangeFor(int totalLines, int activeIndex, int requiredStart, int requiredEnd) {
+        Range base = rangeFor(totalLines, activeIndex);
+        if (base.fullRender || totalLines <= 0) return base;
+        int reqStart = Math.max(0, Math.min(totalLines - 1, Math.min(requiredStart, requiredEnd)));
+        int reqEnd = Math.max(0, Math.min(totalLines - 1, Math.max(requiredStart, requiredEnd)));
+        int start = Math.min(base.start, reqStart);
+        int end = Math.max(base.end, reqEnd);
+        if (start == base.start && end == base.end) return base;
+        return new Range(start, end, start == 0 && end == totalLines - 1);
+    }
+
     public static final class Range {
         public final int start;
         public final int end;

@@ -69,4 +69,25 @@ public class NowPlayingFrameDemandTest {
         assertFalse(NowPlayingLyricController.frameDemandOpen(
                 false, true, true, true, 0L, 0L));
     }
+
+    @Test
+    public void canvasSettleAndTheaterRetryShareMonotonicFrameClockDomain() {
+        long armedAtMs = NowPlayingLyricController.monotonicNowMs();
+        long frameNowMs = NowPlayingLyricController.frameTimeMs(System.nanoTime());
+        assertTrue("monotonicNowMs must share frameTimeMs clock domain",
+                frameNowMs >= armedAtMs && frameNowMs - armedAtMs < 1_000L);
+
+        assertFalse("transfer must not expire immediately after arming",
+                NowPlayingLyricController.isCanvasTransferSettled(armedAtMs, frameNowMs));
+        assertFalse(NowPlayingLyricController.isCanvasTransferSettled(10_000L, 10_399L));
+        assertTrue(NowPlayingLyricController.isCanvasTransferSettled(10_000L, 10_400L));
+
+        assertTrue("dirty flag always triggers refresh",
+                NowPlayingLyricController.shouldRunTheaterMediaCheck(true, 0, frameNowMs, frameNowMs, 250L));
+        assertFalse("same-domain immediate frame must honor settle throttle",
+                NowPlayingLyricController.shouldRunTheaterMediaCheck(false, 3, armedAtMs, frameNowMs, 250L));
+        assertFalse(NowPlayingLyricController.shouldRunTheaterMediaCheck(false, 3, 10_000L, 10_249L, 250L));
+        assertTrue(NowPlayingLyricController.shouldRunTheaterMediaCheck(false, 3, 10_000L, 10_250L, 250L));
+        assertFalse(NowPlayingLyricController.shouldRunTheaterMediaCheck(false, 0, 10_000L, 11_000L, 250L));
+    }
 }

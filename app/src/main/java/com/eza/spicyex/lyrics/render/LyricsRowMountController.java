@@ -73,8 +73,25 @@ public final class LyricsRowMountController {
             LyricsMountedRowWindow.LineStyleCallback styleCallback,
             LyricsRowVirtualizer.RowHeightEstimator rowHeightEstimator
     ) {
+        return renderWindow(lines, anchor, anchor, anchor, activeIndex,
+                rowProvider, mountedCallback, unmountedCallback, styleCallback, rowHeightEstimator);
+    }
+
+    public boolean renderWindow(
+            List<AppliedLine> lines,
+            int anchor,
+            int requiredStart,
+            int requiredEnd,
+            int activeIndex,
+            LyricsMountedRowWindow.RowProvider rowProvider,
+            LyricsMountedRowWindow.LineCallback mountedCallback,
+            LyricsMountedRowWindow.LineCallback unmountedCallback,
+            LyricsMountedRowWindow.LineStyleCallback styleCallback,
+            LyricsRowVirtualizer.RowHeightEstimator rowHeightEstimator
+    ) {
         if (lines == null || lines.isEmpty()) return false;
-        BoundedLyricWindow.Range range = lyricWindow.rangeFor(lines.size(), anchor);
+        BoundedLyricWindow.Range range = lyricWindow.rangeFor(
+                lines.size(), anchor, requiredStart, requiredEnd);
         if (mountedRows.matches(range)) {
             updateSpacerHeights(lines, rowHeightEstimator);
             return false;

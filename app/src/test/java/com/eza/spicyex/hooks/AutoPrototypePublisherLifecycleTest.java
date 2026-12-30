@@ -138,6 +138,22 @@ public class AutoPrototypePublisherLifecycleTest {
         assertEquals("First line", updated.getString("line"));
     }
 
+    /** One rejected packet stops publication, so a long artist credit would blank the whole song. */
+    @Test public void longTrackMetadataStillReachesTheCar() throws Exception {
+        Fixture f = new Fixture(true);
+        f.connect();
+        f.worker.tick();
+        StringBuilder artists = new StringBuilder("Artist 0");
+        for (int i = 1; i < 60; i++) artists.append(", Artist ").append(i);
+        assertTrue(artists.length() > 512);
+        String uri = "spotify:local:" + String.join("", java.util.Collections.nCopies(200, "%E6")) + ":a:b:180";
+        SpotifyTrack track = new SpotifyTrack(artists.toString(), artists.toString(), "Album", uri,
+                0L, "#000000", 0L, null, 180_000L, true);
+        f.publisher.onSessionChanged(new LyricsSessionManager.Snapshot(track, uri, 1, "ready", true, 0L, 1000L, 1d));
+
+        com.eza.spicyex.auto.AutoPrototypeProviderTestAccess.publish((Bundle) get(f.publisher, "latest"));
+    }
+
     private static final class Fixture {
         final FakeAndroidContext context = new FakeAndroidContext();
         final Ticker worker = new Ticker();

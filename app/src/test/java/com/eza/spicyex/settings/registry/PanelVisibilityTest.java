@@ -176,13 +176,23 @@ public class PanelVisibilityTest {
     }
 
     @Test
-    public void cardTapTargetHidesWhileCardTapIsOff() {
-        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET, context(true)));
-        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET,
+    public void cardTapTargetHidesWhileTheaterOrCardTapIsOff() {
+        // Under default Now playing theater ON, tapping toggles 1-line <-> takeover, so the
+        // legacy Card tap target stays hidden.
+        assertFalse(visible(Settings.LIVE_CARD_TAP_TARGET, context(true)));
+        assertFalse(visible(Settings.LIVE_CARD_TAP_TARGET,
                 context(true, Settings.LIVE_CARD_TAP_MODE, "Single tap")));
-        UiContext off = context(true, Settings.LIVE_CARD_TAP_MODE, "Off");
-        assertTrue(visible(Settings.LIVE_CARD_TAP_MODE, off));
-        assertFalse(visible(Settings.LIVE_CARD_TAP_TARGET, off));
+
+        // With Now playing theater OFF, Card tap target follows LIVE_CARD_TAP_MODE.
+        UiContext theaterOff = context(true, Settings.NOW_PLAYING_THEATER, false);
+        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET, theaterOff));
+        assertTrue(visible(Settings.LIVE_CARD_TAP_TARGET,
+                context(true, Settings.NOW_PLAYING_THEATER, false,
+                        Settings.LIVE_CARD_TAP_MODE, "Single tap")));
+        UiContext bothOff = context(true, Settings.NOW_PLAYING_THEATER, false,
+                Settings.LIVE_CARD_TAP_MODE, "Off");
+        assertTrue(visible(Settings.LIVE_CARD_TAP_MODE, bothOff));
+        assertFalse(visible(Settings.LIVE_CARD_TAP_TARGET, bothOff));
     }
 
     @Test

@@ -14,9 +14,19 @@ import java.util.Set;
  * stored. Removing its last effect leaves the pool unchanged.
  */
 public final class BackgroundEffectPool {
-    /** The old "Both" default: Kawarp and Mesh Gradient. */
+    /** Curated default Random pool: broad ambient motion and tactile material treatments. */
     public static final BackgroundEffectPool DEFAULT =
-            new BackgroundEffectPool(Arrays.asList(BackgroundEffect.KAWARP,
+            new BackgroundEffectPool(Arrays.asList(
+                    BackgroundEffect.KAWARP,
+                    BackgroundEffect.MESH_GRADIENT,
+                    BackgroundEffect.SILK,
+                    BackgroundEffect.RIBBED_GLASS,
+                    BackgroundEffect.GRAIN_GRADIENT));
+
+    /** Legacy "Both" selection preserved for stored preferences from earlier builds. */
+    private static final BackgroundEffectPool LEGACY_BOTH =
+            new BackgroundEffectPool(Arrays.asList(
+                    BackgroundEffect.KAWARP,
                     BackgroundEffect.MESH_GRADIENT));
 
     private final List<BackgroundEffect> effects;
@@ -51,7 +61,7 @@ public final class BackgroundEffectPool {
         if (value.isEmpty()) return DEFAULT;
         BackgroundEffect single = BackgroundEffect.fromText(value);
         if (single != null && single.isFixed()) return of(single);
-        if ("both".equalsIgnoreCase(value)) return DEFAULT;
+        if ("both".equalsIgnoreCase(value)) return LEGACY_BOTH;
         Set<BackgroundEffect> selected = new LinkedHashSet<>();
         for (String token : value.split("[,;\\s]+")) {
             BackgroundEffect effect = BackgroundEffect.fromText(token);

@@ -147,6 +147,16 @@ public final class LyricsTextFactory {
 
     /** Preserve configured Latin face while applying weighted system fallback only to CJK runs. */
     public void applyLyricTypeface(TextView view, CharSequence value, String weight, String family) {
+        applyLyricTypeface(view, value, weight, family, false);
+    }
+
+    /**
+     * Same as {@link #applyLyricTypeface(TextView, CharSequence, String, String)} with line/segment
+     * context so standalone punctuation tokens or split letter views (e.g. {@code "?"} at the end
+     * of {@code "私はどう映る?"}) inherit the matching CJK weight instead of bold Latin fallback.
+     */
+    public void applyLyricTypeface(TextView view, CharSequence value, String weight, String family,
+                                   boolean preferCjkForStandalonePunctuation) {
         if (view == null) return;
         String plain = value == null ? "" : value.toString();
         if (shouldUseSystemFallbackForText(plain)) {
@@ -156,7 +166,7 @@ public final class LyricsTextFactory {
         }
         Typeface configured = resolveConfiguredLyricTypeface(weight, family);
         view.setTypeface(configured);
-        List<int[]> ranges = cjkFontRanges(plain);
+        List<int[]> ranges = cjkFontRanges(plain, preferCjkForStandalonePunctuation);
         if (ranges.isEmpty()) {
             view.setText(value == null ? "" : value);
             return;
@@ -174,28 +184,52 @@ public final class LyricsTextFactory {
     }
 
     static List<int[]> cjkFontRanges(String text) {
+        return cjkFontRanges(text, false);
+    }
+
+    static List<int[]> cjkFontRanges(String text, boolean preferCjkForStandalonePunctuation) {
         String value = safe(text);
         int n = value.length();
+        if (n == 0) return new ArrayList<>();
         boolean[] cjk = new boolean[n];
+        boolean anyCjk = false;
         for (int index = 0; index < n;) {
             int cp = value.codePointAt(index);
             int next = index + Character.charCount(cp);
             if (isCjkFontCodePoint(cp)) {
+                anyCjk = true;
                 for (int unit = index; unit < next; unit++) cjk[unit] = true;
             }
             index = next;
         }
-        // ASCII digits immediately adjacent to CJK share the CJK font run. Without this, a ruby
-        // span over a numeric-person unit like 1人 = [0,2] splits at the digit/kanji font boundary
-        // into per-fragment replacement draws (B615), duplicating the reading (ひとりひとり) and
-        // later leaving it centered only over the digit.
-        for (int index = 1; index < n; index++) {
-            char c = value.charAt(index);
-            if (c >= '0' && c <= '9' && cjk[index - 1]) cjk[index] = true;
+        if (!anyCjk) {
+            ArrayList<int[]> ranges = new ArrayList<>();
+            if (preferCjkForStandalonePunctuation && isOnlyCjkAttachableTokenOrSpace(value)) {
+                ranges.add(new int[]{0, n});
+            }
+            return ranges;
         }
-        for (int index = n - 2; index >= 0; index--) {
-            char c = value.charAt(index);
-            if (c >= '0' && c <= '9' && cjk[index + 1]) cjk[index] = true;
+        // ASCII digits and punctuation immediately adjacent to CJK share the CJK font run.
+        // Without digit folding, a ruby span over 1人 = [0,2] splits at the font boundary (B615);
+        // without punctuation folding, ASCII ?/!/... on Japanese/Chinese lines renders in heavy
+        // SpotifyMix Latin bold next to lighter Noto Sans CJK glyphs.
+        for (int index = 0; index < n;) {
+            int cp = value.codePointAt(index);
+            int next = index + Character.charCount(cp);
+            if (index > 0 && !cjk[index] && cjk[index - 1]
+                    && (isAsciiDigit(cp) || isCjkAttachablePunctuation(cp))) {
+                for (int unit = index; unit < next; unit++) cjk[unit] = true;
+            }
+            index = next;
+        }
+        for (int index = n; index > 0;) {
+            int cp = value.codePointBefore(index);
+            int prev = index - Character.charCount(cp);
+            if (index < n && !cjk[prev] && cjk[index]
+                    && (isAsciiDigit(cp) || isCjkAttachablePunctuation(cp))) {
+                for (int unit = prev; unit < index; unit++) cjk[unit] = true;
+            }
+            index = prev;
         }
         ArrayList<int[]> ranges = new ArrayList<>();
         int start = -1;
@@ -212,14 +246,152 @@ public final class LyricsTextFactory {
         return ranges;
     }
 
+    /**
+     * True when a split word/letter token that contains only punctuation or CJK-adjacent digits
+     * sits next to CJK in its segment or parent line (for example, the trailing {@code "?"} in
+     * {@code "私はどう映る?"} or {@code "2"} in {@code "花びらがゆっくりと2人"}).
+     */
+    static boolean isCjkPunctuationContext(String lineText, String segmentText, int segmentStart) {
+        String seg = safe(segmentText);
+        if (containsCjkFontCodePoint(seg)) return true;
+        String line = safe(lineText);
+        if (line.isEmpty()) return false;
+        int len = line.length();
+        boolean digitsOnly = isOnlyAsciiDigits(seg);
+        if (segmentStart >= 0 && segmentStart <= len) {
+            if (digitsOnly) {
+                int left = segmentStart;
+                while (left > 0) {
+                    int cp = line.codePointBefore(left);
+                    left -= Character.charCount(cp);
+                    if (isAsciiDigit(cp)) continue;
+                    if (isCjkFontCodePoint(cp)) return true;
+                    break;
+                }
+                int right = Math.min(len, segmentStart + seg.length());
+                while (right < len) {
+                    int cp = line.codePointAt(right);
+                    right += Character.charCount(cp);
+                    if (isAsciiDigit(cp)) continue;
+                    return isCjkFontCodePoint(cp);
+                }
+                return false;
+            }
+            int cursor = segmentStart;
+            while (cursor > 0) {
+                int cp = line.codePointBefore(cursor);
+                cursor -= Character.charCount(cp);
+                if (Character.isWhitespace(cp) || isCjkAttachablePunctuation(cp)) continue;
+                return isCjkFontCodePoint(cp);
+            }
+            int after = Math.min(len, segmentStart + seg.length());
+            while (after < len) {
+                int cp = line.codePointAt(after);
+                after += Character.charCount(cp);
+                if (Character.isWhitespace(cp) || isCjkAttachablePunctuation(cp)) continue;
+                return isCjkFontCodePoint(cp);
+            }
+        }
+        return !digitsOnly && containsCjkFontCodePoint(line) && !containsLatinLetter(line);
+    }
+
+    private static boolean containsCjkFontCodePoint(String text) {
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            if (isCjkFontCodePoint(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static boolean containsLatinLetter(String text) {
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+                    || (cp >= 0x00C0 && cp <= 0x024F)) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static boolean isAsciiDigit(int cp) {
+        return cp >= '0' && cp <= '9';
+    }
+
+    private static boolean isOnlyAsciiDigits(String text) {
+        if (text.isEmpty()) return false;
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            if (!isAsciiDigit(cp)) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
+    }
+
+    private static boolean isOnlyCjkAttachableTokenOrSpace(String text) {
+        boolean hasToken = false;
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            if (isCjkAttachablePunctuation(cp) || isAsciiDigit(cp)) {
+                hasToken = true;
+            } else if (!Character.isWhitespace(cp)) {
+                return false;
+            }
+            i += Character.charCount(cp);
+        }
+        return hasToken;
+    }
+
+    private static boolean isCjkAttachablePunctuation(int cp) {
+        switch (cp) {
+            case '?':
+            case '!':
+            case '.':
+            case ',':
+            case ':':
+            case ';':
+            case '~':
+            case '-':
+            case '/':
+            case '(':
+            case ')':
+            case '[':
+            case ']':
+            case '{':
+            case '}':
+            case '"':
+            case '\'':
+            case 0x00B7: // middle dot
+            case 0x2013: // en dash
+            case 0x2014: // em dash
+            case 0x2015: // horizontal bar
+            case 0x2018: // left single quote
+            case 0x2019: // right single quote
+            case 0x201C: // left double quote
+            case 0x201D: // right double quote
+            case 0x2022: // bullet
+            case 0x2026: // horizontal ellipsis
+            case 0x266A: // eighth note
+            case 0x266B: // beamed eighth notes
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static boolean isCjkFontCodePoint(int cp) {
         return (cp >= 0x3040 && cp <= 0x30FF)
+                || (cp >= 0x31F0 && cp <= 0x31FF)
                 || (cp >= 0x3400 && cp <= 0x4DBF)
                 || (cp >= 0x4E00 && cp <= 0x9FFF)
                 // Supplementary Han is outside the BMP. Keep rare ideographs in the same
                 // explicit CJK fallback run instead of falling back to Spotify's Latin face.
                 || (cp >= 0x20000 && cp <= 0x323AF)
                 || (cp >= 0x3000 && cp <= 0x303F)
+                || (cp >= 0xFE30 && cp <= 0xFE6F)
+                || (cp >= 0xFF01 && cp <= 0xFF9F)
                 || cp == 0x3005;
     }
 

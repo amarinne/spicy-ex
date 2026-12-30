@@ -62,6 +62,34 @@ public class JapaneseReadingPipelineTest {
         assertEquals(Arrays.asList("教え", "て", "よ", "その", "仕組み", "を"),
                 surfaces(yoso.tokens));
         assertEquals("ja.reading.grammar.particle-demonstrative", yoso.tokens.get(2).ruleId);
+
+        assertEquals("kowareta yoko no sekai de", romaji("壊れた よこの世界で"));
+        SpicyJapaneseChineseProcessor.JapaneseDebugSnapshot spacedYoko =
+                SpicyJapaneseChineseProcessor.debugJapaneseSnapshot("壊れた よこの世界で", null, null);
+        assertFalse(spacedYoko.tokens.stream().anyMatch(
+                token -> "ja.reading.grammar.particle-demonstrative".equals(token.ruleId)));
+
+        List<JapaneseReadingPolicyModels.BoundaryEvidence> hardBeforeYoko = Arrays.asList(
+                new JapaneseReadingPolicyModels.BoundaryEvidence(3, "provider-fragment", "hard", "test"));
+        SpicyJapaneseChineseProcessor.JapaneseDebugSnapshot hardYoko =
+                SpicyJapaneseChineseProcessor.debugJapaneseSnapshot("壊れたよこの世界で", null, hardBeforeYoko);
+        assertFalse(hardYoko.tokens.stream().anyMatch(
+                token -> "ja.reading.grammar.particle-demonstrative".equals(token.ruleId)));
+    }
+
+    @Test
+    public void ichiKRowExcludesParticlesAndGataRespectsHardBoundary() {
+        assertEquals("ichi kara yarinaosu", romaji("一からやり直す"));
+        assertEquals("ichi ka hachi ka", romaji("一か八か"));
+        assertEquals("ikkai", romaji("一回"));
+
+        List<JapaneseReadingPolicyModels.BoundaryEvidence> hardBeforeKata = Arrays.asList(
+                new JapaneseReadingPolicyModels.BoundaryEvidence(2, "provider-fragment", "hard", "test"));
+        SpicyJapaneseChineseProcessor.JapaneseDebugSnapshot hardGata =
+                SpicyJapaneseChineseProcessor.debugJapaneseSnapshot("貴方方", null, hardBeforeKata);
+        assertFalse(hardGata.tokens.stream().anyMatch(
+                token -> "ja.reading.context.gata-after-pronoun".equals(token.ruleId)));
+        assertEquals("anata kata", hardGata.romaji);
     }
 
     private static List<String> surfaces(List<SpicyJapaneseChineseProcessor.JapaneseDebugToken> tokens) {
@@ -804,7 +832,7 @@ public class JapaneseReadingPipelineTest {
                 SpicyJapaneseChineseProcessor.analyzeJapaneseLine("騒めい", null);
         assertEquals(null, occurrence.readingContext.tokens.get(0).occurrenceReading);
         assertEquals("ザワメー", occurrence.readingContext.tokens.get(0).pronunciation);
-        assertEquals("ざわめく", occurrence.readingContext.tokens.get(0).candidates.get(0).kana);
+        assertEquals("ざわめい", occurrence.readingContext.tokens.get(0).candidates.get(0).kana);
     }
 
     @Test

@@ -22,8 +22,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import static com.eza.spicyex.lyrics.LyricUtils.safe;
+
 /** Shares the existing session's current timed row; it does not fetch or process another document. */
 public final class AutoPrototypePublisher implements LyricsSessionManager.Listener {
+    private static final int MAX_METADATA = 512;
+    private static final int MAX_CREDIT = 8192;
+
     private final AutoPrototypeClient client;
     private final Context context;
     private final com.eza.spicyex.settings.SettingsStore settings;
@@ -218,9 +223,10 @@ public final class AutoPrototypePublisher implements LyricsSessionManager.Listen
         if (!com.eza.spicyex.auto.AutoResponseCredit.documentAllowed(document, System.currentTimeMillis())) document = null;
         long pos = Math.max(0L, s.positionMs + syncOffsetMs());
         Bundle b = new Bundle();
-        b.putString("trackUri", s.trackUri);
-        b.putString("title", s.track == null ? "" : s.track.title);
-        b.putString("artist", s.track == null ? "" : s.track.artist);
+        // The provider rejects oversized metadata, and one rejected packet ends publication.
+        b.putString("trackUri", safe(s.trackUri, MAX_METADATA));
+        b.putString("title", s.track == null ? "" : safe(s.track.title, MAX_METADATA));
+        b.putString("artist", s.track == null ? "" : safe(s.track.artist, MAX_METADATA));
         b.putInt("generation", s.generation); b.putBoolean("playing", s.playing);
         b.putDouble("playbackRate", s.playbackRate);
         b.putLong("sampledAt", s.sampledAtMs); b.putLong("positionMs", pos);
@@ -228,7 +234,7 @@ public final class AutoPrototypePublisher implements LyricsSessionManager.Listen
         boolean org = com.eza.spicyex.lyrics.SpicyOrgPolicy.isRestricted(document);
         b.putBoolean("orgSource", org);
         b.putLong("creditFetchedAtMs", org ? document.spicyOrgFetchedAtMs : 0);
-        b.putString("creditWriters", document == null || document.songWriters == null ? "" : document.songWriters);
+        b.putString("creditWriters", document == null ? "" : safe(document.songWriters, MAX_CREDIT));
         ArrayList<String> creditLabels = new ArrayList<>(), creditUrls = new ArrayList<>();
         if (org) for (com.eza.spicyex.lyrics.render.SpicyOrgAttribution.Credit credit
                 : com.eza.spicyex.lyrics.render.SpicyOrgAttribution.credits(document)) {
@@ -344,7 +350,7 @@ public final class AutoPrototypePublisher implements LyricsSessionManager.Listen
         for (AppliedLine row : document.appliedLines) {
             if (row == null || row.dotLine) continue;
             if (row.text != null && !row.text.trim().isEmpty()) {
-                end = Math.max(end, row.bgLine ? row.endMs : LyricTimeline.fillEndMs(row));
+                end = Math.max(end, LyricTimeline.fillEndMs(row));
             }
             if (row.sourceLine != null && row.sourceLine.backgroundLines != null) {
                 for (com.eza.spicyex.lyrics.BackgroundLine background : row.sourceLine.backgroundLines) {

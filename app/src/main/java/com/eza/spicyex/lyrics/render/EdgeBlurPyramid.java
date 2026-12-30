@@ -21,6 +21,7 @@ final class EdgeBlurPyramid {
 
     private static final String CODE =
         "uniform shader atlas; uniform float H; uniform float radius;\n"+
+        "uniform float fullFraction; uniform float fadeOut;\n"+
         "uniform float offsets[7]; uniform float widths[7]; uniform float heights[7];\n"+
         "float off(int n){if(n==0)return offsets[0];if(n==1)return offsets[1];if(n==2)return offsets[2];if(n==3)return offsets[3];if(n==4)return offsets[4];if(n==5)return offsets[5];return offsets[6];}\n"+
         "float wid(int n){if(n==0)return widths[0];if(n==1)return widths[1];if(n==2)return widths[2];if(n==3)return widths[3];if(n==4)return widths[4];if(n==5)return widths[5];return widths[6];}\n"+
@@ -32,8 +33,19 @@ final class EdgeBlurPyramid {
         " float2 coeff=.5*x*x+.5*x+.16666667;float2 w1=-x3/3.+coeff;float2 w2=1.-w1;\n"+
         " float2 o1=(-.5*x3+coeff)/w1+c-.5;float2 o2=(X*X*X/6.)/w2+c+1.5;\n"+
         " return half(w1.x*w1.y)*tap(float2(o1.x,o1.y),l)+half(w2.x*w1.y)*tap(float2(o2.x,o1.y),l)+half(w1.x*w2.y)*tap(float2(o1.x,o2.y),l)+half(w2.x*w2.y)*tap(float2(o2.x,o2.y),l);}\n"+
-        "half4 main(float2 p){float t=clamp((p.y-"+FULL_FRACTION+"*H)/("+(1f - FULL_FRACTION)+"*H),0.,1.);float r=radius*(1.-smoothstep(0.,1.,t));\n"+
-        " float m=clamp(log2(max(r,.00001)*1.33333333),0.,6.);int lo=int(floor(m));return mix(level(p,lo),level(p,(lo<6?lo+1:6)),half(fract(m)));}\n";
+        "half4 main(float2 p){\n"+
+        " float r; float alpha=1.;\n"+
+        " if(fadeOut>0.5){\n"+
+        "  float u=clamp(1.-p.y/max(H,1.),0.,1.);\n"+
+        "  r=radius*u*u*u;\n"+
+        "  alpha=1.-smoothstep(0.,1.,u);\n"+
+        " }else{\n"+
+        "  float span=max(0.001,1.-fullFraction);\n"+
+        "  float t=clamp((p.y-fullFraction*H)/(span*H),0.,1.);\n"+
+        "  r=radius*(1.-smoothstep(0.,1.,t));\n"+
+        " }\n"+
+        " float m=clamp(log2(max(r,.00001)*1.33333333),0.,6.);int lo=int(floor(m));\n"+
+        " return mix(level(p,lo),level(p,(lo<6?lo+1:6)),half(fract(m)))*half(alpha);}\n";
 
     private final RenderNode[] levels = new RenderNode[LEVELS];
     private final RenderNode atlas = new RenderNode("Gaussian pyramid atlas");
@@ -43,6 +55,10 @@ final class EdgeBlurPyramid {
     private float radius = -1f;
 
     EdgeBlurPyramid(int w, int h, float band) {
+        this(w, h, band, FULL_FRACTION, false);
+    }
+
+    EdgeBlurPyramid(int w, int h, float band, float fullFraction, boolean fadeOut) {
         float[] offsets = new float[LEVELS], widths = new float[LEVELS], heights = new float[LEVELS];
         int offset = 0;
         for (int i = 0; i < LEVELS; i++) {
@@ -64,9 +80,23 @@ final class EdgeBlurPyramid {
         // Keep the atlas input's full bounds; the caller clips only the final output.
         output.setPosition(0, 0, offset, h);
         shader.setFloatUniform("H", band);
+        shader.setFloatUniform("fullFraction", Math.max(0f, Math.min(0.95f, fullFraction)));
+        shader.setFloatUniform("fadeOut", fadeOut ? 1f : 0f);
         shader.setFloatUniform("offsets", offsets);
         shader.setFloatUniform("widths", widths);
         shader.setFloatUniform("heights", heights);
+    }
+
+    /** Pure mirror of the dissolve-mode AGSL curve for unit verification (u = 0 inner, 1 outer). */
+    static float dissolveRadius(float maxRadius, float u) {
+        float c = Math.max(0f, Math.min(1f, u));
+        return maxRadius * c * c * c;
+    }
+
+    /** Pure mirror of the dissolve-mode smoothstep alpha ramp (1 at inner edge, 0 at outer edge). */
+    static float dissolveAlpha(float u) {
+        float c = Math.max(0f, Math.min(1f, u));
+        return 1f - (c * c * (3f - 2f * c));
     }
 
     void draw(Canvas canvas, RenderNode source, float radius) {

@@ -9,39 +9,78 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * The user-selected background effect. Fixed effects persist by stable shader id; Random resolves
- * once per song from the nonempty pool.
+ * The user-selected background effect. Fixed effects persist by stable shader id and group by
+ * visual family in both pickers; Random resolves once per song from the nonempty pool.
  */
 public enum BackgroundEffect implements StoredValue {
-    KAWARP("kawarp", "Kawarp", "Kawarp"),
-    MESH_GRADIENT("mesh-gradient", "Mesh Gradient", "Mesh Gradient"),
-    SIMPLEX_NOISE("simplex-noise", "Simplex Noise"),
-    DOT_ORBIT("dot-orbit", "Dot Orbit"),
-    GOD_RAYS("god-rays", "God Rays"),
-    VORONOI("voronoi", "Voronoi"),
-    SWIRL("swirl", "Swirl"),
-    NEURO_NOISE("neuro-noise", "Neuro Noise"),
-    PERLIN_NOISE("perlin-noise", "Perlin Noise"),
-    COLOR_PANELS("color-panels", "Color Panels"),
-    WATER("water", "Water"),
-    GEM_SMOKE("gem-smoke", "Gem Smoke"),
-    SMOKE_RING("smoke-ring", "Smoke Ring"),
-    WARP("warp", "Warp"),
-    METABALLS("metaballs", "Metaballs"),
-    PULSING_BORDER("pulsing-border", "Pulsing Border"),
-    GRAIN_GRADIENT("grain-gradient", "Grain Gradient"),
-    RANDOM("random", "Random", "Random");
+    // Artwork (cover-driven)
+    KAWARP("kawarp", "Kawarp", Family.ARTWORK, "Kawarp"),
+    WATER("water", "Water", Family.ARTWORK),
+    GEM_SMOKE("gem-smoke", "Gem Smoke", Family.ARTWORK),
+
+    // Fluid (flowing color, fabric, and noise fields)
+    MESH_GRADIENT("mesh-gradient", "Mesh Gradient", Family.FLUID, "Mesh Gradient"),
+    SILK("silk", "Silk", Family.FLUID, "smoke"),
+    WARP("warp", "Warp", Family.FLUID),
+    SWIRL("swirl", "Swirl", Family.FLUID),
+    SIMPLEX_NOISE("simplex-noise", "Simplex Noise", Family.FLUID),
+    PERLIN_NOISE("perlin-noise", "Perlin Noise", Family.FLUID),
+    SMOKE_RING("smoke-ring", "Smoke Ring", Family.FLUID),
+
+    // Material (glass, grain, panels, and light)
+    RIBBED_GLASS("ribbed-glass", "Ribbed Glass", Family.MATERIAL),
+    GRAIN_GRADIENT("grain-gradient", "Grain Gradient", Family.MATERIAL, "grain"),
+    COLOR_PANELS("color-panels", "Color Panels", Family.MATERIAL),
+    GOD_RAYS("god-rays", "God Rays", Family.MATERIAL),
+
+    // Geometry (cells, orbs, blobs, and webs)
+    VORONOI("voronoi", "Voronoi", Family.GEOMETRY),
+    DOT_ORBIT("dot-orbit", "Dot Orbit", Family.GEOMETRY),
+    METABALLS("metaballs", "Metaballs", Family.GEOMETRY),
+    NEURO_NOISE("neuro-noise", "Neuro Noise", Family.GEOMETRY),
+
+    // Minimal (edge-focused motion)
+    PULSING_BORDER("pulsing-border", "Pulsing Border", Family.MINIMAL),
+
+    RANDOM("random", "Random", null, "Random");
+
+    /** Visual family used to group fixed presets in both background pickers. */
+    public enum Family {
+        ARTWORK("artwork", "Artwork"),
+        FLUID("fluid", "Fluid"),
+        MATERIAL("material", "Material"),
+        GEOMETRY("geometry", "Geometry"),
+        MINIMAL("minimal", "Minimal");
+
+        private final String key;
+        private final String displayLabel;
+
+        Family(String key, String displayLabel) {
+            this.key = key;
+            this.displayLabel = displayLabel;
+        }
+
+        public String key() {
+            return key;
+        }
+
+        public String displayLabel() {
+            return displayLabel;
+        }
+    }
 
     /** The value used when the stored label is unknown or absent. */
     public static final BackgroundEffect DEFAULT = KAWARP;
 
     private final String stableId;
     private final String displayLabel;
+    private final Family family;
     private final List<String> legacyLabels;
 
-    BackgroundEffect(String stableId, String displayLabel, String... legacyLabels) {
+    BackgroundEffect(String stableId, String displayLabel, Family family, String... legacyLabels) {
         this.stableId = stableId;
         this.displayLabel = displayLabel;
+        this.family = family;
         this.legacyLabels = Collections.unmodifiableList(Arrays.asList(legacyLabels));
     }
 
@@ -70,6 +109,11 @@ public enum BackgroundEffect implements StoredValue {
         return displayLabel;
     }
 
+    /** Visual family for picker grouping; null for {@link #RANDOM}. */
+    public Family family() {
+        return family;
+    }
+
     public boolean isRandom() {
         return this == RANDOM;
     }
@@ -78,7 +122,7 @@ public enum BackgroundEffect implements StoredValue {
         return this != RANDOM;
     }
 
-    /** The user-facing fixed choices. Static catalog entries are pruned except album-art Dithering. */
+    /** The user-facing fixed choices, ordered by visual family. */
     public static List<BackgroundEffect> fixedValues() {
         List<BackgroundEffect> values = new ArrayList<>();
         for (BackgroundEffect effect : values()) {
@@ -87,16 +131,23 @@ public enum BackgroundEffect implements StoredValue {
         return Collections.unmodifiableList(values);
     }
 
-    /** The selectable Paper shaders, excluding Kawarp and Random. */
+    /** True for the standalone OKLab textured-gradient presets (not backed by Paper catalog). */
+    public boolean isTexturedGradient() {
+        return this == RIBBED_GLASS || this == SILK;
+    }
+
+    /** The selectable Paper shaders, excluding Kawarp, textured gradients, and Random. */
     public static List<BackgroundEffect> paperValues() {
         List<BackgroundEffect> values = new ArrayList<>();
         for (BackgroundEffect effect : values()) {
-            if (effect != KAWARP && effect.isFixed()) values.add(effect);
+            if (effect != KAWARP && !effect.isTexturedGradient() && effect.isFixed()) {
+                values.add(effect);
+            }
         }
         return Collections.unmodifiableList(values);
     }
 
-    /** The picker order: Random first, then the fixed effects in catalog order. */
+    /** The picker order: Random first, then the fixed effects in family order. */
     public static List<BackgroundEffect> pickerValues() {
         List<BackgroundEffect> values = new ArrayList<>();
         values.add(RANDOM);
@@ -113,7 +164,7 @@ public enum BackgroundEffect implements StoredValue {
         return Collections.unmodifiableList(ids);
     }
 
-    /** Canonical ids plus the labels older releases stored. */
+    /** Canonical ids plus the legacy/merged labels older releases stored. */
     public static List<String> allowedLabels() {
         Set<String> labels = new LinkedHashSet<>(stableIds());
         for (BackgroundEffect effect : values()) labels.addAll(effect.legacyLabels);
@@ -147,6 +198,9 @@ public enum BackgroundEffect implements StoredValue {
         String normalized = value.toLowerCase(Locale.ROOT).replace('_', '-');
         for (BackgroundEffect effect : values()) {
             if (effect.stableId.equals(normalized)) return effect;
+            for (String legacy : effect.legacyLabels) {
+                if (legacy.equalsIgnoreCase(normalized)) return effect;
+            }
         }
         return null;
     }

@@ -52,10 +52,12 @@ public final class AndroidAutoRenderingInstrumentation {
         check(failures, "repeat.duet", () -> AutoRepeatTransitionChecks.duetRepeat(host.getTargetContext()));
         check(failures, "duet.finish_before_main", () -> AutoRepeatTransitionChecks.duetFinishBeforeMain(activity));
         check(failures, "duet.independent_slots", () -> AutoRepeatTransitionChecks.duetIndependentSlots(activity));
+        check(failures, "surface.reattach", () -> AutoRowHostChecks.reattach(activity));
+        check(failures, "surface.refit_after_no_fit", () -> AutoRowHostChecks.refitAfterNoFit(activity));
         host.runOnMainSync(() -> activity.finish());
         Bundle result = new Bundle();
-        result.putInt("expectedCases", 35); result.putInt("completedCases", completed);
-        result.putString("stream", failures.isEmpty() ? "PASS: 35 Android Auto rendering cases\n"
+        result.putInt("expectedCases", 37); result.putInt("completedCases", completed);
+        result.putString("stream", failures.isEmpty() ? "PASS: 37 Android Auto rendering cases\n"
                 : "FAIL: " + String.join("\n", failures) + "\n");
         host.finish(failures.isEmpty() ? -1 : 0, result);
     }

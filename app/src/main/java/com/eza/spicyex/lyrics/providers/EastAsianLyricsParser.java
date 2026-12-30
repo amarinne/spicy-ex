@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.Json;
+import com.eza.spicyex.lyrics.LrcTimestamps;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.ProviderTimingPolicy;
@@ -356,28 +357,19 @@ final class EastAsianLyricsParser {
      * word-timed, so this matches by nearest timestamp rather than exact equality.
      */
     private static void applyQqQrcTranslation(LyricsDocument doc, String translatedLrc) {
-        List<long[]> starts = new ArrayList<>();
-        List<String> texts = new ArrayList<>();
-        for (String rawLine : translatedLrc.split("\\r?\\n")) {
-            Matcher matcher = LyricsParser.LRC_TIMESTAMP.matcher(cleanInvisibles(rawLine));
-            if (!matcher.matches()) continue;
-            String text = cleanInvisibles(matcher.group(4));
-            if (isBlank(text)) continue;
-            starts.add(new long[]{lrcTimestampMs(matcher)});
-            texts.add(text);
-        }
-        if (texts.isEmpty()) return;
+        List<LrcTimestamps.Row> rows = LrcTimestamps.rows(translatedLrc);
         for (LyricsLine line : doc.lines) {
-            int bestIndex = -1;
+            LrcTimestamps.Row best = null;
             long bestDiff = 1500;
-            for (int i = 0; i < starts.size(); i++) {
-                long diff = Math.abs(starts.get(i)[0] - line.startMs);
+            for (LrcTimestamps.Row row : rows) {
+                if (isBlank(row.text)) continue;
+                long diff = Math.abs(row.startMs - line.startMs);
                 if (diff < bestDiff) {
                     bestDiff = diff;
-                    bestIndex = i;
+                    best = row;
                 }
             }
-            if (bestIndex >= 0) line.providerTranslatedText = texts.get(bestIndex);
+            if (best != null) line.providerTranslatedText = best.text;
         }
     }
 
@@ -417,7 +409,7 @@ final class EastAsianLyricsParser {
         CreditLineScanner scanner = new CreditLineScanner();
         StringBuilder filtered = new StringBuilder();
         for (String rawLine : synced.split("\\r?\\n")) {
-            Matcher timestamp = LyricsParser.LRC_TIMESTAMP.matcher(cleanInvisibles(rawLine));
+            Matcher timestamp = LrcTimestamps.LINE.matcher(cleanInvisibles(rawLine));
             if (!timestamp.matches()) {
                 filtered.append(rawLine).append('\n');
                 continue;
@@ -453,12 +445,8 @@ final class EastAsianLyricsParser {
 
     private static void applyExactTimestampTranslation(LyricsDocument doc, String translatedLrc) {
         Map<Long, String> byTimestamp = new LinkedHashMap<>();
-        for (String rawLine : translatedLrc.split("\\r?\\n")) {
-            Matcher matcher = LyricsParser.LRC_TIMESTAMP.matcher(cleanInvisibles(rawLine));
-            if (!matcher.matches()) continue;
-            String text = cleanInvisibles(matcher.group(4));
-            if (isBlank(text)) continue;
-            byTimestamp.put(lrcTimestampMs(matcher), text);
+        for (LrcTimestamps.Row row : LrcTimestamps.rows(translatedLrc)) {
+            if (!isBlank(row.text)) byTimestamp.put(row.startMs, row.text);
         }
         if (byTimestamp.isEmpty()) return;
         for (LyricsLine line : doc.lines) {
@@ -467,16 +455,5 @@ final class EastAsianLyricsParser {
                 line.providerTranslatedText = translated;
             }
         }
-    }
-
-    private static long lrcTimestampMs(Matcher matcher) {
-        long minutes = LyricsParser.parseLongSafe(matcher.group(1));
-        long seconds = LyricsParser.parseLongSafe(matcher.group(2));
-        String fraction = matcher.group(3);
-        long millis = 0;
-        if (fraction != null && !fraction.isEmpty()) {
-            millis = LyricsParser.parseLongSafe((fraction + "000").substring(0, 3));
-        }
-        return minutes * 60000 + seconds * 1000 + millis;
     }
 }

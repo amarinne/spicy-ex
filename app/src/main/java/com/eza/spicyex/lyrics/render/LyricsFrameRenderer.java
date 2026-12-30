@@ -28,8 +28,13 @@ public final class LyricsFrameRenderer {
     private final LyricsAnimationApplier.StyleSink styleSink;
     private final float scaledDensity;
     private final float density;
+    private float scaleRightMarginExtraPx;
     private int lastActiveIndex = Integer.MIN_VALUE;
     private boolean lastUserScrollHeld;
+
+    public void setScaleRightMarginExtraPx(float extraPx) {
+        scaleRightMarginExtraPx = Math.max(0f, extraPx);
+    }
 
     public LyricsFrameRenderer(Context context, FrameStyleBatcher styleBatcher) {
         this.styleBatcher = styleBatcher;
@@ -212,6 +217,8 @@ public final class LyricsFrameRenderer {
                 float lineShadowTarget = 0f;
                 float lineShadow = LyricsLineViewState.stepLineShadow(line, lineShadowTarget, deltaSeconds);
                 LyricsLineViewState.applyLineShadow(line, lineShadow);
+            } else {
+                LyricsLineViewState.applyLineShadow(line, 0f);
             }
             float lineGlowTarget = config.glowBlurEnabled ? lineState.glowTarget : 0f;
             if (config.appleDimPassed && lineState.active) lineGlowTarget = Math.max(lineGlowTarget, 0.28f);
@@ -230,7 +237,7 @@ public final class LyricsFrameRenderer {
                         config.appleStyle);
                 LyricsLineViewState.updateMainScalePivot(line);
                 scale = LyricsLineViewState.fitScale(LyricsLineViewState.mainViewOf(line),
-                        line.oppositeAligned, scale, scaleEdgeMarginPx());
+                        line.oppositeAligned, scale, scaleEdgeMarginPx(line.oppositeAligned));
                 LyricsLineViewState.applyMainScale(line, styleBatcher, scale);
                 if (appleLineDocument) {
                     LyricsLineViewState.applyLineLevelGradient(
@@ -267,9 +274,10 @@ public final class LyricsFrameRenderer {
                             heldTarget = maxScale;
                         }
                         flex.stepLineZoom(sungLine, zoomTarget, heldTarget, deltaSeconds,
-                                line.oppositeAligned, scaleEdgeMarginPx());
+                                line.oppositeAligned, scaleEdgeMarginPx(line.oppositeAligned));
                     } else if (flex != null && flex.hasLineZoom()) {
-                        flex.stepLineZoom(-1, 1f, 1f, deltaSeconds, line.oppositeAligned, scaleEdgeMarginPx());
+                        flex.stepLineZoom(-1, 1f, 1f, deltaSeconds, line.oppositeAligned,
+                                scaleEdgeMarginPx(line.oppositeAligned));
                     }
                     if (flex != null) {
                         // Held words swell, the rest of their visual line narrows to make room.
@@ -284,7 +292,7 @@ public final class LyricsFrameRenderer {
                         wordContainer.setPivotY(wordContainer.getHeight() * 0.5f);
                     }
                     scale = LyricsLineViewState.fitScale(wordContainer, line.oppositeAligned, scale,
-                            scaleEdgeMarginPx());
+                            scaleEdgeMarginPx(line.oppositeAligned));
                     styleBatcher.applyScaleIfChanged(wordContainer, scale, scale);
                 }
             }
@@ -622,8 +630,9 @@ public final class LyricsFrameRenderer {
 
     private static final long VISUAL_LINE_STAGGER_MS = 110L;
 
-    /** Space a zoomed line always keeps from the screen edge. */
-    private float scaleEdgeMarginPx() {
-        return 16f * density;
+    /** Space a zoomed line always keeps from the screen edge (plus any physical right inset). */
+    float scaleEdgeMarginPx(boolean oppositeAligned) {
+        float base = 16f * density;
+        return oppositeAligned ? base : base + scaleRightMarginExtraPx;
     }
 }

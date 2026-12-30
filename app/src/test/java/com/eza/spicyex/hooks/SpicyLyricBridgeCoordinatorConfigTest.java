@@ -265,6 +265,58 @@ public class SpicyLyricBridgeCoordinatorConfigTest {
         assertEquals("disabled", Diagnostics.hyperGlowBridgeStatus());
     }
 
+    /** Documents encode off the main thread; content that reverted meanwhile must win. */
+    @Test
+    public void revertingToThePublishedDocumentCancelsTheOvertakenEncode() throws Exception {
+        context.bindServiceShouldSucceed = true;
+        SpicyLyricBridgeCoordinator coordinator = configuredCoordinator(true);
+        LyricsSessionManager.Snapshot now = snapshot("spotify:track:1", 5_000L);
+        coordinator.onSessionChanged(now);
+        coordinator.onDocumentChanged(now, document("original"));
+        awaitLyricsIo();
+        assertEquals(1, context.publishedDocumentMetadata.size());
+
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        for (int i = 0; i < NativeRuntime.LYRICS_IO.getCorePoolSize(); i++) {
+            NativeRuntime.LYRICS_IO.execute(() -> {
+                try { gate.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            });
+        }
+        try {
+            coordinator.onDocumentChanged(now, document("replacement"));
+            coordinator.onDocumentChanged(now, document("original"));
+        } finally { gate.countDown(); }
+        awaitLyricsIo();
+        assertEquals("the consumer already holds the current document", 1,
+                context.publishedDocumentMetadata.size());
+
+        coordinator.onDocumentChanged(now, document("replacement"));
+        awaitLyricsIo();
+        assertEquals("a cancelled document can still publish later", 2,
+                context.publishedDocumentMetadata.size());
+    }
+
+    private static com.eza.spicyex.lyrics.LyricsDocument document(String text) {
+        com.eza.spicyex.lyrics.LyricsDocument document = new com.eza.spicyex.lyrics.LyricsDocument();
+        document.trackId = "1";
+        document.type = "Line";
+        document.durationMs = 240_000L;
+        com.eza.spicyex.lyrics.LyricsLine line = new com.eza.spicyex.lyrics.LyricsLine();
+        line.text = text;
+        line.startMs = 0L;
+        line.endMs = 4_000L;
+        document.lines.add(line);
+        return document;
+    }
+
+    private static void awaitLyricsIo() throws Exception {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (NativeRuntime.LYRICS_IO.getActiveCount() > 0 || !NativeRuntime.LYRICS_IO.getQueue().isEmpty()) {
+            if (System.nanoTime() > deadline) throw new AssertionError("lyrics IO did not settle");
+            Thread.sleep(2L);
+        }
+    }
+
     private static LyricsSessionManager.Snapshot noTrackSnapshot() {
         return new LyricsSessionManager.Snapshot(null, "", 1, "paused", false, 0L,
                 SystemClock.elapsedRealtime(), 1.0);

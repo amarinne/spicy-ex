@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 public final class AndroidAutoPrototype {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final List<WeakReference<AutoLyricsView>> canvases = new ArrayList<>();
+    private static final AutoStateKeys stateKeys = new AutoStateKeys();
     private static final AutoSurfaceReadiness surfaceReadiness = new AutoSurfaceReadiness();
     private static volatile AutoCompositionRecovery weatherBootstrap;
     private static final List<WeakReference<Object>> scopes = new ArrayList<>();
@@ -577,30 +578,38 @@ public final class AndroidAutoPrototype {
             DisplayManager.DisplayListener connection = new DisplayManager.DisplayListener() {
                 private java.util.concurrent.ScheduledFuture<?> polling;
                 private volatile int generation;
+                private final AutoProjectionSession projection = new AutoProjectionSession();
                 private void changed() {
-                    boolean connected = false;
-                    for (Display display : displays.getDisplays())
-                        if (display.getDisplayId() > 0 && display.getState() == Display.STATE_ON) connected = true;
-                    if (connected == (polling != null)) return;
-                    int version = ++generation;
-                    if (connected) {
-                        onConnection();
-                        polling = worker.scheduleWithFixedDelay(() -> poll(version), 0, 100, TimeUnit.MILLISECONDS);
-                    } else {
-                        polling.cancel(false);
-                        polling = null;
-                        worker.execute(() -> {
-                            try { client.callIfConnected("host", new Bundle()); }
-                            catch (android.os.RemoteException ignored) { }
-                            finally { client.close(); }
-                        });
-                        enabled = false; state = null;
-                        cardTakeover.onDisconnect();
-                        observedRailOrientation = AutoCardTakeover.RailOrientation.UNKNOWN;
-                        observedHeroLayout = false;
-                        syncDockPromotion(false);
-                        refresh();
+                    java.util.Set<Integer> present = new java.util.HashSet<>(), on = new java.util.HashSet<>();
+                    for (Display display : displays.getDisplays()) {
+                        if (display.getDisplayId() <= 0) continue;
+                        present.add(display.getDisplayId());
+                        if (display.getState() == Display.STATE_ON) on.add(display.getDisplayId());
                     }
+                    AutoProjectionSession.Change change = projection.update(present, on);
+                    if (change == AutoProjectionSession.Change.NONE) return;
+                    // A first start keeps the rail: its hook may have seen the dock already.
+                    if (change == AutoProjectionSession.Change.ENDED
+                            || change == AutoProjectionSession.Change.REPLACED) forgetCar();
+                    stopPolling();
+                    if (on.isEmpty()) return;
+                    onConnection();
+                    int version = ++generation;
+                    polling = worker.scheduleWithFixedDelay(() -> poll(version), 0, 100, TimeUnit.MILLISECONDS);
+                }
+                private void stopPolling() {
+                    if (polling == null) return;
+                    ++generation;
+                    polling.cancel(false);
+                    polling = null;
+                    worker.execute(() -> {
+                        try { client.callIfConnected("host", new Bundle()); }
+                        catch (android.os.RemoteException ignored) { }
+                        finally { client.close(); }
+                    });
+                    enabled = false; state = null;
+                    syncDockPromotion(false);
+                    refresh();
                 }
                 private void poll(int version) {
                     if (version != generation) return;
@@ -984,7 +993,7 @@ public final class AndroidAutoPrototype {
         Bundle s = state;
         boolean hasSynced = s != null && s.getBoolean("hasSyncedLyrics");
         boolean cardFitAllowed = surfaceReadiness.allows(
-                AutoSurfaceFit.TARGET_PLAYER_CARD, AutoLyricsView.sampleKey(s));
+                AutoSurfaceFit.TARGET_PLAYER_CARD, stateKeys.of(s));
         return cardTakeover.isEffectiveActive(hasSynced, isCardSpotify, wantsLyrics(),
                 weatherVisible(), dockGateLive(), cardBodyInstalled, cardFitAllowed);
     }
@@ -1057,7 +1066,13 @@ public final class AndroidAutoPrototype {
             catch (ReflectiveOperationException error) { XpLog.log("[SpicyAuto] invalidation failed " + error); }
         }
     }
-    /** A new car connection starts a fresh, bounded recovery chance. */
+    /** The car left: the next one may have another dock, and takeover is a per-drive choice. */
+    private static void forgetCar() {
+        cardTakeover.onDisconnect();
+        observedRailOrientation = AutoCardTakeover.RailOrientation.UNKNOWN;
+        observedHeroLayout = false;
+    }
+    /** A car display that lit up, new or returning, starts a fresh, bounded recovery chance. */
     private static void onConnection() {
         connectionGeneration++;
         connectionWeatherEmissions = 0;
@@ -1069,7 +1084,6 @@ public final class AndroidAutoPrototype {
         compactOwnedMode = AutoCompactPlacement.SlotMode.NONE;
         fullOwnedSurface = AutoPrototypePolicy.FullOwnedSurface.NONE;
         fullSurfaceObserved = false;
-        cardTakeover.onDisconnect();
         syncDockPromotion(false);
         lastCardTakeoverActive = false;
         lastDiagnosticsAtMs = 0;
@@ -1095,7 +1109,7 @@ public final class AndroidAutoPrototype {
         main.post(() -> { refresh(); recompose(); });
     }
     private static boolean surfaceReady(String target) {
-        return ready() && surfaceReadiness.allows(target, AutoLyricsView.sampleKey(state));
+        return ready() && surfaceReadiness.allows(target, stateKeys.of(state));
     }
     private static boolean ready() {
         return wantsLyrics() || artworkRelease.retainLyrics(android.os.SystemClock.elapsedRealtime());
@@ -1252,7 +1266,7 @@ public final class AndroidAutoPrototype {
         } else {
             weatherReadySinceMs = 0;
         }
-        boolean weatherReadyChanged = surfaceReadiness.changed("weather", AutoLyricsView.sampleKey(sample), active);
+        boolean weatherReadyChanged = surfaceReadiness.changed("weather", stateKeys.of(sample), active);
         int displaySettings = AutoDisplaySettings.signature(sample);
         boolean transitionChanged = weatherReadyChanged || playerActive != lastPlayerReady
                 || cardTakeoverActive != lastCardTakeoverActive
@@ -1345,7 +1359,7 @@ public final class AndroidAutoPrototype {
         status.putLong("weatherSizeErrors", weatherSizeErrors);
         status.putString("lastWeatherSizeError", lastWeatherSizeError);
         status.putBoolean("weatherReady", surfaceReady("weather"));
-        status.putBoolean("weatherFitRejected", !surfaceReadiness.allows("weather", AutoLyricsView.sampleKey(sample)));
+        status.putBoolean("weatherFitRejected", !surfaceReadiness.allows("weather", stateKeys.of(sample)));
         long weatherSize = surfaceReadiness.measuredSize("weather");
         status.putString("weatherSize", (int) (weatherSize >> 32) + "x" + (int) weatherSize);
         status.putBoolean("mediaResolved", symbols.mediaContentSlot != null);

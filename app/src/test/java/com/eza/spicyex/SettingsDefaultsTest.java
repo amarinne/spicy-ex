@@ -40,4 +40,10 @@ public class SettingsDefaultsTest {
     public void translationTargetDefaultsToEnglish() {
         assertEquals("en", Settings.TRANSLATION_TARGET.defaultValue);
     }
+
+    /** Owner decision (2026-12-29): Now playing theater ships ready-to-use by default. */
+    @Test
+    public void nowPlayingTheaterDefaultsEnabled() {
+        assertEquals(Boolean.TRUE, Settings.NOW_PLAYING_THEATER.defaultValue);
+    }
 }

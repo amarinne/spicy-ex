@@ -322,7 +322,9 @@ public final class LyricsAmbientController {
             background.setAdaptiveSpeed(readAdaptiveSpeed());
             background.setPlaying(playing);
             background.setMotionEnabled(animated);
-            background.setEffect(effect);
+            if (!background.setEffect(effect)) {
+                effect = AmbientShaderEffect.DEFAULT;
+            }
             animatedBackground = background;
         } catch (Throwable t) {
             XpLog.log(TAG + " ambient background unavailable: " + t);

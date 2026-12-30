@@ -551,14 +551,19 @@ public class GlowFlexbox extends FlexboxLayout {
         Shader savedShader = paint.getShader();
         MaskFilter savedMask = paint.getMaskFilter();
         int alpha = Math.round(55f * lineShadowAlpha);
+        float sigma = 16f * paint.getTextSize() / 48f;
+        float dy = paint.getTextSize() * 0.06f;
         paint.setShader(null);
         paint.setColor(Color.argb(alpha, 0, 0, 0));
-        paint.setMaskFilter(blurFilter(16f * paint.getTextSize() / 48f));
+        paint.setMaskFilter(blurFilter(sigma));
         int save = canvas.save();
-        canvas.translate(tv.getTotalPaddingLeft(), tv.getTotalPaddingTop() + paint.getTextSize() * 0.06f);
+        canvas.translate(tv.getTotalPaddingLeft(), tv.getTotalPaddingTop() + dy);
+        FuriganaText.FuriganaSpan.onBeginShadowDraw();
         try {
             layout.draw(canvas);
         } catch (Throwable ignored) {
+        } finally {
+            FuriganaText.FuriganaSpan.onEndShadowDraw();
         }
         canvas.restoreToCount(save);
         paint.setMaskFilter(savedMask);

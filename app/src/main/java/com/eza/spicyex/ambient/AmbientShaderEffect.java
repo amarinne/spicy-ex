@@ -40,7 +40,9 @@ public enum AmbientShaderEffect {
     WARP("warp"),
     METABALLS("metaballs"),
     PULSING_BORDER("pulsing-border"),
-    GRAIN_GRADIENT("grain-gradient");
+    GRAIN_GRADIENT("grain-gradient"),
+    RIBBED_GLASS("ribbed-glass"),
+    SILK("silk");
 
     /** The production default; also the safe effect when a candidate cannot be constructed. */
     public static final AmbientShaderEffect DEFAULT = KAWARP;
@@ -60,7 +62,12 @@ public enum AmbientShaderEffect {
 
     /** Whether this effect is backed by the imported Paper shader catalog. */
     public boolean isPaper() {
-        return this != KAWARP && this != MESH_GRADIENT;
+        return this != KAWARP && this != MESH_GRADIENT && !isTexturedGradient();
+    }
+
+    /** Whether this effect is one of the standalone OKLab textured-gradient shaders. */
+    public boolean isTexturedGradient() {
+        return TexturedGradientShader.isTexturedGradient(this);
     }
 
     /** Kawarp needs the processed texture; Paper image shaders need the cover bitmap. */

@@ -29,6 +29,9 @@ final class SpicyLyricBridgePublisher {
      * this window. Every new publication demand after the window may attempt once more, whatever
      * earlier attempts achieved: a provider success cannot strand the binder retry. Normal clear
      * demands ride the same cadence, at most one per window; the disable clear ignores it.
+     *
+     * <p>A provider that answers carries every state while the bind stays refused: HyperGlow drops
+     * a state after three seconds, so one state per window would leave its lyrics blank.
      */
     private static final long RETRY_BACKOFF_MS = 30_000L;
     private static final ComponentName BRIDGE_COMPONENT = new ComponentName(
@@ -74,6 +77,8 @@ final class SpicyLyricBridgePublisher {
     private int enableGeneration;
     /** Earliest time another attempt may run; open at zero. Set whenever an attempt fails. */
     private long retryAfterMs;
+    /** The provider answered its last call, so states need not wait out a refused bind's window. */
+    private boolean providerAnswering;
     /** When a normal clear last went out over the provider; zero until the first one does. */
     private long lastProviderClearSentMs;
     SpicyLyricBridgePublisher(Context context) {
@@ -87,6 +92,7 @@ final class SpicyLyricBridgePublisher {
         // A deliberate enable is its own epsilon: retry the bind immediately and leave any stale
         // refusal behind — the new lifetime is not bound by an old one's window.
         providerFallback = false;
+        providerAnswering = false;
         retryAfterMs = 0L;
         Diagnostics.setHyperGlowBridgeStatus("connecting");
         Diagnostics.event("hyperglow_bridge", "connection_state",
@@ -219,6 +225,7 @@ final class SpicyLyricBridgePublisher {
         bridge = null;
         binding = false;
         providerFallback = false;
+        providerAnswering = false;
         retryAfterMs = 0L;
         Diagnostics.setHyperGlowBridgeStatus("disabled");
         Diagnostics.event("hyperglow_bridge", "connection_state",
@@ -288,7 +295,7 @@ final class SpicyLyricBridgePublisher {
         if (stateRevision != 0L && retainedState != null) {
             // A recent refusal holds provider attempts off the heartbeat, but the newest state
             // stays retained and rides the next publication demand after the window expires.
-            if (SystemClock.elapsedRealtime() < retryAfterMs) return;
+            if (!providerAnswering && SystemClock.elapsedRealtime() < retryAfterMs) return;
             Bundle payload = new Bundle();
             payload.putBundle("state", new Bundle(retainedState));
             queueProvider("publish", payload);
@@ -309,22 +316,15 @@ final class SpicyLyricBridgePublisher {
     }
 
     /**
-     * Stage one provider payload: a kind replaces its older pending entry in place, so at most
-     * one state and one clear wait, and a queued clear keeps its place ahead of a later state.
+     * Stage one provider payload: a kind drops its older pending entry and queues last, so at
+     * most one state and one clear wait, in the order they were last demanded.
      * Entries keep the enable lifetime that queued them; completions from a past lifetime
      * cannot steer the current one.
      */
     private synchronized void queueProvider(String method, Bundle payload) {
         ProviderEntry entry = new ProviderEntry(method, payload, enableGeneration);
-        boolean replaced = false;
-        for (int i = 0; i < pendingProvider.size(); i++) {
-            if (pendingProvider.get(i).method.equals(method)) {
-                pendingProvider.set(i, entry);
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) pendingProvider.add(entry);
+        pendingProvider.removeIf(pending -> pending.method.equals(method));
+        pendingProvider.add(entry);
         if (providerDrainQueued) return;
         providerDrainQueued = true;
         try {
@@ -355,6 +355,7 @@ final class SpicyLyricBridgePublisher {
             context.getContentResolver().call(BRIDGE_URI, method, null, payload);
             synchronized (this) {
                 if (!enabled || queuedGeneration != enableGeneration) return;
+                providerAnswering = true;
                 Diagnostics.setHyperGlowBridgeStatus("provider_connected");
                 Diagnostics.event("hyperglow_bridge", "publication_result",
                         Diagnostics.context("result", "success", "status", "provider"));
@@ -373,6 +374,7 @@ final class SpicyLyricBridgePublisher {
                 // The answer to a failed provider call is a held attempt, not an immediate
                 // rebind: the old path re-armed the bind/provider cycle from every heartbeat.
                 providerFallback = true;
+                providerAnswering = false;
                 retryAfterMs = SystemClock.elapsedRealtime() + RETRY_BACKOFF_MS;
             }
         }

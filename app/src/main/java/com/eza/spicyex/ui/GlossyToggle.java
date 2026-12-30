@@ -85,7 +85,11 @@ public final class GlossyToggle extends View {
 
     @Override
     protected void onDetachedFromWindow() {
-        if (animator != null) animator.cancel();
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        state.finishAnimation();
         super.onDetachedFromWindow();
     }
 
@@ -116,6 +120,11 @@ public final class GlossyToggle extends View {
             animating = false;
             progress = value ? 1f : 0f;
             return true;
+        }
+
+        void finishAnimation() {
+            animating = false;
+            progress = checked ? 1f : 0f;
         }
     }
 

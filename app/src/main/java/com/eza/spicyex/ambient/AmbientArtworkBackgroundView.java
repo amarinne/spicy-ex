@@ -133,6 +133,7 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
     /** Content-free record of the last candidate the platform refused; empty after a success. */
     private String rejectedEffect = "";
     private int lowWidth = 1, lowHeight = 1;
+    private int outgoingWidth = 1, outgoingHeight = 1;
     private final Choreographer.FrameCallback frame = this::tick;
     /**
      * The AGSL noise shader's cost is per output pixel, so it's rendered into a much smaller
@@ -141,6 +142,8 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
      * whole lyrics session is a real sustained-heat source on older/weaker GPUs.
      */
     private static final float DEFAULT_RENDER_SCALE = 0.34f;
+    /** Shorter crossfade when switching presets in the picker so selection feedback feels immediate. */
+    private static final long EFFECT_SWITCH_CROSSFADE_MS = 250L;
     /** User-configurable via {@link #setRenderScale}, backing the Background panel's Quality
      *  slider - lower trades softness for less sustained GPU/heat load, higher for crisper noise. */
     private float renderScale = DEFAULT_RENDER_SCALE;
@@ -258,6 +261,9 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
     static String shaderSource(AmbientShaderEffect selection) {
         if (selection == AmbientShaderEffect.MESH_GRADIENT) return MeshGradientShader.SOURCE;
         if (selection == null || selection == AmbientShaderEffect.KAWARP) return AGSL;
+        if (TexturedGradientShader.isTexturedGradient(selection)) {
+            return TexturedGradientShader.source(selection);
+        }
         String source = paperSpec(selection).source;
         if (selection == AmbientShaderEffect.PULSING_BORDER) {
             // The upstream helper sizes a centered showcase object. Ambient lyrics need the
@@ -270,9 +276,13 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         } else if (selection == AmbientShaderEffect.GOD_RAYS) {
             // The upstream light source floats inside a centered tile. Behind lyrics the rays fall
             // from the middle of the top screen edge, measured in short-side units on any aspect.
+            // Also guard pow(negative, 4.0) when u_density < 0.5, which yields NaN in SkSL/GLSL
+            // and blanks every ray (0.0 * NaN = NaN).
             source = source.replace("vec2 shapeUv = ps_objectUV(fragCoord);",
                     "vec2 shapeUv = vec2(fragCoord.x - 0.5 * u_resolution.x, -fragCoord.y)"
-                            + " / max(min(u_resolution.x, u_resolution.y), 1.0);");
+                            + " / max(min(u_resolution.x, u_resolution.y), 1.0);")
+                    .replace("pow(4.5 * (u_density - 0.5), 4.0)",
+                            "pow(max(0.0, 4.5 * (u_density - 0.5)), 4.0)");
         } else if (selection == AmbientShaderEffect.DOT_ORBIT) {
             // Upstream dots end in a one-pixel edge; behind lyrics they fade out from the center.
             source = source.replace("float edgeWidth = ps_pixelDerivative(1.0);",
@@ -286,8 +296,25 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
     }
 
     private static boolean isPaper(AmbientShaderEffect candidate) {
-        return candidate != null && candidate != AmbientShaderEffect.KAWARP
-                && candidate != AmbientShaderEffect.MESH_GRADIENT;
+        return candidate != null && candidate.isPaper();
+    }
+
+    /** True for shaders driven directly by {@link #meshTransition} (u_colors/u_phase/u_motion). */
+    private static boolean usesMeshTransition(AmbientShaderEffect candidate) {
+        return candidate == AmbientShaderEffect.MESH_GRADIENT
+                || TexturedGradientShader.isTexturedGradient(candidate);
+    }
+
+    private int surfaceWidthFor(AmbientShaderEffect candidate) {
+        int w = getWidth();
+        if (w <= 0) return lowWidth;
+        return Math.max(1, Math.round(w * renderScale));
+    }
+
+    private int surfaceHeightFor(AmbientShaderEffect candidate) {
+        int h = getHeight();
+        if (h <= 0) return lowHeight;
+        return Math.max(1, Math.round(h * renderScale));
     }
 
     private static PaperShaderCatalog.Spec paperSpec(AmbientShaderEffect candidate) {
@@ -298,14 +325,23 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
 
     private RuntimeShader buildShader(AmbientShaderEffect candidate) {
         RuntimeShader next = new RuntimeShader(shaderSource(candidate));
+        int targetW = surfaceWidthFor(candidate);
+        int targetH = surfaceHeightFor(candidate);
         if (isPaper(candidate)) {
             PaperShaderCatalog.Spec spec = paperSpec(candidate);
             PaperShaderBinding.applyDefaultsAndPalette(next, spec, paletteColors);
-            applyPaperGlobals(next, spec, lowWidth, lowHeight, livePixelRatio());
+            applyPaperGlobals(next, spec, targetW, targetH, livePixelRatio());
             applyPaperGrade(next, forceDark, baseBrightness);
             bindPaperInputs(next, spec);
+        } else if (TexturedGradientShader.isTexturedGradient(candidate)) {
+            next.setFloatUniform("resolution", targetW, targetH);
+            next.setFloatUniform("time", (float) elapsedSeconds);
+            applyNativeGrade(next, forceDark, baseBrightness);
+            applyMeshPalette(next);
+            next.setFloatUniform("u_phase", meshTransition.phase());
+            next.setFloatUniform("u_motion", effectiveMotionSpeed());
         } else {
-            next.setFloatUniform("resolution", lowWidth, lowHeight);
+            next.setFloatUniform("resolution", targetW, targetH);
             next.setFloatUniform("time", (float) elapsedSeconds);
             applyNativeGrade(next, forceDark, baseBrightness);
             if (candidate == AmbientShaderEffect.MESH_GRADIENT) {
@@ -381,11 +417,16 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
             replacement = buildShader(next);
         } catch (Throwable t) {
             rejectedEffect = next.argument();
-            XpLog.log(TAG + " ambient effect rejected effect=" + next.argument());
+            String detail = t.getMessage();
+            String safeDetail = detail == null ? "" : detail.replace('\n', ' ').trim();
+            if (safeDetail.length() > 160) safeDetail = safeDetail.substring(0, 160);
+            XpLog.log(TAG + " ambient effect rejected effect=" + next.argument()
+                    + " error=" + t.getClass().getSimpleName()
+                    + (safeDetail.isEmpty() ? "" : " detail=" + safeDetail));
             return false;
         }
         if (crossfadeState.shouldCaptureOutgoing(crossfade.active(), shaderSharedWithOutgoing())) {
-            captureOutgoingForCrossfade();
+            captureOutgoingForCrossfade(EFFECT_SWITCH_CROSSFADE_MS);
         }
         PaperShaderCatalog.Spec nextSpec = isPaper(next) ? paperSpec(next) : null;
         synchronized (stateLock) {
@@ -395,6 +436,14 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         rejectedEffect = "";
         shader = replacement;
         paint.setShader(shader);
+        if (getWidth() > 0 && getHeight() > 0) {
+            lowWidth = surfaceWidthFor(next);
+            lowHeight = surfaceHeightFor(next);
+            if (offscreenNode != null) {
+                applyLayerBlur(offscreenNode, next);
+                offscreenNode.setPosition(0, 0, lowWidth, lowHeight);
+            }
+        }
         schedule();
         invalidate();
         return true;
@@ -497,7 +546,7 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         synchronized (stateLock) {
             adaptiveSpeed = value;
         }
-        if (effect == AmbientShaderEffect.MESH_GRADIENT && shader != null) {
+        if (usesMeshTransition(effect) && shader != null) {
             shader.setFloatUniform("u_motion", effectiveMotionSpeed());
             invalidate();
         }
@@ -522,7 +571,8 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         boolean accepted = meshTransition.begin(generation, System.nanoTime(), phase, speed,
                 packed, colors.length);
         if (accepted) {
-            if (isPaper(effect) && paletteChanged && renderable()
+            if (isPaper(effect)
+                    && paletteChanged && renderable()
                     && crossfadeState.shouldCaptureOutgoing(crossfade.active(), shaderSharedWithOutgoing())) {
                 captureOutgoingForCrossfade();
             }
@@ -534,12 +584,13 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
             updateFallback();
             invalidate();
         }
-        if (accepted && effect == AmbientShaderEffect.MESH_GRADIENT) {
+        if (accepted && usesMeshTransition(effect)) {
             if (motionRunning()) meshTransition.advance(System.nanoTime());
             else meshTransition.finish();
             applyMeshPalette(shader);
             shader.setFloatUniform("u_phase", meshTransition.phase());
             shader.setFloatUniform("u_motion", effectiveMotionSpeed());
+            schedule();
         }
         if (accepted && isPaper(effect)) {
             if (paletteChanged
@@ -647,7 +698,7 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         synchronized (stateLock) {
             AmbientShaderEffect currentEffect = effect;
             Bitmap source = isPaper(currentEffect) ? originalTexture : texture;
-            MeshGradientTransition.Sample sample = currentEffect == AmbientShaderEffect.MESH_GRADIENT
+            MeshGradientTransition.Sample sample = usesMeshTransition(currentEffect)
                     ? meshTransition.sample(nowNanos)
                     : null;
             return new SnapshotState(
@@ -691,6 +742,16 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
                     PaperShaderBinding.bindNoise(copy, ensureNoise());
                 }
                 if (snap.isPaperImage()) PaperShaderBinding.bindArtwork(copy, snap.source);
+            } else if (TexturedGradientShader.isTexturedGradient(snap.effect)) {
+                MeshGradientTransition.Sample sample = snap.meshSample;
+                copy.setFloatUniform("u_colors", sample.colors);
+                copy.setFloatUniform("u_colorsCount", sample.count);
+                copy.setFloatUniform("u_phase", sample.phase);
+                copy.setFloatUniform("u_motion", effectiveMotionSpeed(snap.adaptiveSpeed, sample.speed));
+                copy.setFloatUniform("resolution", width, height);
+                copy.setFloatUniform("time", (float) snap.elapsedSeconds);
+                copy.setFloatUniform("dark", 0f);
+                copy.setFloatUniform("brightness", snap.baseBrightness);
             } else if (snap.effect == AmbientShaderEffect.MESH_GRADIENT) {
                 MeshGradientTransition.Sample sample = snap.meshSample;
                 copy.setFloatUniform("u_colors", sample.colors);
@@ -719,7 +780,12 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
             p.setShader(copy);
             RenderNode node = new RenderNode("ambientSnapshot");
             node.setPosition(0, 0, width, height);
-            node.setRenderEffect(RenderEffect.createBlurEffect(9f, 9f, Shader.TileMode.CLAMP));
+            if (TexturedGradientShader.usesFrostedBlur(snap.effect)) {
+                float frost = Math.max(6f, 14f * Math.min(width, height) / 1080f);
+                node.setRenderEffect(RenderEffect.createBlurEffect(frost, frost, Shader.TileMode.CLAMP));
+            } else {
+                node.setRenderEffect(RenderEffect.createBlurEffect(9f, 9f, Shader.TileMode.CLAMP));
+            }
             RecordingCanvas canvas = node.beginRecording();
             canvas.drawRect(0, 0, width, height, p);
             node.endRecording();
@@ -781,19 +847,25 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
     }
 
     private void captureOutgoingForCrossfade() {
+        captureOutgoingForCrossfade(MeshGradientTransition.DURATION_MS);
+    }
+
+    private void captureOutgoingForCrossfade(long baseDurationMs) {
         if (!com.eza.spicyex.ui.Motion.animationsEnabled() || thermalThrottled || !renderable()
                 || shader == null || offscreenNode == null || lowWidth <= 0 || lowHeight <= 0
                 || !isAttachedToWindow() || getWindowVisibility() != VISIBLE || !isShown()) {
             return;
         }
-        long durMs = com.eza.spicyex.ui.Motion.dur((int) MeshGradientTransition.DURATION_MS);
+        long durMs = com.eza.spicyex.ui.Motion.dur((int) baseDurationMs);
         if (durMs <= 0L) return;
         if (outgoingNode == null) {
             outgoingNode = new RenderNode("ambientOutgoing");
             outgoingNode.setUseCompositingLayer(true, null);
-            applyLayerBlur(outgoingNode);
         }
-        outgoingNode.setPosition(0, 0, lowWidth, lowHeight);
+        applyLayerBlur(outgoingNode, effect);
+        outgoingWidth = lowWidth;
+        outgoingHeight = lowHeight;
+        outgoingNode.setPosition(0, 0, outgoingWidth, outgoingHeight);
         outgoingShader = shader;
         outgoingTexture = isPaper(effect) ? originalTexture : texture;
         if (outgoingPaint == null) outgoingPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -816,12 +888,12 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         if (outgoingNode != null) outgoingNode.discardDisplayList();
     }
 
-    private void applyLayerBlur(RenderNode node) {
-        if (node != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            float radius = Math.max(1.5f, 3.2f * renderScale / DEFAULT_RENDER_SCALE);
-            node.setRenderEffect(RenderEffect.createBlurEffect(
-                    radius, radius, Shader.TileMode.CLAMP));
-        }
+    private void applyLayerBlur(RenderNode node, AmbientShaderEffect candidate) {
+        if (node == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        float baseRadius = TexturedGradientShader.usesFrostedBlur(candidate) ? 4.4f : 3.2f;
+        float radius = Math.max(1.5f, baseRadius * renderScale / DEFAULT_RENDER_SCALE);
+        node.setRenderEffect(RenderEffect.createBlurEffect(
+                radius, radius, Shader.TileMode.CLAMP));
     }
 
     private boolean motionRunning() {
@@ -846,7 +918,7 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
                 clearCrossfade();
                 invalidate();
             }
-            if (meshTransition.finish() && effect == AmbientShaderEffect.MESH_GRADIENT) {
+            if (meshTransition.finish() && usesMeshTransition(effect)) {
                 applyMeshPalette(shader);
                 shader.setFloatUniform("u_phase", meshTransition.phase());
                 shader.setFloatUniform("u_motion", effectiveMotionSpeed());
@@ -868,8 +940,8 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         if (motionRunning()) {
             if (lastFrame != 0) {
                 double dt = Math.min(0.1, (now - lastFrame) / 1e9);
-                // Mesh Gradient multiplies time by u_motion in AGSL; scale clock delta for all other presets.
-                double rate = effect == AmbientShaderEffect.MESH_GRADIENT ? 1.0 : effectiveMotionSpeed();
+                // Mesh-transition shaders multiply time by u_motion in AGSL; scale clock delta for all other presets.
+                double rate = usesMeshTransition(effect) ? 1.0 : effectiveMotionSpeed();
                 synchronized (stateLock) {
                     elapsedSeconds += dt * rate;
                 }
@@ -967,11 +1039,13 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
         // dither stair-step and shimmer once magnified (the background "crawled"), while the
         // blurred lyric rows over it are smooth; a small blur at layer scale gives both the same
         // soft texture. Cheap: it runs on the small layer, and only when the layer is redrawn.
-        applyLayerBlur(offscreenNode);
+        applyLayerBlur(offscreenNode, effect);
         offscreenNode.setPosition(0, 0, lowW, lowH);
         clearCrossfade();
         if (outgoingNode != null) {
-            applyLayerBlur(outgoingNode);
+            applyLayerBlur(outgoingNode, effect);
+            outgoingWidth = lowW;
+            outgoingHeight = lowH;
             outgoingNode.setPosition(0, 0, lowW, lowH);
         }
         updateFallback();
@@ -983,7 +1057,7 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
     protected void onDraw(Canvas canvas) {
         long nowNanos = System.nanoTime();
         boolean transitionChanged = meshTransition.advance(nowNanos);
-        if (effect == AmbientShaderEffect.MESH_GRADIENT) {
+        if (usesMeshTransition(effect)) {
             shader.setFloatUniform("u_phase", meshTransition.phase());
             shader.setFloatUniform("u_motion", effectiveMotionSpeed());
             if (transitionChanged) applyMeshPalette(shader);
@@ -1002,17 +1076,21 @@ public final class AmbientArtworkBackgroundView extends View implements AmbientB
                 canvas.save();
                 canvas.scale(getWidth() / (float) lowW, getHeight() / (float) lowH);
                 canvas.drawRenderNode(offscreenNode);
+                canvas.restore();
                 if (crossfade.active() && outgoingNode != null && outgoingNode.hasDisplayList()) {
                     float outAlpha = crossfade.outgoingAlpha(nowNanos);
                     if (outAlpha > 0.001f) {
                         outgoingNode.setAlpha(outAlpha);
+                        canvas.save();
+                        canvas.scale(getWidth() / (float) Math.max(1, outgoingWidth),
+                                getHeight() / (float) Math.max(1, outgoingHeight));
                         canvas.drawRenderNode(outgoingNode);
+                        canvas.restore();
                         crossfadeState.onCrossfadeFrameDrawn();
                     } else {
                         clearCrossfade();
                     }
                 }
-                canvas.restore();
                 return;
             }
         }

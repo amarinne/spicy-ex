@@ -437,6 +437,8 @@ public final class SpicyRomanizer {
         int len = source.length();
         java.util.ArrayList<String> pieces = new java.util.ArrayList<>(len);
         StringBuilder display = new StringBuilder(len * 3);
+        int prevCoda = 0;
+        int carriedLiaisonCoda = 0;
         for (int i = 0; i < len; ) {
             char c = source.charAt(i);
             if (c >= 0xAC00 && c <= 0xD7A3) {
@@ -444,33 +446,40 @@ public final class SpicyRomanizer {
                 int onset = s / 588;
                 int vowel = (s % 588) / 28;
                 int coda = s % 28;
+                String onStr;
+                if (carriedLiaisonCoda != 0 && onset == 11) {
+                    onStr = HANGUL_FINAL_LIAISON[carriedLiaisonCoda];
+                } else if (onset == 5 && prevCoda == 8) {
+                    onStr = "l";
+                } else {
+                    onStr = SpicyKoreanG2P.ONSET[onset];
+                }
+                carriedLiaisonCoda = 0;
+
+                boolean liaisesNext = false;
                 if (coda != 0 && i + 1 < len) {
                     char nc = source.charAt(i + 1);
-                    if (nc >= 0xAC00 && nc <= 0xD7A3) {
-                        int ns = nc - 0xAC00;
-                        if (ns / 588 == 11) {
-                            int nVowel = (ns % 588) / 28;
-                            int nCoda = ns % 28;
-                            String p1 = SpicyKoreanG2P.ONSET[onset] + SpicyKoreanG2P.VOWEL[vowel];
-                            String p2 = HANGUL_FINAL_LIAISON[coda] + SpicyKoreanG2P.VOWEL[nVowel] + HANGUL_FINAL[nCoda];
-                            pieces.add(p1);
-                            pieces.add(p2);
-                            display.append(p1).append(p2);
-                            i += 2;
-                            continue;
-                        }
+                    if (nc >= 0xAC00 && nc <= 0xD7A3 && (nc - 0xAC00) / 588 == 11) {
+                        liaisesNext = true;
                     }
                 }
-                String onStr = SpicyKoreanG2P.ONSET[onset];
                 String vwStr = SpicyKoreanG2P.VOWEL[vowel];
-                String cdStr = HANGUL_FINAL[coda];
+                String cdStr = liaisesNext ? "" : HANGUL_FINAL[coda];
                 String p = (onStr.isEmpty() && cdStr.isEmpty()) ? vwStr : onStr + vwStr + cdStr;
                 pieces.add(p);
                 display.append(p);
+                if (liaisesNext) {
+                    carriedLiaisonCoda = coda;
+                    prevCoda = 0;
+                } else {
+                    prevCoda = coda;
+                }
                 i++;
             } else if (c < 128) {
                 pieces.add(ASCII_STRINGS[c]);
                 display.append(c);
+                prevCoda = 0;
+                carriedLiaisonCoda = 0;
                 i++;
             } else {
                 int cp = source.codePointAt(i);
@@ -478,6 +487,8 @@ public final class SpicyRomanizer {
                 String s = source.substring(i, i + cc);
                 pieces.add(s);
                 display.append(s);
+                prevCoda = 0;
+                carriedLiaisonCoda = 0;
                 i += cc;
             }
         }
@@ -486,45 +497,7 @@ public final class SpicyRomanizer {
 
     private static List<String> romanizeKoreanCommonRrPieces(String text) {
         if (text == null || text.isEmpty()) return new java.util.ArrayList<>(0);
-        int len = text.length();
-        java.util.ArrayList<String> out = new java.util.ArrayList<>(len);
-        for (int i = 0; i < len; ) {
-            char c = text.charAt(i);
-            if (c >= 0xAC00 && c <= 0xD7A3) {
-                int s = c - 0xAC00;
-                int onset = s / 588;
-                int vowel = (s % 588) / 28;
-                int coda = s % 28;
-                if (coda != 0 && i + 1 < len) {
-                    char nc = text.charAt(i + 1);
-                    if (nc >= 0xAC00 && nc <= 0xD7A3) {
-                        int ns = nc - 0xAC00;
-                        if (ns / 588 == 11) {
-                            int nVowel = (ns % 588) / 28;
-                            int nCoda = ns % 28;
-                            out.add(SpicyKoreanG2P.ONSET[onset] + SpicyKoreanG2P.VOWEL[vowel]);
-                            out.add(HANGUL_FINAL_LIAISON[coda] + SpicyKoreanG2P.VOWEL[nVowel] + HANGUL_FINAL[nCoda]);
-                            i += 2;
-                            continue;
-                        }
-                    }
-                }
-                String onStr = SpicyKoreanG2P.ONSET[onset];
-                String vwStr = SpicyKoreanG2P.VOWEL[vowel];
-                String cdStr = HANGUL_FINAL[coda];
-                out.add((onStr.isEmpty() && cdStr.isEmpty()) ? vwStr : onStr + vwStr + cdStr);
-                i++;
-            } else if (c < 128) {
-                out.add(ASCII_STRINGS[c]);
-                i++;
-            } else {
-                int cp = text.codePointAt(i);
-                int cc = Character.charCount(cp);
-                out.add(text.substring(i, i + cc));
-                i += cc;
-            }
-        }
-        return out;
+        return romanizeKoreanCommonRrResult(text).syllablePieces;
     }
 
     private static List<String> romanizeKoreanSpellingPieces(String text, boolean vn) {

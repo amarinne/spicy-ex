@@ -60,7 +60,7 @@ public class AmbientShaderEffectTest {
                 assertEquals(spec.id, spec.id, effect.argument());
             }
         }
-        assertEquals(PaperShaderCatalog.all().size() + 1, AmbientShaderEffect.values().length);
+        assertEquals(PaperShaderCatalog.all().size() + 1 + 2, AmbientShaderEffect.values().length);
     }
 
     @Test
@@ -70,6 +70,12 @@ public class AmbientShaderEffectTest {
             if (effect == AmbientShaderEffect.MESH_GRADIENT) {
                 assertFalse(effect.isPaper());
                 assertNotNull(PaperShaderCatalog.get("mesh-gradient"));
+                continue;
+            }
+            if (effect.isTexturedGradient()) {
+                assertFalse(effect.isPaper());
+                assertFalse(effect.requiresArtworkTexture());
+                assertNotNull(TexturedGradientShader.source(effect));
                 continue;
             }
             assertTrue(effect.isPaper());

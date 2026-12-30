@@ -36,6 +36,8 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
     private LyricsDocument document;
     private long sequence;
     private long documentRevision;
+    /** Revision of the newest document being encoded off the main thread; zero when none is. */
+    private long encodingRevision;
     /** What the bridge last handed the consumer; a republication matching it is skipped. */
     private String publishedFingerprint = "";
     private long lastPublishAtMs;
@@ -179,6 +181,9 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         // a viewer would see.
         String fingerprint = SpicyLyricBridgeDocumentSerializer.publicationFingerprint(source);
         if (fingerprint.equals(publishedFingerprint)) {
+            // The consumer already holds this content; an encode still in flight carries content
+            // that has since been reverted and must not land after it.
+            if (encodingRevision == documentRevision) documentRevision++;
             LyricPipelineMetrics.increment(LyricPipelineMetrics.Counter.LAYER_LOCAL_UPDATE);
             documentSkipped("unchanged_fingerprint");
             return;
@@ -192,6 +197,7 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
         int generation = snapshot.generation;
         String trackUri = snapshot.trackUri;
         long revision = ++documentRevision;
+        encodingRevision = revision;
         NativeRuntime.LYRICS_IO.execute(() -> {
             try {
                 LyricTimeline.applySyncedRows(workerSnapshot);
@@ -204,6 +210,7 @@ final class SpicyLyricBridgeCoordinator implements LyricsSessionManager.Listener
                 metadata.putString("trackUri", trackUri);
                 metadata.putInt("compressedBytes", encoded.length);
                 handler.post(() -> {
+                    if (encodingRevision == revision) encodingRevision = 0L;
                     if (!shouldPublishSerializedDocument(
                             enabled,
                             lastSnapshot == null ? null : lastSnapshot.generation,

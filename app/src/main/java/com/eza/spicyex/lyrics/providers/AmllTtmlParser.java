@@ -193,7 +193,7 @@ public final class AmllTtmlParser {
                 if ("x-roman".equals(role)) {
                     continue;
                 }
-                String word = span.getTextContent();
+                String word = sungText(span);
                 String cleanedRaw = CodePointRanges.cleanInvisiblesPreserveEdges(word);
                 if (span.hasAttribute("begin") && !isBlank(cleanedRaw)) {
                     SyllableSegment seg = new SyllableSegment();
@@ -227,6 +227,20 @@ public final class AmllTtmlParser {
         line.providerTranslatedText = cleanInvisibles(translation.toString()).trim();
         line.providerTranslationLanguage = translationLang == null ? "" : translationLang;
         return line;
+    }
+
+    /** A backing-vocal span nests its own translation and romanization; neither is sung text. */
+    private static String sungText(Element span) {
+        StringBuilder out = new StringBuilder();
+        for (Node child = span.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element) {
+                String role = ((Element) child).getAttribute("ttm:role");
+                if (!"x-translation".equals(role) && !"x-roman".equals(role)) out.append(sungText((Element) child));
+            } else if (child.getNodeType() == Node.TEXT_NODE || child.getNodeType() == Node.CDATA_SECTION_NODE) {
+                out.append(child.getNodeValue());
+            }
+        }
+        return out.toString();
     }
 
     /** TTML clock values ({@code mm:ss.mmm}, {@code ss.mmm}, {@code 12.5s}); fallback on garbage. */

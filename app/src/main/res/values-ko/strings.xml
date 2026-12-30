@@ -61,7 +61,8 @@
     <string name="settings_cache_details_lyrics">가사 데이터</string>
     <string name="settings_cache_details_ai">AI 데이터</string>
     <string name="settings_cache_details_close">닫기</string>
-    <string name="settings_label_lyrics_live_card_tap_mode">카드를 탭해 가사 열기</string>
+    <string name="settings_label_lyrics_now_playing_theater">재생 화면 시어터</string>
+    <string name="settings_label_lyrics_live_card_tap_mode">가사를 탭해 보기 전환</string>
     <string name="settings_label_lyrics_live_card_tap_target">탭했을 때 열 화면</string>
     <string name="settings_label_lyrics_live_card_weight">가사 굵기</string>
     <string name="settings_label_lyrics_live_card_text_size">글자 크기</string>
@@ -484,6 +485,13 @@
     <string name="settings_label_lyric_background_random_effects">무작위에 포함할 효과</string>
     <string name="settings_label_lyric_background_adaptive_speed">적응형 속도</string>
     <string name="settings_option_random">무작위</string>
+    <string name="settings_option_ribbed_glass">리브 글래스</string>
+    <string name="settings_option_silk">실크</string>
+    <string name="settings_layout_editor_background_family_artwork">아트워크</string>
+    <string name="settings_layout_editor_background_family_fluid">플루이드</string>
+    <string name="settings_layout_editor_background_family_material">재질</string>
+    <string name="settings_layout_editor_background_family_geometry">기하학</string>
+    <string name="settings_layout_editor_background_family_minimal">미니멀</string>
     <string name="settings_layout_editor_background_effect_title">배경 효과</string>
     <string name="settings_layout_editor_background_effect_change">변경</string>
     <string name="settings_layout_editor_background_effect_change_description">배경 효과 선택</string>

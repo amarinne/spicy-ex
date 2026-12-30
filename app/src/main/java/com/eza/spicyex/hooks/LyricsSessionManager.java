@@ -65,6 +65,20 @@ final class LyricsSessionManager {
     private static final long PREFETCH_POLL_MS = 1000L;
     static final long RETRY_MS = 5000L;
 
+    /**
+     * Settings baked into readings when a document is processed, not applied when it is drawn:
+     * everything {@link LyricsDocumentProcessor#currentSoundConfigId} reads, plus the main switch.
+     */
+    static final java.util.Set<String> SOUND_SETTING_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
+            Settings.TRANSLITERATION_ENABLED.key, Settings.KOREAN_ROMANIZATION.key,
+            Settings.CHINESE_MODE.key, Settings.CHINESE_TONES.key,
+            Settings.CYRILLIC_MODE.key, Settings.CYRILLIC_KEEP_SIGNS.key,
+            Settings.LAST_KOREAN_CYCLE_MODE.key, Settings.LAST_CHINESE_CYCLE_MODE.key,
+            Settings.LAST_CYRILLIC_CYCLE_MODE.key,
+            Settings.SOURCE_LANGUAGE_MODE.key, Settings.SOURCE_LANGUAGE.key));
+    /** Lets quick mode cycling settle, and lets an open lyrics screen refresh the session first. */
+    private static final long SOUND_SETTINGS_SETTLE_MS = 600L;
+
     interface Listener {
         void onSessionChanged(Snapshot snapshot);
         /** A null document withdraws the rendered base for this same track and generation. */
@@ -137,12 +151,17 @@ final class LyricsSessionManager {
     private boolean preparingUpcoming;
     private String preparedInputs = "";
     private final EnumSet<LayerKind> joinedUpcomingLayers = EnumSet.noneOf(LayerKind.class);
-    private final SharedPreferences.OnSharedPreferenceChangeListener prefetchSettingListener =
+    private final SharedPreferences.OnSharedPreferenceChangeListener settingListener =
             (store, key) -> {
                 if (key == null || Settings.PREFETCH_NEXT_SONG.key.equals(key)) {
                     updatePrefetchDemand();
                 }
+                if (key == null || SOUND_SETTING_KEYS.contains(key)) scheduleSoundSettingsCheck();
             };
+
+    private final Runnable soundSettingsCheck = this::refreshSoundForSettings;
+    /** Reading settings the current track's newest Sound output was requested with. */
+    private String soundInputs = "";
 
     private SpotifyTrack track;
     private String loadingUri = "";
@@ -194,10 +213,12 @@ final class LyricsSessionManager {
     /**
      * True while the initial lane start is waiting on detection.
      *
-     * <p>A settings refresh that arrives before detection lands starts the lanes itself; the
-     * detection completion must then only attach its rows, not start a second run.
+     * <p>A refresh that arrives before detection lands starts its own layer. The completion then
+     * attaches its rows and starts only the layers in neither state, never a second run.
      */
     private boolean awaitingDetection;
+    /** Layers a user action already started while detection ran; its completion starts the rest. */
+    private final EnumSet<LayerKind> startedBeforeDetection = EnumSet.noneOf(LayerKind.class);
 
     LyricsSessionManager(NativeSpicyLyricsHook hook, LyricsFetchCoordinator fetchCoordinator, Context context) {
         this(hook, fetchCoordinator, context, null);
@@ -244,7 +265,7 @@ final class LyricsSessionManager {
         if (started) return;
         started = true;
         context.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE)
-                .registerOnSharedPreferenceChangeListener(prefetchSettingListener);
+                .registerOnSharedPreferenceChangeListener(settingListener);
         updatePrefetchDemand();
         com.eza.spicyex.lyrics.catalog.SpicyOrgAccessState.addListener(() -> handler.post(() -> {
             if (orgAccessBlocked(document)) {
@@ -487,6 +508,7 @@ final class LyricsSessionManager {
                     if (pending.status == LayerStatus.PROCESSING) joinedUpcomingLayers.add(layer);
                 }
             }
+            if (reused.contains(LayerKind.SOUND)) soundInputs = currentSoundInputs(document);
             if (!reused.isEmpty()) {
                 // A lane we did not join still needs its original work flags for startup.
                 boolean soundPending = document.romanizationPending;
@@ -610,6 +632,7 @@ final class LyricsSessionManager {
         canonicalLoadingUri = "";
         detectionArtifact = null;
         awaitingDetection = false;
+        startedBeforeDetection.clear();
         cancelRequests();
         // Abort the previous track's derived work rather than just ignoring its callbacks.
         secondaryProcessing.cancelActive();
@@ -1591,6 +1614,7 @@ final class LyricsSessionManager {
         displayedCandidateId = "";
         detectionArtifact = null;
         awaitingDetection = false;
+        startedBeforeDetection.clear();
         secondaryProcessing.cancelActive();
         detectionSession.cancelActive();
         status = acquisitionPlanned ? "loading" : "no_lyrics";
@@ -1662,8 +1686,7 @@ final class LyricsSessionManager {
      */
     void refreshLayer(com.eza.spicyex.lyrics.session.LayerKind layer) {
         if (track == null || document == null || policy.trackUri().isEmpty()) return;
-        // A user-initiated refresh must not wait on detection; the completion only attaches rows.
-        awaitingDetection = false;
+        markStartedBeforeDetection(layer);
         retireUpcomingLayer(layer);
         if (layer == com.eza.spicyex.lyrics.session.LayerKind.MEANING) {
             LyricsDocumentProcessor.resetMeaningLayer(context, document);
@@ -1678,6 +1701,36 @@ final class LyricsSessionManager {
         // a layer with no work still completes, so turning a layer off still reaches every surface.
         startSharedProcessing(track, document, policy.generation(),
                 java.util.Collections.emptySet(), java.util.EnumSet.of(layer));
+    }
+
+    /** A user-initiated layer must not wait on detection, and must not cost the other layer its run. */
+    private void markStartedBeforeDetection(LayerKind layer) {
+        if (awaitingDetection) startedBeforeDetection.add(layer);
+    }
+
+    private void scheduleSoundSettingsCheck() {
+        handler.removeCallbacks(soundSettingsCheck);
+        handler.postDelayed(soundSettingsCheck, SOUND_SETTINGS_SETTLE_MS);
+    }
+
+    /**
+     * Rebuilds readings when their settings changed and no surface already asked for it.
+     *
+     * <p>An open lyrics screen refreshes the session itself, but only when its own visible text
+     * changed. Hidden readings, or a change made while the lane was running (which retires that
+     * run), would otherwise leave HyperGlow and Android Auto on the old mode until the next track.
+     */
+    void refreshSoundForSettings() {
+        // A run still waiting on detection reads the settings when it starts.
+        if (document == null || session == null
+                || awaitingDetection && !startedBeforeDetection.contains(LayerKind.SOUND)) return;
+        if (soundInputs.equals(currentSoundInputs(document))) return;
+        refreshLayer(LayerKind.SOUND);
+    }
+
+    private String currentSoundInputs(LyricsDocument input) {
+        return renderConfig().transliterationEnabled + "|"
+                + LyricsDocumentProcessor.currentSoundConfigId(context, input);
     }
 
     /**
@@ -1699,7 +1752,7 @@ final class LyricsSessionManager {
                 return AiRequestStartResult.ALREADY_IN_FLIGHT;
             }
         }
-        awaitingDetection = false;
+        markStartedBeforeDetection(layer);
         retireUpcomingLayer(layer);
         if (layer == LayerKind.MEANING) {
             LyricsDocumentProcessor.resetMeaningLayer(context, document);
@@ -1877,19 +1930,25 @@ final class LyricsSessionManager {
         // explicitly retryable) instead of stranding in PROCESSING with its work cancelled.
         retireUpcomingLayer(layer);
         secondaryProcessing.cancelLayer(layer);
-        LayerState restored = LayerState.absent(layer);
-        if (layer == LayerKind.MEANING
-                && session.meaning.artifact instanceof MeaningArtifact) {
-            MeaningArtifact baseline = ((MeaningArtifact) session.meaning.artifact).googleBaseline();
-            if (baseline != null) {
-                restored = restored.withArtifact(LayerStatus.READY, baseline, "");
-            }
-        }
-        session = session.withLayer(layer, restored);
+        session = session.withLayer(layer, withoutAiOutput(session.layer(layer)));
         // Keep the processing input identity: the sibling lane still addresses this document.
         // notifyDocument composes the restored layer from session state for every subscriber.
         syncDocumentLayerFlags();
         notifyDocument(snapshot(), document);
+    }
+
+    /** What a layer shows once its AI output is gone: Google's translation, the engines' readings. */
+    private static LayerState withoutAiOutput(LayerState state) {
+        DerivedLayerArtifact kept = state.artifact;
+        if (kept != null && kept.provenance != null
+                && kept.provenance.authority == LayerAuthority.AI) {
+            kept = kept instanceof MeaningArtifact ? ((MeaningArtifact) kept).googleBaseline()
+                    : kept instanceof com.eza.spicyex.lyrics.session.SoundArtifact
+                    ? com.eza.spicyex.lyrics.ai.AiSoundOverlay.withoutOverlay(
+                            (com.eza.spicyex.lyrics.session.SoundArtifact) kept) : null;
+        }
+        return kept == null || kept.isEmpty() ? LayerState.absent(state.kind)
+                : LayerState.absent(state.kind).withArtifact(LayerStatus.READY, kept, "");
     }
 
     /**
@@ -1923,17 +1982,24 @@ final class LyricsSessionManager {
                 refreshLayer(LayerKind.SOUND);
                 break;
             case AI:
+                EnumSet<LayerKind> interrupted = EnumSet.noneOf(LayerKind.class);
+                if (session != null) for (LayerKind layer : LayerKind.values()) {
+                    LayerState state = session.layer(layer);
+                    // An AI run is what this clear ends; restarting it would buy the answer again.
+                    if (state.status == LayerStatus.PROCESSING && state.authority != LayerAuthority.AI) {
+                        interrupted.add(layer);
+                    }
+                }
                 secondaryProcessing.cancelActive();
                 AIPaidArtifactCache.clear(context);
-                if (session != null) {
-                    session = session.withLayer(LayerKind.MEANING, LayerState.absent(LayerKind.MEANING));
-                    session = session.withLayer(LayerKind.SOUND, LayerState.absent(LayerKind.SOUND));
+                if (session == null || document == null) break;
+                for (LayerKind layer : LayerKind.values()) {
+                    session = session.withLayer(layer, withoutAiOutput(session.layer(layer)));
                 }
-                if (document != null) {
-                    document = canonicalSource == null ? LyricsDocument.copyOf(document)
-                            : LegacyDocumentComposer.compose(canonicalSource, session);
-                    notifyDocument(snapshot(), document);
-                }
+                // The document keeps its identity: detection and restarted lanes address it.
+                syncDocumentLayerFlags();
+                notifyDocument(snapshot(), document);
+                for (LayerKind layer : interrupted) refreshLayer(layer);
                 break;
             case LYRICS_RESPONSE:
                 secondaryProcessing.cancelActive();
@@ -1997,6 +2063,7 @@ final class LyricsSessionManager {
         final LyricsDocument requestedDocument = snapshot;
         final String requestedUri = requestedTrack == null ? "" : requestedTrack.uri;
         awaitingDetection = true;
+        startedBeforeDetection.clear();
         detectionSession.start(base, providerTextsOf(snapshot), requestedGeneration,
                 (candidateBase, candidateGeneration) -> candidateGeneration == policy.generation()
                         && requestedUri.equals(policy.trackUri())
@@ -2014,9 +2081,31 @@ final class LyricsSessionManager {
                             && requestedUri.equals(policy.trackUri())) {
                         awaitingDetection = false;
                         LyricsDocumentProcessor.recomputePendingFlags(context, requestedDocument);
-                        startSharedProcessing(requestedTrack, requestedDocument, requestedGeneration);
+                        startWaitingLayers(requestedTrack, requestedDocument, requestedGeneration);
                     }
                 });
+    }
+
+    /** Starts what detection was holding back; a layer the user already started keeps its run. */
+    private void startWaitingLayers(SpotifyTrack requestedTrack, LyricsDocument snapshot,
+                                    int requestedGeneration) {
+        if (startedBeforeDetection.isEmpty()) {
+            startSharedProcessing(requestedTrack, snapshot, requestedGeneration);
+            return;
+        }
+        EnumSet<LayerKind> waiting = EnumSet.complementOf(startedBeforeDetection);
+        if (waiting.isEmpty()) {
+            syncDocumentLayerFlags();
+            return;
+        }
+        if (!waiting.contains(LayerKind.SOUND)) {
+            snapshot.romanizationPending = session.sound.status == LayerStatus.PROCESSING;
+        }
+        if (!waiting.contains(LayerKind.MEANING)) {
+            snapshot.translationPending = session.meaning.status == LayerStatus.PROCESSING;
+        }
+        startSharedProcessing(requestedTrack, snapshot, requestedGeneration,
+                java.util.Collections.emptySet(), waiting);
     }
 
     /** Provider-translation strings on a document, for auxiliary detection. */
@@ -2071,6 +2160,7 @@ final class LyricsSessionManager {
             java.util.Set<LayerKind> explicitAiRequests,
             java.util.Set<LayerKind> requestedLayers) {
         LyricsRenderConfig config = renderConfig();
+        if (requestedLayers.contains(LayerKind.SOUND)) soundInputs = currentSoundInputs(snapshot);
         com.eza.spicyex.lyrics.session.SoundArtifact displayedSound = session != null
                 && session.sound.artifact instanceof com.eza.spicyex.lyrics.session.SoundArtifact
                 ? (com.eza.spicyex.lyrics.session.SoundArtifact) session.sound.artifact : null;
@@ -2202,9 +2292,15 @@ final class LyricsSessionManager {
                         ? 0d : hook.readEffectivePlaybackRate(playing));
     }
 
+    /** One failing surface must not starve the others or, on a posted update, crash Spotify. */
     private void notifyState(Snapshot snapshot) {
         for (SubscriptionRecord record : new ArrayList<>(subscriptions)) {
-            if (record.lifetime.isActive()) record.listener.onSessionChanged(snapshot);
+            if (!record.lifetime.isActive()) continue;
+            try {
+                record.listener.onSessionChanged(snapshot);
+            } catch (RuntimeException failure) {
+                Diagnostics.warn("LyricsSessionManager", "sessionListener", failure);
+            }
         }
     }
 
@@ -2212,8 +2308,11 @@ final class LyricsSessionManager {
         if (subscriptions.isEmpty()) return;
         LyricsDocument published = publishedProjection(value);
         for (SubscriptionRecord record : new ArrayList<>(subscriptions)) {
-            if (record.lifetime.isActive()) {
+            if (!record.lifetime.isActive()) continue;
+            try {
                 record.listener.onDocumentChanged(snapshot, LyricsDocument.copyOf(published));
+            } catch (RuntimeException failure) {
+                Diagnostics.warn("LyricsSessionManager", "documentListener", failure);
             }
         }
     }

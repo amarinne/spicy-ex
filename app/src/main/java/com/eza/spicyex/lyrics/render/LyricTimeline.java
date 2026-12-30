@@ -176,9 +176,11 @@ public final class LyricTimeline {
     /**
      * End time the karaoke fill/gradient should run to. {@code endMs} may be extended into the
      * following gap for active-window purposes; the fill must finish at the line's real end.
+     * A background row keeps its lead as {@code sourceLine} but runs over its own window.
      */
     public static long fillEndMs(AppliedLine row) {
         if (row == null) return 0;
+        if (row.bgLine) return row.endMs;
         if (row.sourceLine != null && row.sourceLine.endMs > row.startMs) return row.sourceLine.endMs;
         return row.endMs;
     }

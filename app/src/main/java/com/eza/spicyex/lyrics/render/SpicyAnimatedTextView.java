@@ -335,7 +335,8 @@ public class SpicyAnimatedTextView extends TextView {
         int baseR = Color.red(base);
         int baseG = Color.green(base);
         int baseB = Color.blue(base);
-        int startAlpha = Math.round(255f * (softSweep ? 1f : (0.85f + 0.15f * Math.max(0f, Math.min(1f, glow)))) * brightnessMultiplier);
+        float sungAlpha = resolveSungAlpha(softSweep, glow);
+        int startAlpha = Math.round(255f * sungAlpha * brightnessMultiplier);
         int endAlpha = Math.round(255f * unsungFloor * brightnessMultiplier);
         int sungColor = Color.argb(startAlpha, baseR, baseG, baseB);
         int hotColor = Color.argb(Math.round(255f * brightnessMultiplier), baseR, baseG, baseB);
@@ -384,6 +385,11 @@ public class SpicyAnimatedTextView extends TextView {
         shaderBaseColor = base;
         shaderUnsungAlpha = unsungFloor;
         return cachedShader;
+    }
+
+    static float resolveSungAlpha(boolean softSweep, float glow) {
+        if (softSweep) return 1.0f;
+        return 0.85f + 0.15f * Math.max(0f, Math.min(1f, glow));
     }
 
     static float resolveUnsungAlpha(boolean softSweep, LyricsInk ink) {
@@ -526,7 +532,7 @@ public class SpicyAnimatedTextView extends TextView {
         paint.setShader(savedShader);
     }
 
-    /** Apple active-line drop shadow: a blurred dark copy of the glyphs beneath the text. */
+    /** Soft drop shadow beneath glyphs (Apple Music style). */
     private void drawLineShadow(Canvas canvas) {
         Layout layout = getLayout();
         if (layout == null) return;
@@ -535,14 +541,19 @@ public class SpicyAnimatedTextView extends TextView {
         int savedColor = paint.getColor();
         MaskFilter savedMask = paint.getMaskFilter();
         int alpha = Math.round(55f * lineShadowAlpha);
+        float sigma = 16f * paint.getTextSize() / 48f;
+        float dy = paint.getTextSize() * 0.06f;
         paint.setShader(null);
         paint.setColor(Color.argb(alpha, 0, 0, 0));
-        paint.setMaskFilter(GlowFlexbox.blurFilter(16f * paint.getTextSize() / 48f));
+        paint.setMaskFilter(GlowFlexbox.blurFilter(sigma));
         int save = canvas.save();
-        canvas.translate(getTotalPaddingLeft(), getTotalPaddingTop() + paint.getTextSize() * 0.06f);
+        canvas.translate(getTotalPaddingLeft(), getTotalPaddingTop() + dy);
+        FuriganaText.FuriganaSpan.onBeginShadowDraw();
         try {
             layout.draw(canvas);
         } catch (Throwable ignored) {
+        } finally {
+            FuriganaText.FuriganaSpan.onEndShadowDraw();
         }
         canvas.restoreToCount(save);
         paint.setMaskFilter(savedMask);

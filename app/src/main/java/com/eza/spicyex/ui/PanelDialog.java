@@ -680,10 +680,12 @@ public final class PanelDialog {
         add(divider);
     }
 
-    public void sectionHeading(String label) {
-        TextView heading = text(label, 14, COL_SUMMARY);
+    public TextView sectionHeading(String label) {
+        TextView heading = text(label, 13, COL_SUMMARY);
+        heading.setPadding(dp(4), dp(6), dp(4), 0);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         add(heading);
+        return heading;
     }
 
     /** The confirming action. Accent-filled, like the panel's primary buttons. */

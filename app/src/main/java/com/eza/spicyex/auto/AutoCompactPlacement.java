@@ -22,6 +22,8 @@ final class AutoCompactPlacement {
     static final float WIDE_THRESHOLD_18_3_DP = 560f;
     static final float WIDE_THRESHOLD_PRE_18_3_DP = 500f;
     static final float WIDE_SECONDARY_MIN_WIDTH_DP = 560f;
+    /** Cielo 18.3 horizontal media strips (~196dp tall) draw album art outside the card. */
+    static final float CIELO_SHORT_STRIP_MAX_HEIGHT_DP = 240f;
     static final long DRAG_SETTLE_MS = 160L;
 
     enum SlotMode {
@@ -81,16 +83,20 @@ final class AutoCompactPlacement {
     /** Choose the owning compact lyric slot from card geometry and native artwork presence. */
     static SlotMode chooseSlotMode(boolean hasNativeArtworkSlot, float widthDp, float heightDp,
                                    float wideThresholdDp, boolean tallWideHeight, boolean wideArtFlag) {
-        // 18.3 draws album art outside the card, so an empty slot 2 leaves only metadata.
-        // Earlier Gearhead draws art as the card background and still lays out slot 2.
-        if (!hasNativeArtworkSlot && wideThresholdDp >= WIDE_THRESHOLD_18_3_DP) {
-            return SlotMode.METADATA_SLOT;
-        }
         if (Float.isNaN(widthDp) || Float.isNaN(heightDp) || widthDp <= 0f || heightDp <= 0f) {
-            return SlotMode.ARTWORK_SLOT;
+            return (!hasNativeArtworkSlot && wideThresholdDp >= WIDE_THRESHOLD_18_3_DP)
+                    ? SlotMode.METADATA_SLOT : SlotMode.ARTWORK_SLOT;
         }
         int b = bucket(widthDp, heightDp, wideThresholdDp, tallWideHeight);
         if (b == BUCKET_WIDE) {
+            return SlotMode.METADATA_SLOT;
+        }
+        // 18.3 Cielo draws album art outside short horizontal strips (~196dp tall, slot 2 null),
+        // so only metadata exists there. Taller cards (>=240dp) with null slot 2 come from
+        // Coolwalk background-art mode (pre-18.3 or 18.3 with Coolwalk UI style) where slot 2
+        // is still laid out.
+        if (!hasNativeArtworkSlot && wideThresholdDp >= WIDE_THRESHOLD_18_3_DP
+                && heightDp < CIELO_SHORT_STRIP_MAX_HEIGHT_DP) {
             return SlotMode.METADATA_SLOT;
         }
         if (!slot2InvokedInN(widthDp, heightDp, wideThresholdDp, tallWideHeight, wideArtFlag)) {

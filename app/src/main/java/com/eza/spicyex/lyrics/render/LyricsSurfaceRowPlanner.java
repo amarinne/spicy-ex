@@ -534,28 +534,49 @@ public final class LyricsSurfaceRowPlanner {
          * the surface adapter only chooses the bounded row window that fits over the artwork.
          */
         public static SurfacePolicy artwork(LyricsRenderConfig config) {
-            LyricsRenderConfig cfg = config;
-            // Same rule as fullscreen: Spotlight asks for word spans regardless of fill direction.
-            boolean wordLevelFill = wantsWordSpans(cfg);
+            return bounded(config, config == null ? 1f : config.lineSpacingMultiplier,
+                    config == null ? 1f : config.lyricsTextSizeMultiplier, true);
+        }
+
+        /** Uniform theater policy porting fullscreen typography, spacing, and Apple rules to Now Playing. */
+        public static SurfacePolicy theater(LyricsRenderConfig config, boolean compact) {
+            float spacing = config == null ? 1.5f : config.lineSpacingMultiplier;
+            float size = config == null ? 1f : config.lyricsTextSizeMultiplier;
+            float scale = Math.max(0.8f, size > 1f ? (float) Math.sqrt(size) : size);
+            float factor = compact ? 0.72f : 0.84f;
+            return bounded(config, Math.max(0.42f, spacing * (compact ? 0.34f : 0.56f)),
+                    scale * factor, false, true);
+        }
+
+        private static SurfacePolicy bounded(LyricsRenderConfig cfg, float spacing, float size,
+                                             boolean horizontalSafetyPadding) {
+            return bounded(cfg, spacing, size, horizontalSafetyPadding, false);
+        }
+
+        private static SurfacePolicy bounded(LyricsRenderConfig cfg, float spacing, float size,
+                                             boolean horizontalSafetyPadding,
+                                             boolean inheritAppleStyle) {
             return new SurfacePolicy(
-                    cfg == null ? 1f : cfg.lineSpacingMultiplier,
+                    spacing,
                     cfg != null && cfg.transliterationEnabled,
                     cfg != null && cfg.translationEnabled,
                     cfg == null ? "" : cfg.defaultJapaneseReadingMode,
                     cfg != null && cfg.attachTransliterationToWords,
                     cfg != null && cfg.lineSyncFillTopDown(),
                     cfg != null && cfg.lineSyncFillSentence(),
-                    wordLevelFill,
+                    wantsWordSpans(cfg),
                     cfg != null && cfg.interludeNoteIcon,
                     cfg == null ? TextWeight.MEDIUM.storedLabel() : cfg.lyricWeight.storedLabel(),
                     cfg == null ? LyricsFont.SPOTIFY.storedLabel() : cfg.lyricsFont.storedLabel(),
-                    cfg == null ? 1f : cfg.lyricsTextSizeMultiplier,
+                    size,
                     cfg != null && cfg.translationBright,
                     true,
                     false,
-                    true,
+                    horizontalSafetyPadding,
                     cfg == null || cfg.adaptiveSectioningEnabled,
-                    cfg == null || cfg.adaptiveTextSizeEnabled);
+                    cfg == null || cfg.adaptiveTextSizeEnabled,
+                    inheritAppleStyle && cfg != null && cfg.appleStyle,
+                    inheritAppleStyle && cfg != null && cfg.appleCompactText);
         }
 
         public static SurfacePolicy defaultPolicy() {

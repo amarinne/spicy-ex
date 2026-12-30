@@ -458,7 +458,7 @@ public final class LyricsRowViewFactory {
             unit.setClipToPadding(false);
             List<String> letters = LyricVisuals.splitCodePoints(text.substring(cluster[0], cluster[1]));
             addLetterViews(unit, line, seg, letters, letterIndex, total, weight, font,
-                    options == null ? null : options.ink);
+                    options == null ? null : options.ink, sourceStart >= 0 ? sourceStart + cluster[0] : -1);
             letterIndex += letters.size();
             FlexboxLayout.LayoutParams lp = new FlexboxLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -484,17 +484,25 @@ public final class LyricsRowViewFactory {
      *  {@code total} across the segment. */
     private void addLetterViews(ViewGroup parent, AppliedLine line, SyllableSegment seg,
                                 List<String> letters, int firstIndex, int total,
-                                String weight, String font, LyricsInk ink) {
+                                String weight, String font, LyricsInk ink, int sourceStart) {
         int color = mainInkColor(line, ink);
         float step = 1f / Math.max(1, total);
+        String lineText = line == null ? "" : line.text;
+        String segText = seg == null ? "" : seg.text;
+        int utf16Offset = 0;
         for (int i = 0; i < letters.size(); i++) {
             String text = letters.get(i);
+            int letterSourceStart = sourceStart >= 0 ? sourceStart + utf16Offset : -1;
+            boolean cjkToken = letterSourceStart >= 0
+                    ? LyricsTextFactory.isCjkPunctuationContext(lineText, text, letterSourceStart)
+                    : LyricsTextFactory.isCjkPunctuationContext(lineText, segText, -1);
             SpicyAnimatedTextView letterView = SpicyAnimatedTextView.unstyled(activity);
             applyTextDirection(letterView, seg.text);
             letterView.setTextSize(LyricsLineViewState.baseTextSp(line));
             letterView.setTextColor(color);
             if (ink != null) letterView.setThemeInk(ink);
-            textFactory.applyLyricTypeface(letterView, text, weight, font);
+            textFactory.applyLyricTypeface(letterView, text, weight, font, cjkToken);
+            utf16Offset += text.length();
             letterView.setIncludeFontPadding(true);
             letterView.setMaxLines(1);
             letterView.setGradientPosition(LyricAnimations.GRADIENT_UNSUNG, 0f);
@@ -836,7 +844,7 @@ public final class LyricsRowViewFactory {
             letters.setClipChildren(false);
             LyricsSyllableViewState.clearLetters(seg);
             List<String> letterTexts = LyricVisuals.splitCodePoints(displayText);
-            addLetterViews(letters, line, seg, letterTexts, 0, letterTexts.size(), weight, font, ink);
+            addLetterViews(letters, line, seg, letterTexts, 0, letterTexts.size(), weight, font, ink, wordStart);
             LyricsSyllableViewState.clearTextView(seg);
             return letters;
         }
@@ -847,7 +855,9 @@ public final class LyricsRowViewFactory {
         word.setTextSize(LyricsLineViewState.baseTextSp(line));
         word.setTextColor(color);
         if (ink != null) word.setThemeInk(ink);
-        textFactory.applyLyricTypeface(word, wordText, weight, font);
+        boolean cjkPunct = LyricsTextFactory.isCjkPunctuationContext(
+                line == null ? "" : line.text, displayText, wordStart);
+        textFactory.applyLyricTypeface(word, wordText, weight, font, cjkPunct);
         word.setIncludeFontPadding(true);
         if (showJapaneseFurigana) {
             word.setPadding(0, FuriganaText.rubyGapReservationPx(sp(LyricsLineViewState.baseTextSp(line))), 0, 0);

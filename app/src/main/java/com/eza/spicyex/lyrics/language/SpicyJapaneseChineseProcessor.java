@@ -1013,9 +1013,9 @@ public final class SpicyJapaneseChineseProcessor {
 
             String demonstrative = "よこ".equals(ambiguous.surface) ? "この" : "その";
             int splitAnalysis = ambiguous.analysisStart + 1;
-            int splitDisplay = ambiguous.start + 1;
+            int splitDisplay = ambiguous.end - 1; // soft whitespace may sit between よ and こ/そ
             ambiguous.analysisEnd = splitAnalysis;
-            ambiguous.end = splitDisplay;
+            ambiguous.end = ambiguous.start + 1;
             ambiguous.surface = "よ";
             ambiguous.token = grammarToken("よ", "助詞", "終助詞");
             ambiguous.dictionaryReadingKana = "よ";
@@ -1046,12 +1046,15 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static boolean followsFiniteClause(List<Entry> entries, int ambiguousIndex) {
+        Entry ambiguous = entries.get(ambiguousIndex);
         Entry previous = ambiguousIndex > 0 ? entries.get(ambiguousIndex - 1) : null;
+        if (!adjacentWithoutHardBoundary(previous, ambiguous)) return false;
         if (isFiniteClauseEntry(previous)) return true;
         if (previous == null || previous.token == null || ambiguousIndex < 2
                 || !"助詞".equals(safe(previous.token.getPartOfSpeechLevel1()))
                 || !"接続助詞".equals(safe(previous.token.getPartOfSpeechLevel2()))) return false;
-        return isFiniteClauseEntry(entries.get(ambiguousIndex - 2));
+        Entry beforePrevious = entries.get(ambiguousIndex - 2);
+        return adjacentWithoutHardBoundary(beforePrevious, previous) && isFiniteClauseEntry(beforePrevious);
     }
 
     private static boolean isFiniteClauseEntry(Entry entry) {
@@ -1122,8 +1125,7 @@ public final class SpicyJapaneseChineseProcessor {
             entry.sourceText = sourceText;
             entry.surface = surface;
             entry.token = token;
-            entry.boundaryBefore = charPos == 0 || skippedWhitespace
-                    || (analysisText != null && analysisText.boundaryOffsets.contains(charPos));
+            entry.boundaryBefore = charPos == 0 || skippedWhitespace;
             entry.hardBoundaryBefore = isPunctuationSurface(surface);
             ReadingOfRecord selected = selectReadingOfRecord(token, surface);
             entry.readingKana = selected.kana;
@@ -1452,58 +1454,158 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     /**
-     * Orthographic-kana reading-of-record for a token, in hiragana.
-     *
-     * UniDic pron is phonological (long vowels as ー: ホントー); lemma reading is
-     * orthographic (ホントウ) but belongs to the dictionary form. We take pron and
-     * resolve each ー to orthographic kana, trusting the lemma reading at the same
-     * position when its prefix matches (handles おお words like オオキナ), defaulting
-     * to spelling convention otherwise (お-row→う, え-row→い, others repeat the vowel).
-     * Real loanword ー (スーパー) survives because the lemma reading keeps it.
+     * Orthographic-kana reading-of-record for a token, in hiragana. UniDic pron is phonological
+     * (ホントー, ツズク); {@link #orthographicKana} restores the spelling. Mirrors
+     * selectReadingOfRecord in japanese-lyrics-processor.
      */
     private static ReadingOfRecord selectReadingOfRecord(Token token, String surface) {
         if (!SpicyTextDetection.itemJapaneseTest(surface)) return new ReadingOfRecord(null, "passthrough");
         String pron = safe(token.getPronunciation());
         String lemmaYomi = safe(token.getLemmaReadingForm());
         if (isKanaOnly(surface) && (!surface.contains("ー") || isBlank(pron) || "*".equals(pron))) {
-            return new ReadingOfRecord(Kana.toHiragana(surface), "authored-kana");
+            String spoken = Kana.toHiragana(pron);
+            return new ReadingOfRecord(voiceFusedParticles(
+                    expandIterationMarks(Kana.toHiragana(surface), spoken), spoken), "authored-kana");
         }
         if (isBlank(pron) || "*".equals(pron)) {
             return new ReadingOfRecord(null, "passthrough");
         }
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < pron.length(); i++) {
-            char c = pron.charAt(i);
-            if (c != 'ー') {
+        return new ReadingOfRecord(orthographicKana(Kana.toHiragana(surface), Kana.toHiragana(pron),
+                Kana.toHiragana(lemmaYomi)), "analyzer-pronunciation");
+    }
+
+    /** Expands ゝゞヽヾ, which stand for the previous mora and have no reading of their own. */
+    private static String expandIterationMarks(String kana, String spoken) {
+        StringBuilder out = new StringBuilder(kana.length());
+        for (int i = 0; i < kana.length(); i++) {
+            char c = kana.charAt(i);
+            boolean voicedMark = c == 'ゞ' || c == 'ヾ';
+            if (out.length() == 0 || !(voicedMark || c == 'ゝ' || c == 'ヽ')) {
                 out.append(c);
                 continue;
             }
-            char resolved = 0;
-            if (i < lemmaYomi.length() && pron.regionMatches(0, lemmaYomi, 0, i)) {
-                resolved = lemmaYomi.charAt(i);
+            char previous = out.charAt(out.length() - 1);
+            char base = "がぎぐげござじずぜぞだぢづでどばびぶべぼ".indexOf(previous) < 0 ? previous
+                    : Normalizer.normalize(String.valueOf(previous), Normalizer.Form.NFD).charAt(0);
+            if (voicedMark) {
+                out.append(Normalizer.normalize(base + "\u3099", Normalizer.Form.NFC));
+            } else {
+                // づゝ is づつ but ばゝ is ばば: only the analyzer can tell a plain mark after a
+                // voiced mora apart.
+                out.append(spoken.length() == kana.length() && spoken.charAt(i) == base ? base : previous);
             }
-            if (resolved == 0) resolved = orthographicLongVowel(i > 0 ? pron.charAt(i - 1) : 0);
-            out.append(resolved == 0 ? c : resolved);
         }
-        return new ReadingOfRecord(Kana.toHiragana(out.toString()), "analyzer-pronunciation");
+        return out.toString();
+    }
+
+    /** は and へ spoken わ and え inside a kana word are fused particles (こんにちは, あるいは). */
+    private static String voiceFusedParticles(String kana, String spoken) {
+        if (kana.length() < 2 || spoken.length() != kana.length()) return kana;
+        StringBuilder out = new StringBuilder(kana);
+        for (int i = 0; i < kana.length(); i++) {
+            char written = kana.charAt(i);
+            if (written != 'を' && isSpokenParticle(spoken.charAt(i), written)) out.setCharAt(i, spoken.charAt(i));
+        }
+        return out.toString();
+    }
+
+    /**
+     * Restores orthographic kana from a phonetic pronunciation; every argument is hiragana.
+     * Authored okurigana is the strongest evidence (招い / まねー is まねい), then the lemma for as
+     * long as it still aligns (大通り, 片付ける), then the previous vowel.
+     */
+    private static String orthographicKana(String surface, String spoken, String lemma) {
+        int length = spoken.length();
+        char[] resolved = new char[length];
+        boolean[] authoredLongMark = new boolean[length];
+
+        for (int i = length - 1, from = surface.length() - 1; i >= 0 && from >= 0; i--, from--) {
+            char kana = surface.charAt(from);
+            char heard = spoken.charAt(i);
+            if (kana < 0x3040 || kana > 0x30FF) break;
+            if (heard == 'ー' && kana == 'ー') {
+                authoredLongMark[i] = true;
+            } else if (heard == kana || isOrthographicVariant(heard, kana)
+                    || (heard == 'ー' && extendsVowel(spoken, i, kana))) {
+                resolved[i] = kana;
+            } else if (!isSpokenParticle(heard, kana)) {
+                break;
+            }
+        }
+
+        for (int i = 0; i < length && i < lemma.length(); i++) {
+            char kana = lemma.charAt(i);
+            char heard = spoken.charAt(i);
+            if (heard == kana) {
+                // A lemma ー is loanword spelling (メーク). Past a respelling it is only another
+                // phonetic mark (金平糖).
+                if (kana == 'ー' && resolved[i] == 0 && spoken.regionMatches(0, lemma, 0, i)) {
+                    resolved[i] = kana;
+                }
+                continue;
+            }
+            if (!isOrthographicVariant(heard, kana)
+                    && !(heard == 'ー' && extendsVowel(spoken, i, kana))) break;
+            if (resolved[i] == 0) resolved[i] = kana;
+        }
+
+        StringBuilder out = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            if (resolved[i] != 0) {
+                out.append(resolved[i]);
+            } else if (spoken.charAt(i) != 'ー') {
+                out.append(spoken.charAt(i));
+            } else {
+                char vowel = lastVowel(out.toString());
+                // An authored ー repeats its vowel (すげー is すげえ); only a phonetic one can
+                // stand for えい.
+                out.append(vowel == 'e' && authoredLongMark[i] ? 'え' : conventionalLongVowel(vowel));
+            }
+        }
+        return out.toString();
+    }
+
+    /** Pronunciation merges ず/づ and じ/ぢ; orthography does not. */
+    private static boolean isOrthographicVariant(char spoken, char written) {
+        return (spoken == 'ず' && written == 'づ') || (spoken == 'じ' && written == 'ぢ');
+    }
+
+    /** Topic and direction particles inside a word keep their spoken value, as standalone ones do. */
+    private static boolean isSpokenParticle(char spoken, char written) {
+        return (spoken == 'わ' && written == 'は') || (spoken == 'え' && written == 'へ')
+                || (spoken == 'お' && written == 'を');
+    }
+
+    /** Whether kana can spell the long mark at index. Anything else is a different mora. */
+    private static boolean extendsVowel(String spoken, int index, char kana) {
+        switch (lastVowel(spoken.substring(0, index))) {
+            case 'a': return kana == 'あ';
+            case 'i': return kana == 'い';
+            case 'u': return kana == 'う';
+            case 'e': return kana == 'え' || kana == 'い';
+            case 'o': return kana == 'お' || kana == 'う' || kana == 'ほ';
+            default: return false;
+        }
+    }
+
+    private static char lastVowel(String kana) {
+        String romaji = romanizeKana(kana);
+        for (int i = romaji.length() - 1; i >= 0; i--) {
+            if ("aeiou".indexOf(romaji.charAt(i)) >= 0) return romaji.charAt(i);
+        }
+        return 0;
     }
 
     private static String readingOfRecord(Token token, String surface) {
         return selectReadingOfRecord(token, surface).kana;
     }
 
-    private static char orthographicLongVowel(char prevKatakana) {
-        char hira = Kana.hiragana(prevKatakana);
-        int idx = hira - 0x3040;
-        String mapped = (idx >= 0 && idx < HIRA_SINGLE.length) ? HIRA_SINGLE[idx] : null;
-        if (mapped == null || mapped.isEmpty()) return 0;
-        switch (mapped.charAt(mapped.length() - 1)) {
-            case 'a': return 'ア';
-            case 'i': return 'イ';
-            case 'u': return 'ウ';
-            case 'e': return 'イ'; // え-row long vowels are conventionally spelled えい
-            case 'o': return 'ウ'; // お-row long vowels are conventionally spelled おう
-            default: return 0;
+    private static char conventionalLongVowel(char vowel) {
+        switch (vowel) {
+            case 'a': return 'あ';
+            case 'i': case 'e': return 'い'; // え-row long vowels are conventionally spelled えい
+            case 'u': case 'o': return 'う'; // お-row long vowels are conventionally spelled おう
+            default: return 'ー';
         }
     }
 
@@ -1550,7 +1652,7 @@ public final class SpicyJapaneseChineseProcessor {
             // the tokenizer falls back to 響(ヒビキ)+めく suffix. 響 directly before
             // the めく suffix can only read どよ; standalone 響/響く are untouched.
             if ("響".equals(entry.surface) && nextEntry != null && nextEntry.token != null
-                    && entry.end == nextEntry.start && !nextEntry.boundaryBefore
+                    && adjacent(entry, nextEntry) && !nextEntry.boundaryBefore
                     && "接尾辞".equals(safe(nextEntry.token.getPartOfSpeechLevel1()))
                     && "めく".equals(safe(nextEntry.token.getLemma()))) {
                 decide(entry, "どよ", "ja.reading.lexical.doyomeku", "lexicalOverride:doyomeku");
@@ -1575,7 +1677,8 @@ public final class SpicyJapaneseChineseProcessor {
             // がた (あなた方/君方). kuromoji-unidic 2.1.2 emits unvoiced カタ, tagged
             // 接尾辞 or 名詞 depending on context. Demonstratives (この方) are 連体詞,
             // so "kono kata" is untouched.
-            if ("方".equals(entry.surface) && "かた".equals(entry.readingKana) && prevEntry != null) {
+            if ("方".equals(entry.surface) && "かた".equals(entry.readingKana)
+                    && adjacentWithoutHardBoundary(prevEntry, entry)) {
                 String pos1 = safe(token.getPartOfSpeechLevel1());
                 Token prev = prevEntry.token;
                 if (("接尾辞".equals(pos1) || "名詞".equals(pos1))
@@ -1643,7 +1746,7 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static boolean isAttachedPersonNameHonorific(Entry previous, Entry kimi) {
         if (previous == null || previous.token == null || kimi == null || kimi.token == null
-                || kimi.boundaryBefore || previous.end != kimi.start
+                || kimi.boundaryBefore || !adjacent(previous, kimi)
                 || !"接尾辞".equals(safe(kimi.token.getPartOfSpeechLevel1()))) return false;
         return "名詞".equals(safe(previous.token.getPartOfSpeechLevel1()))
                 && "固有名詞".equals(safe(previous.token.getPartOfSpeechLevel2()))
@@ -1871,6 +1974,7 @@ public final class SpicyJapaneseChineseProcessor {
         if ("っ".equals(entry.readingKana)) return "";
         // Rule-decided empty kana marks a merged numeric/counter member: no romaji of its own.
         if (entry.readingKana.isEmpty() && entry.ruleId != null) return "";
+        if ("ー".equals(entry.surface)) return safe(romanizeKana(entry.readingKana));
         String projectionKana = isKatakanaOnly(entry.surface) ? entry.surface : entry.readingKana;
         String romaji = romanizeKana(projectionKana, allowsForeignKanaContraction(entry.surface));
         return isBlank(romaji) ? entry.surface : romaji;
@@ -1894,7 +1998,9 @@ public final class SpicyJapaneseChineseProcessor {
                     && "名詞".equals(safe(entry.token.getPartOfSpeechLevel1()))
                     && "数詞".equals(safe(entry.token.getPartOfSpeechLevel2()));
             if (numericalIchi
-                    && startsWithKRow(next.readingKana)) {
+                    && (next.token == null || !"助詞".equals(safe(next.token.getPartOfSpeechLevel1())))
+                    // 九 is the next digit of a year or number, not a counter.
+                    && !"九".equals(next.surface) && startsWithKRow(next.readingKana)) {
                 entry.readingKana = "いっ";
                 recordRangeDecision(entry, next, "ja.reading.phonetic.ichi-k-row",
                         "ichi-k-row", safe(entry.readingKana) + safe(next.readingKana));
@@ -1915,14 +2021,19 @@ public final class SpicyJapaneseChineseProcessor {
                 next.projectionGroupId = groupId;
                 continue;
             }
+            // Latin passthrough has no reading: あっbaby must not become abbaby.
             if (entry.readingKana != null && entry.readingKana.endsWith("っ")
-                    && startsWithConsonant(entryRomaji(next))) {
+                    && !isBlank(next.readingKana) && startsWithConsonant(entryRomaji(next))) {
                 recordRangeDecision(entry, next, "ja.reading.phonetic.cross-token-sokuon",
                         "cross-token-sokuon", safe(entry.readingKana) + safe(next.readingKana));
             }
         }
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
+            if (i > 0 && "ー".equals(entry.surface)
+                    && adjacentWithoutHardBoundary(entries.get(i - 1), entry)) {
+                extendPreviousVowel(entries.get(i - 1), entry);
+            }
             if (entry.readingKana == null || !entry.readingKana.endsWith("っ")) continue;
             Entry next = i + 1 < entries.size() ? entries.get(i + 1) : null;
             boolean resolved = next != null && !isBlank(entry.readingGroupId)
@@ -1933,9 +2044,18 @@ public final class SpicyJapaneseChineseProcessor {
         }
     }
 
+    /** A held ー split off by the analyzer (好き+ー) takes the vowel it holds. */
+    private static void extendPreviousVowel(Entry previous, Entry held) {
+        String romaji = isBlank(previous.readingKana) ? "" : safe(entryRomaji(previous));
+        int vowel = romaji.isEmpty() ? -1 : "aiueo".indexOf(romaji.charAt(romaji.length() - 1));
+        if (vowel >= 0) held.readingKana = String.valueOf("あいうえお".charAt(vowel));
+    }
+
     private static void recordRangeDecision(Entry first, Entry last, String ruleId,
                                             String reasonId, String selectedKana) {
-        String groupId = "reading-group-" + first.tokenIndex + "-" + last.tokenIndex + "-" + first.decisions.size();
+        // 買っ+ちゃっ+て overlaps two pairs. Reusing the group keeps the first pair resolved.
+        String groupId = !isBlank(first.readingGroupId) ? first.readingGroupId
+                : "reading-group-" + first.tokenIndex + "-" + last.tokenIndex + "-" + first.decisions.size();
         first.ruleId = ruleId;
         last.ruleId = ruleId;
         first.ruleVersion = ruleVersion(ruleId);
@@ -1959,7 +2079,7 @@ public final class SpicyJapaneseChineseProcessor {
         for (int i = 0; i + 1 < entries.size(); i++) {
             Entry entry = entries.get(i);
             Entry next = entries.get(i + 1);
-            if (entry.end != next.start) continue;
+            if (!adjacent(entry, next)) continue;
             if (!isBlank(entry.projectionGroupId)
                     && entry.projectionGroupId.equals(next.projectionGroupId)) {
                 entry.romaji = romanizeKana(safe(entry.readingKana) + safe(next.readingKana), true);
@@ -1975,7 +2095,12 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static boolean adjacentWithoutHardBoundary(Entry left, Entry right) {
-        return left != null && right != null && left.end == right.start && !right.hardBoundaryBefore;
+        return adjacent(left, right) && !right.hardBoundaryBefore;
+    }
+
+    /** Inferred-soft whitespace is absent from the analyzed text, so it does not separate tokens. */
+    private static boolean adjacent(Entry left, Entry right) {
+        return left != null && right != null && left.analysisEnd == right.analysisStart;
     }
 
     private static boolean isPunctuationChar(char c) {
@@ -2049,7 +2174,7 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static boolean isSmallKanaOnly(String kana) {
-        return kana != null && kana.length() == 1 && "ぁぃぅぇぉ".indexOf(kana.charAt(0)) >= 0;
+        return kana != null && kana.length() == 1 && "ぁぃぅぇぉゅ".indexOf(kana.charAt(0)) >= 0;
     }
 
     private static boolean startsWithKRow(String kana) {
@@ -2315,18 +2440,25 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static String buildRomaji(List<Entry> entries) {
         StringBuilder out = new StringBuilder();
+        boolean authored = false;
+        boolean bounded = false;
         for (int i = 0; i < entries.size(); i++) {
             Entry entry = entries.get(i);
-            if (isBlank(entry.romaji)) continue;
             Entry previous = i > 0 ? entries.get(i - 1) : null;
-            boolean noSpaceBefore = shouldNoSpaceBefore(entry, previous);
-            appendToken(out, entry.romaji, noSpaceBefore, hasAuthoredWhitespaceBefore(entry, previous));
+            // A boundary in front of a silent token (lone っ, or 人 in 1人) still separates its
+            // neighbours.
+            authored |= hasAuthoredWhitespaceBefore(entry, previous);
+            bounded |= authored || (previous != null && entry.hardBoundaryBefore);
+            if (isBlank(entry.romaji)) continue;
+            appendToken(out, entry.romaji, !bounded && shouldNoSpaceBefore(entry, previous), authored);
+            authored = false;
+            bounded = false;
         }
         return normalizeSpaces(out.toString());
     }
 
     private static boolean hasAuthoredWhitespaceBefore(Entry entry, Entry previous) {
-        if (entry == null || previous == null || entry.sourceText == null
+        if (entry == null || previous == null || adjacent(previous, entry) || entry.sourceText == null
                 || previous.end < 0 || entry.start <= previous.end
                 || entry.start > entry.sourceText.length()) return false;
         String gap = entry.sourceText.substring(previous.end, entry.start);
@@ -2427,7 +2559,7 @@ public final class SpicyJapaneseChineseProcessor {
         if (text == null) return false;
         for (int i = 0, n = text.length(); i < n; ) {
             int cp = text.codePointAt(i);
-            if (isCjkCodePoint(cp)) return true;
+            if (isRubyBase(cp)) return true;
             i += Character.charCount(cp);
         }
         return false;
@@ -2451,28 +2583,30 @@ public final class SpicyJapaneseChineseProcessor {
             i += Character.charCount(cp);
         }
 
+        String spokenSurface = spokenKey(cps);
+        String spokenKana = spokenKey(kana.codePoints().toArray());
         int kanaCursor = 0;
         int charIndex = 0;
         int kLen = kana.length();
         while (charIndex < cps.length) {
             int cp = cps[charIndex];
-            if ((cp >= 0x3040 && cp <= 0x309F) || cp == 'ー') {
-                if (kanaCursor < kLen && kana.charAt(kanaCursor) == (char) cp) kanaCursor++;
+            if (isRubyKana(cp)) {
+                if (kanaCursor < kLen && spokenKana.charAt(kanaCursor) == spokenSurface.charAt(charIndex)) kanaCursor++;
                 charIndex++;
                 continue;
             }
-            if (!isCjkCodePoint(cp)) {
+            if (!isRubyBase(cp)) {
                 charIndex++;
                 continue;
             }
 
             int start = charIndex;
-            while (charIndex < cps.length && isCjkCodePoint(cps[charIndex])) charIndex++;
+            while (charIndex < cps.length && isRubyBase(cps[charIndex])) charIndex++;
             int end = charIndex;
             StringBuilder followingKana = null;
             for (int i = charIndex; i < cps.length; i++) {
                 int fcp = cps[i];
-                if ((fcp >= 0x3040 && fcp <= 0x309F) || fcp == 'ー') {
+                if (isRubyKana(fcp)) {
                     if (followingKana == null) followingKana = new StringBuilder(4);
                     followingKana.append((char) fcp);
                 } else {
@@ -2481,7 +2615,13 @@ public final class SpicyJapaneseChineseProcessor {
             }
             int readingStart = kanaCursor;
             if (followingKana != null && followingKana.length() > 0) {
-                int nextIndex = okuriganaAnchorIndex(kana, kanaCursor, followingKana.toString());
+                int runEnd = end + followingKana.length();
+                boolean trailing = runEnd == cps.length;
+                int nextIndex = okuriganaAnchorIndex(kana, kanaCursor, followingKana.toString(), trailing);
+                if (nextIndex < 0) {
+                    nextIndex = okuriganaAnchorIndex(
+                            spokenKana, kanaCursor, spokenSurface.substring(end, runEnd), trailing);
+                }
                 kanaCursor = nextIndex >= 0 ? nextIndex : kLen;
             } else {
                 kanaCursor = kLen;
@@ -2491,6 +2631,38 @@ public final class SpicyJapaneseChineseProcessor {
             segments.add(new TokenFuriganaReading(part, start, end));
         }
         return segments;
+    }
+
+    private static boolean isRubyKana(int cp) {
+        return ((cp >= 0x3040 && cp <= 0x309F) || cp == 'ー') && !isRubyBase(cp);
+    }
+
+    /** Characters that carry ruby: Han plus 〆, 〇 and the counter marks ゕ/ゖ. */
+    private static boolean isRubyBase(int cp) {
+        return isCjkCodePoint(cp) || cp == '〆' || cp == '〇' || cp == 'ゕ' || cp == 'ゖ';
+    }
+
+    /**
+     * One character per code point, under which an authored kana matches the way the reading
+     * spells it (或いは is あるいわ, a long mark is its vowel).
+     */
+    private static String spokenKey(int[] codePoints) {
+        StringBuilder out = new StringBuilder(codePoints.length);
+        for (int cp : codePoints) {
+            char c = Character.isBmpCodePoint(cp) ? (char) cp : '\uFFFD';
+            if (c == 'ー') {
+                int vowel = "aiueo".indexOf(lastVowel(out.toString()));
+                if (vowel >= 0) c = "あいうえう".charAt(vowel);
+            } else if (c == 'は') {
+                c = 'わ';
+            } else if (c == 'へ') {
+                c = 'え';
+            } else if (c == 'を') {
+                c = 'お';
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     private static List<TokenFuriganaReading> jmdictFuriganaSegments(String surface, String kana) {
@@ -2528,12 +2700,14 @@ public final class SpicyJapaneseChineseProcessor {
         return out;
     }
 
-    private static int okuriganaAnchorIndex(String kana, int kanaCursor, String okurigana) {
+    private static int okuriganaAnchorIndex(String kana, int kanaCursor, String okurigana, boolean trailing) {
         if (isBlank(kana) || isBlank(okurigana)) return -1;
         int safeCursor = Math.max(0, Math.min(kanaCursor, kana.length()));
-        String remaining = kana.substring(safeCursor);
-        if (remaining.endsWith(okurigana)) return kana.length() - okurigana.length();
-        int fallback = kana.lastIndexOf(okurigana, kana.length() - okurigana.length());
+        if (trailing && kana.substring(safeCursor).endsWith(okurigana)) return kana.length() - okurigana.length();
+        // Kana between two kanji runs belongs to the first place it can follow the first run.
+        int internal = trailing ? -1 : kana.indexOf(okurigana, safeCursor + 1);
+        if (internal >= 0) return internal;
+        int fallback = kana.lastIndexOf(okurigana);
         return fallback >= safeCursor ? fallback : -1;
     }
 
@@ -2599,7 +2773,9 @@ public final class SpicyJapaneseChineseProcessor {
     }
 
     private static boolean shouldNoSpaceBefore(Entry entry, Entry prevEntry) {
-        if (prevEntry != null && entry.hardBoundaryBefore) return false;
+        if (prevEntry != null && (entry.hardBoundaryBefore
+                || hasAuthoredWhitespaceBefore(entry, prevEntry))) return false;
+        if (prevEntry != null && "ー".equals(entry.surface) && adjacent(prevEntry, entry)) return true;
         if (prevEntry != null && !isBlank(entry.readingGroupId)
                 && entry.readingGroupId.equals(prevEntry.readingGroupId)) return true;
         if (prevEntry != null && !isBlank(entry.projectionGroupId)
@@ -2615,7 +2791,7 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static boolean shouldMergeFillerContinuation(Entry entry, Entry prevEntry) {
         if (entry == null || prevEntry == null || entry.token == null || prevEntry.token == null) return false;
-        if (prevEntry.end != entry.start) return false;
+        if (!adjacent(prevEntry, entry)) return false;
         return "感動詞".equals(safe(entry.token.getPartOfSpeechLevel1()))
                 && "フィラー".equals(safe(entry.token.getPartOfSpeechLevel2()))
                 && "感動詞".equals(safe(prevEntry.token.getPartOfSpeechLevel1()))
@@ -2625,7 +2801,7 @@ public final class SpicyJapaneseChineseProcessor {
     /** UniDic splits colloquial だって as copular だ + adverbial particle って. */
     private static boolean shouldMergeDatte(Entry entry, Entry prevEntry) {
         if (entry == null || prevEntry == null || entry.token == null || prevEntry.token == null) return false;
-        if (prevEntry.end != entry.start) return false;
+        if (!adjacent(prevEntry, entry)) return false;
         return "だ".equals(prevEntry.surface)
                 && "助動詞".equals(safe(prevEntry.token.getPartOfSpeechLevel1()))
                 && "って".equals(entry.surface)
@@ -2640,7 +2816,7 @@ public final class SpicyJapaneseChineseProcessor {
      */
     private static boolean shouldMergeMekuSuffix(Entry entry, Entry prevEntry) {
         if (entry.token == null || prevEntry == null || prevEntry.token == null) return false;
-        if (prevEntry.end != entry.start) return false;
+        if (!adjacent(prevEntry, entry)) return false;
         return "接尾辞".equals(safe(entry.token.getPartOfSpeechLevel1()))
                 && "めく".equals(safe(entry.token.getLemma()))
                 && "名詞".equals(safe(prevEntry.token.getPartOfSpeechLevel1()));
@@ -2648,7 +2824,7 @@ public final class SpicyJapaneseChineseProcessor {
 
     private static boolean shouldMergeNonJapaneseAscii(Entry entry, Entry prevEntry) {
         if (entry == null || prevEntry == null) return false;
-        if (prevEntry.end != entry.start) return false;
+        if (!adjacent(prevEntry, entry)) return false;
         return isNonJapaneseAscii(entry.surface) && isNonJapaneseAscii(prevEntry.surface);
     }
 
@@ -2700,6 +2876,8 @@ public final class SpicyJapaneseChineseProcessor {
         switch (safe(kana)) {
             case "ファ": case "フィ": case "フェ": case "フォ":
             case "ティ": case "ディ": case "トゥ": case "ドゥ":
+            case "テュ": case "デュ": case "フュ": case "ヴュ": case "イェ":
+            case "クァ": case "クィ": case "クェ": case "クォ": case "グァ":
             case "ウィ": case "ウェ": case "ウォ":
             case "ツァ": case "ツィ": case "ツェ": case "ツォ":
             case "シェ": case "ジェ": case "チェ":
@@ -2714,6 +2892,8 @@ public final class SpicyJapaneseChineseProcessor {
         switch (safe(kana)) {
             case "ふぁ": case "ふぃ": case "ふぇ": case "ふぉ":
             case "てぃ": case "でぃ": case "とぅ": case "どぅ":
+            case "てゅ": case "でゅ": case "ふゅ": case "ゔゅ": case "いぇ":
+            case "くぁ": case "くぃ": case "くぇ": case "くぉ": case "ぐぁ":
             case "うぃ": case "うぇ": case "うぉ":
             case "つぁ": case "つぃ": case "つぇ": case "つぉ":
             case "しぇ": case "じぇ": case "ちぇ":
@@ -2980,6 +3160,7 @@ public final class SpicyJapaneseChineseProcessor {
                 {"や", "ya"}, {"ゆ", "yu"}, {"よ", "yo"},
                 {"ら", "ra"}, {"り", "ri"}, {"る", "ru"}, {"れ", "re"}, {"ろ", "ro"},
                 {"わ", "wa"}, {"を", "wo"}, {"ん", "n"},
+                {"ゐ", "i"}, {"ゑ", "e"}, {"ゎ", "wa"}, {"ゕ", "ka"}, {"ゖ", "ke"},
                 {"が", "ga"}, {"ぎ", "gi"}, {"ぐ", "gu"}, {"げ", "ge"}, {"ご", "go"},
                 {"ざ", "za"}, {"じ", "ji"}, {"ず", "zu"}, {"ぜ", "ze"}, {"ぞ", "zo"},
                 {"だ", "da"}, {"ぢ", "ji"}, {"づ", "zu"}, {"で", "de"}, {"ど", "do"},
@@ -2996,10 +3177,13 @@ public final class SpicyJapaneseChineseProcessor {
                 {"りゃ", "rya"}, {"りゅ", "ryu"}, {"りょ", "ryo"},
                 {"ぎゃ", "gya"}, {"ぎゅ", "gyu"}, {"ぎょ", "gyo"},
                 {"じゃ", "ja"}, {"じゅ", "ju"}, {"じょ", "jo"},
+                {"ぢゃ", "ja"}, {"ぢゅ", "ju"}, {"ぢょ", "jo"},
                 {"びゃ", "bya"}, {"びゅ", "byu"}, {"びょ", "byo"},
                 {"ぴゃ", "pya"}, {"ぴゅ", "pyu"}, {"ぴょ", "pyo"},
                 {"ふぁ", "fa"}, {"ふぃ", "fi"}, {"ふぇ", "fe"}, {"ふぉ", "fo"},
                 {"てぃ", "ti"}, {"でぃ", "di"}, {"とぅ", "tu"}, {"どぅ", "du"},
+                {"てゅ", "tyu"}, {"でゅ", "dyu"}, {"ふゅ", "fyu"}, {"ゔゅ", "vyu"}, {"いぇ", "ye"},
+                {"くぁ", "kwa"}, {"くぃ", "kwi"}, {"くぇ", "kwe"}, {"くぉ", "kwo"}, {"ぐぁ", "gwa"},
                 {"うぃ", "wi"}, {"うぇ", "we"}, {"うぉ", "wo"},
                 {"つぁ", "tsa"}, {"つぃ", "tsi"}, {"つぇ", "tse"}, {"つぉ", "tso"},
                 {"しぇ", "she"}, {"じぇ", "je"}, {"ちぇ", "che"},

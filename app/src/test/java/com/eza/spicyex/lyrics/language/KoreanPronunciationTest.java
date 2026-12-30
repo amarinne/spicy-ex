@@ -369,6 +369,24 @@ public class KoreanPronunciationTest {
     }
 
     @Test
+    public void commonRrAppliesChainedLiaisonAndDoubleL() {
+        assertEquals("eumageul", display("음악을", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("hanogeul", display("한옥을", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("gugageun", display("국악은", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("huin oseul ibeosseo", display("흰 옷을 입었어", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("dwisireun molla", display("뒷일은 몰라", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("dalla", display("달라", KoreanDisplayMode.RR_STANDARD));
+        assertEquals("meolli naraga", display("멀리 날아가", KoreanDisplayMode.RR_STANDARD));
+
+        assertEquals(Arrays.asList("eu", "ma", "geul"),
+                SpicyRomanizer.romanizeKoreanDisplayPieces("음악을", KoreanDisplayMode.RR_STANDARD));
+        assertEquals(Arrays.asList("i", "beo", "sseo"),
+                SpicyRomanizer.romanizeKoreanDisplayPieces("입었어", KoreanDisplayMode.RR_STANDARD));
+        assertEquals(Arrays.asList("dal", "la"),
+                SpicyRomanizer.romanizeKoreanDisplayPieces("달라", KoreanDisplayMode.RR_STANDARD));
+    }
+
+    @Test
     public void koreanDisplayModeRegressionCorpus() {
         assertEquals("han-guk-eo", display("한국어", KoreanDisplayMode.WORD_TRANSLIT));
         assertEquals("nunbit", display("눈빛", KoreanDisplayMode.RR_STANDARD));

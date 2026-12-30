@@ -39,7 +39,7 @@ final class AutoCardTakeover {
         return true;
     }
 
-    /** Reset session-scoped takeover intent on Android Auto disconnect or fresh connection. */
+    /** Reset session-scoped takeover intent on Android Auto disconnect. */
     synchronized boolean onDisconnect() {
         if (!userTakeoverWanted) return false;
         userTakeoverWanted = false;

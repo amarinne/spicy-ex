@@ -259,8 +259,12 @@ public final class Settings {
             );
 
     // --- Now Playing ---
+    public static final Setting<Boolean> NOW_PLAYING_THEATER = boolSetting(false,
+            "lyrics_now_playing_theater", LYRICS_SCREEN, "Now playing theater", true
+    );
+
     public static final Setting<String> LIVE_CARD_TAP_MODE = enumSetting(false,
-            "lyrics_live_card_tap_mode", LYRICS_SCREEN, "Tap card to open lyrics",
+            "lyrics_live_card_tap_mode", LYRICS_SCREEN, "Tap lyrics to switch view",
             LiveCardTapMode.class
     );
 

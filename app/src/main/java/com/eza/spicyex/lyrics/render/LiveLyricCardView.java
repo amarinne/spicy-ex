@@ -7,6 +7,7 @@ import com.eza.spicyex.lyrics.SyllableSegment;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Gravity;
@@ -52,6 +53,24 @@ public final class LiveLyricCardView extends LinearLayout {
     private final List<LineOverflowViewport> mountedOverflowViewports = new ArrayList<>();
     private String mountedConfigKey = "";
     private LiveCardOverflow mountedOverflowMode = LiveCardOverflow.WRAP;
+    private final FrozenInteractionGate interactionGate = new FrozenInteractionGate(
+            new FrozenInteractionGate.Host() {
+                @Override public void setClickable(boolean clickable) {
+                    LiveLyricCardView.this.setClickable(clickable);
+                }
+
+                @Override public void setDescendantFocusability(int focusability) {
+                    LiveLyricCardView.this.setDescendantFocusability(focusability);
+                }
+
+                @Override public void setImportantForAccessibility(int mode) {
+                    LiveLyricCardView.this.setImportantForAccessibility(mode);
+                }
+
+                @Override public void cancelPendingInputEvents() {
+                    LiveLyricCardView.this.cancelPendingInputEvents();
+                }
+            });
 
     public LiveLyricCardView(Context context) {
         super(context);
@@ -88,6 +107,20 @@ public final class LiveLyricCardView extends LinearLayout {
         mountedLine = null;
         mountedRowPlan = null;
         mountedLiveConfig = null;
+    }
+
+    /**
+     * Freezes or restores interaction across this card and all descendants (including linked
+     * outro credits in {@link SpicyOrgAttributionView}) while keeping {@code View.VISIBLE} intact
+     * so Spotify's {@code animateLayoutChanges} footer never runs a disappearing fade.
+     */
+    public void setFrozenForTheater(boolean frozen) {
+        interactionGate.setFrozen(frozen);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        return interactionGate.dispatchTouch(() -> super.dispatchTouchEvent(ev));
     }
 
     public void renderLine(Activity activity, AppliedLine line, LyricsRenderConfig config,
@@ -650,6 +683,55 @@ public final class LiveLyricCardView extends LinearLayout {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Owns frozen interaction state for {@link LiveLyricCardView} so freezing the card at
+     * {@code View.VISIBLE / alpha=0} blocks touch, child-link ({@link SpicyOrgAttributionView}),
+     * focus, and accessibility dispatch without consuming underlying native gestures or
+     * triggering the host footer's LayoutTransition.
+     */
+    static final class FrozenInteractionGate {
+        interface Host {
+            void setClickable(boolean clickable);
+            void setDescendantFocusability(int focusability);
+            void setImportantForAccessibility(int mode);
+            void cancelPendingInputEvents();
+        }
+
+        interface TouchDispatcher {
+            boolean dispatch();
+        }
+
+        private final Host host;
+        private boolean frozen;
+
+        FrozenInteractionGate(Host host) {
+            this.host = host;
+        }
+
+        boolean isFrozen() {
+            return frozen;
+        }
+
+        void setFrozen(boolean nextFrozen) {
+            if (frozen == nextFrozen) return;
+            frozen = nextFrozen;
+            host.setClickable(!nextFrozen);
+            host.setDescendantFocusability(
+                    nextFrozen ? FOCUS_BLOCK_DESCENDANTS : FOCUS_AFTER_DESCENDANTS);
+            host.setImportantForAccessibility(nextFrozen
+                    ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if (nextFrozen) {
+                host.cancelPendingInputEvents();
+            }
+        }
+
+        boolean dispatchTouch(TouchDispatcher superDispatch) {
+            if (frozen) return false;
+            return superDispatch != null && superDispatch.dispatch();
+        }
     }
 
     /** Single rounded shimmer bar matching LyricsSkeletonView for the compact live card. */

@@ -26,7 +26,7 @@ public final class SentenceGradientPlanner {
             return SentenceFill.lineGradient(gradientPosition(source, positionMs, smooth), length,
                     line.gradientStartCp, line.gradientEndCp - line.gradientStartCp);
         }
-        long fillEnd = line.bgLine ? line.endMs : LyricTimeline.fillEndMs(line);
+        long fillEnd = LyricTimeline.fillEndMs(line);
         List<SyllableSegment> spans = line.bgLine || line.sourceLine == null
                 ? null : line.sourceLine.syllables;
         if (!hasTiming(spans)) spans = line.syntheticWords ? null : line.words;

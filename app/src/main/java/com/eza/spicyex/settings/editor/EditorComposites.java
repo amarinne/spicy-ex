@@ -156,6 +156,10 @@ final class EditorComposites {
                 effect.storedLabel());
     }
 
+    private static String familyLabel(EditorRows rows, BackgroundEffect.Family family) {
+        return rows.s("background_family_" + family.key(), family.displayLabel());
+    }
+
     static boolean shouldApplyFixedEffect(BackgroundEffect selected, BackgroundEffect current) {
         return selected != null && selected != current;
     }
@@ -164,7 +168,23 @@ final class EditorComposites {
             EditorControlRenderer.Host host, BackgroundEffect current) {
         PanelDialog dialog = new PanelDialog(rows.activity(),
                 rows.s("background_effect_title", "Background effect"));
-        for (BackgroundEffect effect : BackgroundEffect.pickerValues()) {
+        String randomLabel = effectLabel(rows, BackgroundEffect.RANDOM);
+        TextView randomOption = dialog.option(randomLabel, BackgroundEffect.RANDOM == current, () -> {
+            if (!shouldApplyFixedEffect(BackgroundEffect.RANDOM, current)) return;
+            rows.apply(Settings.BACKGROUND_EFFECT, BackgroundEffect.RANDOM.storedLabel(),
+                    () -> host.backgroundStyleChanged(spec.element));
+        });
+        randomOption.setTag(EditorRows.choiceTag(Settings.BACKGROUND_EFFECT.key,
+                BackgroundEffect.RANDOM.storedLabel()));
+        randomOption.setContentDescription(randomLabel);
+        dialog.divider();
+        BackgroundEffect.Family lastFamily = null;
+        for (BackgroundEffect effect : BackgroundEffect.fixedValues()) {
+            BackgroundEffect.Family family = effect.family();
+            if (family != null && family != lastFamily) {
+                dialog.sectionHeading(familyLabel(rows, family));
+                lastFamily = family;
+            }
             String label = effectLabel(rows, effect);
             TextView option = dialog.option(label, effect == current, () -> {
                 if (!shouldApplyFixedEffect(effect, current)) return;
@@ -196,9 +216,16 @@ final class EditorComposites {
             removeViews(optionViews);
             choices.clear();
             int shown = 0;
+            BackgroundEffect.Family lastFamily = null;
             for (BackgroundEffect effect : BackgroundEffect.fixedValues()) {
                 String label = effectLabel(rows, effect);
-                if (!PickerSearch.matches(query[0], label, effect.stableId())) continue;
+                BackgroundEffect.Family family = effect.family();
+                String famLabel = family == null ? "" : familyLabel(rows, family);
+                if (!PickerSearch.matches(query[0], label, effect.stableId(), famLabel)) continue;
+                if (family != null && family != lastFamily) {
+                    optionViews.add(dialog.sectionHeading(famLabel));
+                    lastFamily = family;
+                }
                 PanelDialog.SwitchChoice choice = dialog.switchChoice(label,
                         working.contains(effect),
                         EditorRows.choiceTag(Settings.BACKGROUND_RANDOM_EFFECTS.key,

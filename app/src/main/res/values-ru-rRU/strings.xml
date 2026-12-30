@@ -51,7 +51,8 @@
     <string name="settings_cache_details_lyrics">Данные текстов песен</string>
     <string name="settings_cache_details_ai">Данные ИИ</string>
     <string name="settings_cache_details_close">Закрыть</string>
-    <string name="settings_label_lyrics_live_card_tap_mode">Открыть текст</string>
+    <string name="settings_label_lyrics_now_playing_theater">Театр в плеере</string>
+    <string name="settings_label_lyrics_live_card_tap_mode">Нажатие на текст для смены вида</string>
     <string name="settings_label_lyrics_live_card_tap_target">При тапе на строку</string>
     <string name="settings_label_lyrics_live_card_weight">Жирность шрифта</string>
     <string name="settings_label_lyrics_live_card_text_size">Размер текста</string>
@@ -283,6 +284,13 @@
     <string name="settings_label_lyric_background_random_effects">Эффекты для случайного выбора</string>
     <string name="settings_label_lyric_background_adaptive_speed">Адаптивная скорость</string>
     <string name="settings_option_random">Случайный</string>
+    <string name="settings_option_ribbed_glass">Рифлёное стекло</string>
+    <string name="settings_option_silk">Шёлк</string>
+    <string name="settings_layout_editor_background_family_artwork">Обложка</string>
+    <string name="settings_layout_editor_background_family_fluid">Плавные</string>
+    <string name="settings_layout_editor_background_family_material">Текстуры</string>
+    <string name="settings_layout_editor_background_family_geometry">Геометрия</string>
+    <string name="settings_layout_editor_background_family_minimal">Минимализм</string>
     <string name="settings_layout_editor_background_effect_title">Эффект фона</string>
     <string name="settings_layout_editor_background_effect_change">Изменить</string>
     <string name="settings_layout_editor_background_effect_change_description">Выберите эффект фона</string>

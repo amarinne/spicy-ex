@@ -566,7 +566,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
             AndroidAutoPrototype.rejectSurface(targetTag, sampleKey(sample), width, height, creditOutro);
             finishFades();
             clearAllSlots();
-            stage.removeAllViews(); rowHost = null; fontSp = 0; plannedLineFontSp = 0; plannedCreditFontSp = 0f; page = -1; needsSync = false;
+            releaseRowHost(); fontSp = 0; plannedLineFontSp = 0; plannedCreditFontSp = 0f; page = -1; needsSync = false;
             duet = false; duetSlots = new ArrayList<>();
             syncTapInteractivity();
             return;
@@ -833,8 +833,16 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         syncTapInteractivity();
     }
 
+    /** Slot hosts outlive their container, so free them before the next one adopts them. */
+    private void releaseRowHost() {
+        if (rowHost != null) rowHost.removeAllViews();
+        stage.removeAllViews();
+        rowHost = null;
+    }
+
     private void ensureRowHost() {
         if (rowHost != null && rowHost.getParent() == stage) return;
+        if (rowHost != null) releaseRowHost();
         rowHost = new LinearLayout(getContext());
         rowHost.setOrientation(LinearLayout.VERTICAL);
         rowHost.addView(slots[0].host, new LinearLayout.LayoutParams(-1, -2));
@@ -1655,13 +1663,18 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         return selected;
     }
 
-    static String sampleKey(Bundle value) {
-        if (value == null) return "";
-        Bundle row = value;
-        Bundle next = value.getBundle("next");
-        if (!value.getBoolean("stress") && next != null
+    /** Whether playback has reached the prefetched row, which then stands in for the current one. */
+    static boolean nextRowDue(Bundle value) {
+        return value != null && !value.getBoolean("stress") && value.getBundle("next") != null
                 && AutoPrototypePolicy.position(value.getLong("positionMs"), value.getLong("sampledAt"),
-                        value.getBoolean("playing"), value.getDouble("playbackRate", 1d), SystemClock.elapsedRealtime()) >= value.getLong("nextAtMs")) row = next;
+                        value.getBoolean("playing"), value.getDouble("playbackRate", 1d), SystemClock.elapsedRealtime()) >= value.getLong("nextAtMs");
+    }
+
+    static String sampleKey(Bundle value) { return sampleKey(value, nextRowDue(value)); }
+
+    static String sampleKey(Bundle value, boolean nextRowDue) {
+        if (value == null) return "";
+        Bundle row = nextRowDue ? value.getBundle("next") : value;
         return value.getInt("generation") + ":" + value.getString("trackUri", "")
                 + ":" + row.getInt("lineIndex", -1) + ":" + contentSignature(decode(row, value.getBoolean("stress")))
                 + ":" + row.getString("presentation", "") + ":" + value.getBoolean("stress")
@@ -1786,7 +1799,7 @@ public final class AutoLyricsView extends FrameLayout implements Choreographer.F
         stop();
         clearAllSlots();
         companion = null; duet = false; duetSlots = new ArrayList<>();
-        stage.removeAllViews(); rowHost = null;
+        releaseRowHost();
         pages = new ArrayList<>(); page = -1; plannedLineFontSp = 0; plannedCreditFontSp = 0f; planned = false; needsSync = false;
         contentKey = "";
         artwork = null;

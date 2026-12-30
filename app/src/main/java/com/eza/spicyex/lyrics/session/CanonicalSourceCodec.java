@@ -8,6 +8,7 @@ import com.google.gson.JsonParser;
 import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 import com.eza.spicyex.lyrics.Json;
+import com.eza.spicyex.lyrics.LrcTimestamps;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 
@@ -162,6 +163,7 @@ public final class CanonicalSourceCodec {
                 }
                 document.lines.add(line);
             }
+            LrcTimestamps.repairStored(document);
             if (document.lines.isEmpty()) return null;
             if (ProviderTimingPolicy.appliesTo(document)
                     && !ProviderTimingPolicy.normalizeAndValidate(document)) return null;

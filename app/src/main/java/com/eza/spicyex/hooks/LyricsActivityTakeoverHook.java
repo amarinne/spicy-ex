@@ -47,6 +47,7 @@ final class LyricsActivityTakeoverHook {
     private static final int TAG_COVERED_SIBLINGS = 0x53504C43; // SPLC
     private static final long KEEP_LYRICS_ACTIVITY_AFTER_MOUNT_MS = 3500L;
     private static final long[] EXTRA_INJECTION_DELAYS_MS = {450L, 950L, 1400L, 2400L};
+    private static final long[] NOW_PLAYING_EXTRA_DELAYS_MS = {0L, 40L, 120L, 300L, 700L, 1400L};
     private static final long MINI_PLAYER_STEADY_RETRY_MS = 3000L;
     private static final long MINI_PLAYER_STEADY_RETRY_MAX_MS = 10 * 60 * 1000L;
 
@@ -407,6 +408,7 @@ final class LyricsActivityTakeoverHook {
     private final class ExtraInjectionRetry implements Runnable {
         private final Activity activity;
         private final View decor;
+        private final long[] delaysMs;
         private int attempt;
         private long steadyElapsedMs;
         private boolean cancelled;
@@ -415,12 +417,16 @@ final class LyricsActivityTakeoverHook {
         ExtraInjectionRetry(Activity activity, View decor) {
             this.activity = activity;
             this.decor = decor;
+            this.delaysMs = NowPlayingInjector.isNowPlayingActivityName(activity.getClass().getName())
+                    ? NOW_PLAYING_EXTRA_DELAYS_MS : EXTRA_INJECTION_DELAYS_MS;
         }
 
         void postNext() {
             if (cancelled) return;
-            if (attempt < EXTRA_INJECTION_DELAYS_MS.length) {
-                decor.postDelayed(this, EXTRA_INJECTION_DELAYS_MS[attempt++]);
+            if (attempt < delaysMs.length) {
+                long delay = delaysMs[attempt++];
+                if (delay <= 0L) decor.post(this);
+                else decor.postDelayed(this, delay);
                 return;
             }
             // injectExtraLyricsButton's target (accessory_row) is only reached post-playback

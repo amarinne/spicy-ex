@@ -2,12 +2,12 @@
 
 Most options are available in **Spicy EX settings** inside Spotify.
 
-- **Lyrics:** fullscreen and now-playing synced lyrics with animated timing.
+- **Lyrics:** fullscreen, multi-line now-playing theater, and single-line synced lyrics with animated timing.
 - **Sources:** Spotify, Apple Music, AMLL, LRCLIB, QQ Music, NetEase, SpicyLyrics.org, and local TTML import.
 - **Readings:** Japanese, Chinese, Korean, Cyrillic, and Greek ([readings and transliteration](TRANSLITERATION.md)).
 - **Translation:** Google or [AI](#ai).
 - **Android Auto:** lyrics appear in the player and dashboard; tap a displayed synced lyric on Cielo media cards to expand when the dock can show mini-player controls. Root and LSPosed are required.
-- **Appearance:** typography, layout, animation, spacing, and animated background effects.
+- **Appearance:** typography, layout, animation, spacing, and grouped background effects (Artwork, Fluid, Material, Geometry, Minimal, or custom Random).
 - **Integration:** synchronized lyrics for HyperGlow lockscreen/AOD.
 
 Installation and troubleshooting: [FAQ](FAQ.md).

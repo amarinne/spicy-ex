@@ -26,7 +26,7 @@ public class BackgroundEffectSelectionTest {
         Picks picks = new Picks(0, 1, 2);
         BackgroundEffectSelection selection = new BackgroundEffectSelection(picks);
         BackgroundEffectPool pool = BackgroundEffectPool.of(
-                BackgroundEffect.KAWARP, BackgroundEffect.GOD_RAYS,
+                BackgroundEffect.KAWARP, BackgroundEffect.VORONOI,
                 BackgroundEffect.MESH_GRADIENT);
         assertEquals(BackgroundEffect.KAWARP,
                 selection.resolve("song-a", BackgroundEffect.RANDOM, pool));
@@ -40,7 +40,7 @@ public class BackgroundEffectSelectionTest {
         assertEquals(BackgroundEffect.MESH_GRADIENT,
                 selection.resolve("song-b", BackgroundEffect.RANDOM, pool));
         assertEquals(2, picks.calls);
-        assertEquals(BackgroundEffect.GOD_RAYS,
+        assertEquals(BackgroundEffect.VORONOI,
                 selection.resolve("song-a", BackgroundEffect.RANDOM, pool));
         assertEquals(3, picks.calls);
     }
@@ -50,7 +50,7 @@ public class BackgroundEffectSelectionTest {
         BackgroundEffectSelection selection = new BackgroundEffectSelection(picks);
         BackgroundEffectPool pool = BackgroundEffectPool.of(
                 BackgroundEffect.KAWARP, BackgroundEffect.MESH_GRADIENT,
-                BackgroundEffect.GOD_RAYS);
+                BackgroundEffect.VORONOI);
         assertEquals(BackgroundEffect.MESH_GRADIENT,
                 selection.resolve("song-a", BackgroundEffect.RANDOM, pool));
         assertEquals(BackgroundEffect.MESH_GRADIENT,
@@ -66,12 +66,12 @@ public class BackgroundEffectSelectionTest {
         assertEquals(BackgroundEffect.KAWARP,
                 selection.resolve("a", BackgroundEffect.RANDOM, first));
         BackgroundEffectPool stillIncludes = BackgroundEffectPool.of(
-                BackgroundEffect.KAWARP, BackgroundEffect.GOD_RAYS);
+                BackgroundEffect.KAWARP, BackgroundEffect.VORONOI);
         assertEquals(BackgroundEffect.KAWARP,
                 selection.resolve("a", BackgroundEffect.RANDOM, stillIncludes));
         assertEquals(1, picks.calls);
         BackgroundEffectPool excludes = BackgroundEffectPool.of(
-                BackgroundEffect.MESH_GRADIENT, BackgroundEffect.GOD_RAYS);
+                BackgroundEffect.MESH_GRADIENT, BackgroundEffect.VORONOI);
         assertEquals(BackgroundEffect.MESH_GRADIENT,
                 selection.resolve("a", BackgroundEffect.RANDOM, excludes));
         assertEquals(2, picks.calls);
@@ -82,19 +82,19 @@ public class BackgroundEffectSelectionTest {
         BackgroundEffectSelection selection = new BackgroundEffectSelection(picks);
         assertEquals(BackgroundEffect.MESH_GRADIENT, selection.resolve(
                 "a", BackgroundEffect.MESH_GRADIENT, BackgroundEffectPool.of(BackgroundEffect.KAWARP)));
-        assertEquals(BackgroundEffect.GOD_RAYS, selection.resolve(
-                "b", BackgroundEffect.GOD_RAYS, BackgroundEffectPool.DEFAULT));
+        assertEquals(BackgroundEffect.VORONOI, selection.resolve(
+                "b", BackgroundEffect.VORONOI, BackgroundEffectPool.DEFAULT));
         assertEquals(BackgroundEffect.KAWARP, selection.resolve(
                 "b", BackgroundEffect.KAWARP, BackgroundEffectPool.of(BackgroundEffect.MESH_GRADIENT)));
         assertEquals(0, picks.calls);
     }
 
     @Test public void aSingleEffectPoolCannotLoseItsLastEffect() {
-        BackgroundEffectPool pool = BackgroundEffectPool.of(BackgroundEffect.GOD_RAYS);
-        assertSame(pool, pool.toggle(BackgroundEffect.GOD_RAYS));
-        assertTrue(pool.includes(BackgroundEffect.GOD_RAYS));
+        BackgroundEffectPool pool = BackgroundEffectPool.of(BackgroundEffect.VORONOI);
+        assertSame(pool, pool.toggle(BackgroundEffect.VORONOI));
+        assertTrue(pool.includes(BackgroundEffect.VORONOI));
         BackgroundEffectPool next = pool.toggle(BackgroundEffect.MESH_GRADIENT);
-        assertTrue(next.includes(BackgroundEffect.GOD_RAYS));
+        assertTrue(next.includes(BackgroundEffect.VORONOI));
         assertTrue(next.includes(BackgroundEffect.MESH_GRADIENT));
     }
 }

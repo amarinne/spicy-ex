@@ -32,14 +32,29 @@ public class AutoCompactPlacementTest {
     }
 
     @Test public void preCieloBackgroundArtCardKeepsArtworkSlot() {
-        // Gearhead 18.1 at 1280x720: 410x700dp card draws art as background (slot 2 arg null).
+        // Gearhead 18.1 at 1280x720 and Gearhead 18.3 forced to Coolwalk both draw art as card
+        // background (slot 2 arg null) while still laying out slot 2 on both full-height and
+        // stacked half-height Coolwalk cards (>=240dp tall).
         float w181 = AutoCompactPlacement.WIDE_THRESHOLD_PRE_18_3_DP;
         assertEquals(AutoCompactPlacement.SlotMode.ARTWORK_SLOT,
                 AutoCompactPlacement.chooseSlotMode(false, 410f, 700f, w181, false, false));
-        assertEquals(AutoCompactPlacement.SlotMode.METADATA_SLOT,
+        assertEquals(AutoCompactPlacement.SlotMode.ARTWORK_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, 303f, 486f, W183, false, false));
+        assertEquals(AutoCompactPlacement.SlotMode.ARTWORK_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, 303f, 283f, W183, false, false));
+        assertEquals(AutoCompactPlacement.SlotMode.ARTWORK_SLOT,
                 AutoCompactPlacement.chooseSlotMode(false, 410f, 700f, W183, false, false));
+        assertEquals(AutoCompactPlacement.SlotMode.ARTWORK_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, 492f, 500f, W183, false, false));
+        // Short 18.3 Cielo horizontal strips (<240dp) without native artwork slot still use METADATA_SLOT.
+        assertEquals(AutoCompactPlacement.SlotMode.METADATA_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, 420f, 196f, W183, true, false));
+        assertEquals(AutoCompactPlacement.SlotMode.METADATA_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, 420f, 239f, W183, false, false));
         assertEquals(AutoCompactPlacement.SlotMode.METADATA_SLOT,
                 AutoCompactPlacement.chooseSlotMode(false, 600f, 196f, w181, false, false));
+        assertEquals(AutoCompactPlacement.SlotMode.METADATA_SLOT,
+                AutoCompactPlacement.chooseSlotMode(false, Float.NaN, Float.NaN, W183, false, false));
     }
 
     @Test public void bucketAndWideArtThresholdsMatchGearhead183ExactBoundaries() {

@@ -684,8 +684,11 @@ public final class SettingsPanel implements SettingRowFactory.Host, PanelDialogs
                 rows.patchRow(row, entry);
             }
             if (row != null) {
-                card.removeView(row);
-                card.addView(row, Math.min(i, card.getChildCount()));
+                int targetIndex = Math.min(i, Math.max(0, card.getChildCount() - 1));
+                if (card.indexOfChild(row) != targetIndex) {
+                    card.removeView(row);
+                    card.addView(row, Math.min(i, card.getChildCount()));
+                }
             }
         }
         refreshAiDynamicBlock(card, target);

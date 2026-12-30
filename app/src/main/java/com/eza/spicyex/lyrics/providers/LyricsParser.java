@@ -17,6 +17,7 @@ import com.google.gson.JsonParser;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.BackgroundLine;
 import com.eza.spicyex.lyrics.Json;
+import com.eza.spicyex.lyrics.LrcTimestamps;
 import com.eza.spicyex.lyrics.LyricsDocument;
 import com.eza.spicyex.lyrics.LyricsLine;
 import com.eza.spicyex.lyrics.language.SpicyJapaneseChineseProcessor;
@@ -29,8 +30,6 @@ import com.eza.spicyex.lyrics.ProviderTimingPolicy;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.eza.spicyex.xposed.platform.XpLog;
 import static com.eza.spicyex.lyrics.LyricUtils.cleanInvisibles;
@@ -41,7 +40,6 @@ import static com.eza.spicyex.lyrics.LyricUtils.trackIdFromUri;
 /** Source adapters for remote (Apple Music, Spicy-shaped JSON) and LRCLIB lyric payloads. */
 public final class LyricsParser implements LyricsRepository.Parser {
     private static final String TAG = "[SpotifyPlusSpicyParser]";
-    static final Pattern LRC_TIMESTAMP = Pattern.compile("^\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]\\s*(.*)$");
     private static final String[] SMALL_INTS = new String[64];
     static {
         for (int i = 0; i < SMALL_INTS.length; i++) SMALL_INTS[i] = Integer.toString(i);
@@ -218,24 +216,12 @@ public final class LyricsParser implements LyricsRepository.Parser {
     }
 
     void parseLrcLines(String synced, LyricsDocument doc) {
-        String[] rawLines = synced.split("\\r?\\n");
-        for (String rawLine : rawLines) {
-            Matcher matcher = LRC_TIMESTAMP.matcher(cleanInvisibles(rawLine));
-            if (!matcher.matches()) continue;
-            long minutes = parseLongSafe(matcher.group(1));
-            long seconds = parseLongSafe(matcher.group(2));
-            String fraction = matcher.group(3);
-            long millis = 0;
-            if (fraction != null && !fraction.isEmpty()) {
-                String ms = (fraction + "000").substring(0, 3);
-                millis = parseLongSafe(ms);
-            }
-            String text = cleanInvisibles(matcher.group(4));
+        for (LrcTimestamps.Row row : LrcTimestamps.rows(synced)) {
             LyricsLine line = new LyricsLine();
-            line.startMs = minutes * 60000 + seconds * 1000 + millis;
+            line.startMs = row.startMs;
             if (doc.startTimeMs <= 0 && line.startMs > 0) doc.startTimeMs = line.startMs;
-            line.text = isBlank(text) ? "♪" : text;
-            line.interlude = isBlank(text);
+            line.text = isBlank(row.text) ? "♪" : row.text;
+            line.interlude = isBlank(row.text);
             applySecondaryText(line, new JsonObject());
             doc.lines.add(line);
         }
@@ -322,7 +308,7 @@ public final class LyricsParser implements LyricsRepository.Parser {
             if (!item.isJsonObject()) continue;
             JsonObject object = item.getAsJsonObject();
             String type = Json.optString(object, "Type", "type");
-            if (type == null || "Vocal".equalsIgnoreCase(type)) {
+            if (isBlank(type) || "Vocal".equalsIgnoreCase(type)) {
                 String text = SpicyOrgPolicy.isRestricted(doc)
                     ? safe(Json.optString(object, "Text", "text"))
                     : cleanInvisibles(Json.optString(object, "Text", "text"));
@@ -352,7 +338,7 @@ public final class LyricsParser implements LyricsRepository.Parser {
             if (!item.isJsonObject()) continue;
             JsonObject object = item.getAsJsonObject();
             String type = Json.optString(object, "Type", "type");
-            if (type != null && !"Vocal".equalsIgnoreCase(type)) continue;
+            if (!isBlank(type) && !"Vocal".equalsIgnoreCase(type)) continue;
             JsonObject lead = Json.optObject(object, "Lead", "lead");
             if (lead == null) continue;
             JsonArray syllables = Json.optArray(lead, "Syllables", "syllables");

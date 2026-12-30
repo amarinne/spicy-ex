@@ -98,10 +98,14 @@ public final class ControlRegistry {
     /** The picture-in-picture options follow the PiP switch. */
     private static final Visibility PIP_ON = context ->
             Boolean.TRUE.equals(context.settings.get(Settings.PIP_ENABLED));
-    /** The card tap target only matters while a tap opens lyrics. */
+    /** True while Now playing theater is enabled. */
+    private static final Visibility THEATER_ON = context ->
+            Boolean.TRUE.equals(context.settings.get(Settings.NOW_PLAYING_THEATER));
+    /** The card tap target only matters when theater is off and a card tap opens lyrics. */
     private static final Visibility CARD_TAP_ON = context ->
-            context.settings.get(Settings.LIVE_CARD_TAP_MODE, LiveCardTapMode.class)
-                    != LiveCardTapMode.OFF;
+            !THEATER_ON.test(context)
+                    && context.settings.get(Settings.LIVE_CARD_TAP_MODE, LiveCardTapMode.class)
+                            != LiveCardTapMode.OFF;
     /** The Apple section exists only while the animation style is Apple Music. */
     private static final Visibility APPLE_STYLE = APPLE;
     /** The language pack is installed, so the Japanese reading rows can show. */
@@ -403,6 +407,7 @@ public final class ControlRegistry {
         panelChoice(rows, Settings.CACHE_SIZE, Visibility.ALWAYS);
         // Layout editor. The looks are edited on the screen itself; tap behaviour and transition
         // feel stay in the ordinary settings rows.
+        panelToggle(rows, Settings.NOW_PLAYING_THEATER, Visibility.ALWAYS);
         panelChoice(rows, Settings.LIVE_CARD_TAP_MODE, Visibility.ALWAYS);
         panelChoice(rows, Settings.LIVE_CARD_TAP_TARGET, CARD_TAP_ON);
         panelChoice(rows, Settings.TRANSITION_FEEL, Visibility.ALWAYS);

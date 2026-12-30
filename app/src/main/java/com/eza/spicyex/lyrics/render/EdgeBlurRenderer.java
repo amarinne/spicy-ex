@@ -11,31 +11,54 @@ final class EdgeBlurRenderer {
 
     /** Readout text sits over this; the pyramid's coarsest level caps the radius at 48px. */
     static final float MAX_RADIUS_DP = 14f;
+    /** Softer progressive mist radius for lyric viewport edge dissolves (coupled with alpha fade). */
+    static final float DISSOLVE_MAX_RADIUS_DP = 7.5f;
 
     private final int width, height;
     private final int[] lengths;
     private final float radius;
+    private final boolean dissolve;
     private final RenderNode[] sources = new RenderNode[2];
     private final EdgeBlurPyramid[] pyramids = new EdgeBlurPyramid[2];
 
     EdgeBlurRenderer(int w, int h, int top, int bottom, float density) {
+        this(w, h, top, bottom, density, MAX_RADIUS_DP, EdgeBlurPyramid.FULL_FRACTION, false);
+    }
+
+    /**
+     * Single-pass progressive mist-blur + eased alpha dissolve for lyric viewport edges.
+     * Starts at zero blur and full opacity at the inner boundary (zero waterline seam) and
+     * melts to transparent mist at the outer edge without needing an extra saveLayer.
+     */
+    static EdgeBlurRenderer forEdgeDissolve(int w, int h, int top, int bottom, float density) {
+        return new EdgeBlurRenderer(w, h, top, bottom, density, DISSOLVE_MAX_RADIUS_DP, 0f, true);
+    }
+
+    private EdgeBlurRenderer(int w, int h, int top, int bottom, float density,
+                             float maxRadiusDp, float fullFraction, boolean fadeOut) {
         width = w;
         height = h;
         lengths = new int[]{top, bottom};
-        radius = MAX_RADIUS_DP * density;
+        radius = maxRadiusDp * density;
+        dissolve = fadeOut;
         // Overfetch past the band so the blur near its inner boundary samples real content.
-        int padding = (int) Math.ceil(radius * 3f) + 2;
+        int padding = (int) Math.ceil(radius * (fadeOut ? 2.5f : 3f)) + 2;
         for (int edge = 0; edge < 2; edge++) {
             if (lengths[edge] <= 0) continue;
             int captured = Math.min(h, lengths[edge] + padding);
             sources[edge] = new RenderNode("Lyric edge source");
             sources[edge].setPosition(0, 0, width, captured);
-            pyramids[edge] = new EdgeBlurPyramid(width, captured, lengths[edge]);
+            pyramids[edge] = new EdgeBlurPyramid(width, captured, lengths[edge], fullFraction, fadeOut);
         }
     }
 
     boolean fits(int w, int h, int top, int bottom) {
-        return w == width && h == height && top == lengths[0] && bottom == lengths[1];
+        return fits(w, h, top, bottom, dissolve);
+    }
+
+    boolean fits(int w, int h, int top, int bottom, boolean fadeOut) {
+        return w == width && h == height && top == lengths[0] && bottom == lengths[1]
+                && fadeOut == dissolve;
     }
 
     /** Draws each band over the visible area; scale fades the radius in or out with its dock. */

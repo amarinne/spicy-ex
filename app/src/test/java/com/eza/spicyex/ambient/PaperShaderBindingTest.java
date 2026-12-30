@@ -35,21 +35,51 @@ public class PaperShaderBindingTest {
     }
 
     @Test
-    public void singleColorDeclarationsAdvanceThePaletteCursor() {
+    public void darkBackdropShadersGetDeepTintedCanvasAndKeepLeadColorInForeground() {
         PaperShaderCatalog.Spec spec = PaperShaderCatalog.get("dot-orbit");
         assertNotNull(spec);
-        int[] palette = {0x00112233, 0x00445566};
+        int[] palette = {0xfff0b840, 0xff2266cc};
         Map<String, float[]> colors = PaperShaderBinding.paletteUniforms(spec, palette);
         float[] back = colors.get("u_colorBack");
         assertNotNull(back);
         assertEquals(4, back.length);
-        assertEquals(0x11 / 255f, back[0], 1e-6f);
+        int expectedBack = AmbientArtworkPalette.deepBackdropColor(palette[0]);
+        assertEquals(((expectedBack >> 16) & 0xff) / 255f, back[0], 1e-6f);
+        assertEquals(((expectedBack >> 8) & 0xff) / 255f, back[1], 1e-6f);
+        assertEquals((expectedBack & 0xff) / 255f, back[2], 1e-6f);
         assertEquals(1f, back[3], 0f);
         float[] dots = colors.get("u_colors");
         assertNotNull(dots);
-        // u_colorBack consumed slot zero, so the dot array begins on the second palette entry.
-        assertEquals(0x44 / 255f, dots[0], 1e-6f);
-        assertEquals(0x11 / 255f, dots[4], 1e-6f);
+        // Dark-backdrop u_colorBack does not consume slot zero, so foreground begins on palette[0].
+        assertEquals(0xf0 / 255f, dots[0], 1e-6f);
+        assertEquals(0x22 / 255f, dots[4], 1e-6f);
+    }
+
+    @Test
+    public void nonDarkColorBackShadersStillAdvanceThePaletteCursor() {
+        PaperShaderCatalog.Spec spec = PaperShaderCatalog.get("perlin-noise");
+        assertNotNull(spec);
+        int[] palette = {0x00112233, 0x00445566};
+        Map<String, float[]> colors = PaperShaderBinding.paletteUniforms(spec, palette);
+        float[] back = colors.get("u_colorBack");
+        float[] front = colors.get("u_colorFront");
+        assertNotNull(back);
+        assertNotNull(front);
+        assertEquals(0x11 / 255f, back[0], 1e-6f);
+        assertEquals(0x44 / 255f, front[0], 1e-6f);
+    }
+
+    @Test
+    public void smokeRingTunedColorCountMakesThreeSlotsOpaque() {
+        PaperShaderCatalog.Spec spec = PaperShaderCatalog.get("smoke-ring");
+        assertNotNull(spec);
+        int[] palette = {0xffd83028, 0xfff29a2e, 0xff361216};
+        float[] colors = PaperShaderBinding.paletteUniforms(spec, palette).get("u_colors");
+        assertNotNull(colors);
+        for (int slot = 0; slot < 3; slot++) {
+            assertEquals("slot " + slot + " must be opaque", 1f, colors[slot * 4 + 3], 0f);
+        }
+        assertEquals(0f, colors[3 * 4 + 3], 0f);
     }
 
     @Test
@@ -83,8 +113,9 @@ public class PaperShaderBindingTest {
     }
 
     @Test
-    public void everyBoundColorComesFromThePalette() {
+    public void everyBoundColorComesFromThePaletteOrItsDeepBackdrop() {
         int[] palette = {0xff102030, 0xff405060, 0xff708090, 0xffa0b0c0};
+        int deepBackdrop = AmbientArtworkPalette.deepBackdropColor(palette[0]);
         for (PaperShaderCatalog.Spec spec : PaperShaderCatalog.all()) {
             Map<String, float[]> colors = PaperShaderBinding.paletteUniforms(spec, palette);
             for (Map.Entry<String, float[]> entry : colors.entrySet()) {
@@ -92,7 +123,7 @@ public class PaperShaderBindingTest {
                 for (int slot = 0; slot < values.length / 4; slot++) {
                     assertTrue(spec.id + " " + entry.getKey() + " slot " + slot
                                     + " kept a catalog demo colour",
-                            matchesPalette(values, slot, palette));
+                            matchesPalette(values, slot, palette, deepBackdrop));
                 }
             }
         }
@@ -109,17 +140,20 @@ public class PaperShaderBindingTest {
         }
     }
 
-    private static boolean matchesPalette(float[] values, int slot, int[] palette) {
+    private static boolean matchesPalette(float[] values, int slot, int[] palette, int deepBackdrop) {
+        if (matchesColor(values, slot, deepBackdrop)) return true;
         for (int color : palette) {
-            float red = ((color >> 16) & 0xff) / 255f;
-            float green = ((color >> 8) & 0xff) / 255f;
-            float blue = (color & 0xff) / 255f;
-            if (Math.abs(values[slot * 4] - red) < 1e-5f
-                    && Math.abs(values[slot * 4 + 1] - green) < 1e-5f
-                    && Math.abs(values[slot * 4 + 2] - blue) < 1e-5f) {
-                return true;
-            }
+            if (matchesColor(values, slot, color)) return true;
         }
         return false;
+    }
+
+    private static boolean matchesColor(float[] values, int slot, int color) {
+        float red = ((color >> 16) & 0xff) / 255f;
+        float green = ((color >> 8) & 0xff) / 255f;
+        float blue = (color & 0xff) / 255f;
+        return Math.abs(values[slot * 4] - red) < 1e-5f
+                && Math.abs(values[slot * 4 + 1] - green) < 1e-5f
+                && Math.abs(values[slot * 4 + 2] - blue) < 1e-5f;
     }
 }

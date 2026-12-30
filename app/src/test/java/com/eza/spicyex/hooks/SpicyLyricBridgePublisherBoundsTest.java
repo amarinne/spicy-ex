@@ -255,6 +255,59 @@ public class SpicyLyricBridgePublisherBoundsTest {
                 context.providerCalls);
     }
 
+    /** HyperGlow drops a state after three seconds, so an answering provider needs every heartbeat. */
+    @Test
+    public void answeringProviderCarriesEveryHeartbeatWhileTheBindStaysRefused() throws Exception {
+        for (int i = 0; i < 5; i++) context.providerCallOutcomes.add("return");
+
+        publisher.enable();                          // declined bind #1
+        SystemClock.setElapsedRealtimeForTest(EXPIRED_CLOCK_MS);
+        for (int beat = 0; beat < 5; beat++) {
+            SystemClock.setElapsedRealtimeForTest(EXPIRED_CLOCK_MS + beat * 1_000L);
+            publisher.publish(state("row " + beat));
+            assertTrue(awaitProviderDrain());
+        }
+
+        assertEquals("Each heartbeat reaches the provider that answers", 5,
+                context.providerCalls.size());
+        assertEquals("The refused bind still waits for its own window", 2, context.bindServiceCalls);
+
+        SystemClock.setElapsedRealtimeForTest(EXPIRED_CLOCK_MS + 5_000L);
+        publisher.publish(state("refused"));         // outcomes ran out: the provider refuses
+        assertTrue(awaitProviderDrain());
+        assertEquals(6, context.providerCalls.size());
+        SystemClock.setElapsedRealtimeForTest(EXPIRED_CLOCK_MS + 6_000L);
+        publisher.publish(state("held"));
+        assertTrue(awaitProviderDrain());
+        assertEquals("A refusal closes the path again", 6, context.providerCalls.size());
+    }
+
+    /** A replaced entry must not jump ahead of a later one: the last demand decides what shows. */
+    @Test
+    public void stagedProviderPayloadsKeepDemandOrder() throws Exception {
+        context.providerCallOutcomes.add("return");
+        context.providerCallOutcomes.add("block");
+        for (int i = 0; i < 4; i++) context.providerCallOutcomes.add("return");
+        CountDownLatch gate = new CountDownLatch(1);
+        context.providerCallGate = gate;
+
+        publisher.enable();
+        SystemClock.setElapsedRealtimeForTest(EXPIRED_CLOCK_MS);
+        publisher.publish(state("first"));
+        assertTrue(awaitProviderDrain());
+        publisher.publish(state("parked"));
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (context.providerCalls.size() < 2 && System.nanoTime() < deadline) Thread.sleep(2L);
+
+        publisher.publish(state("stale"));
+        publisher.clear("producer", 1);
+        publisher.publish(state("current"));
+        gate.countDown();
+        assertTrue(awaitProviderDrain());
+        assertEquals("publish", context.providerCalls.get(context.providerCalls.size() - 1));
+        assertTrue("The clear still goes out", context.providerCalls.contains("clear"));
+    }
+
     private boolean awaitProviderDrain() throws Exception {
         Field queued = field("providerDrainQueued");
         long deadline = System.nanoTime() + 2_000_000_000L;

@@ -215,6 +215,14 @@ public final class LyricsLineViewState {
         applyRowFrame(line, styleBatcher, opacity, blurPx, false);
     }
 
+    /** Effective row alpha applied by {@link #applyRowFrame} (pure, unit-tested). */
+    static float effectiveRowAlpha(float opacity, float blurPx, boolean appleStyle,
+                                   float entranceProgress) {
+        if (!appleStyle) return opacity;
+        float fade = 1f - BLUR_FADE * Math.min(1f, Math.max(0f, blurPx) / BLUR_FADE_FULL_PX);
+        return opacity * fade * entranceProgress;
+    }
+
     /** @param appleStyle animation style is "Apple Music": only then does a blurred row also dim. */
     public static void applyRowFrame(AppliedLine line, FrameStyleBatcher styleBatcher, float opacity,
                                      float blurPx, boolean appleStyle) {
@@ -223,11 +231,8 @@ public final class LyricsLineViewState {
         // Apple's out-of-focus lines don't just soften, they recede: dimming in step with the
         // blur lets the smeared glyphs dissolve into the background instead of sitting on top
         // of it as a bright haze. Other styles keep opacity untouched.
-        float fade = appleStyle
-                ? 1f - BLUR_FADE * Math.min(1f, Math.max(0f, blurPx) / BLUR_FADE_FULL_PX)
-                : 1f;
         styleBatcher.applyAlphaIfChanged(state(line).rowView,
-                appleStyle ? opacity * fade * state(line).entranceProgress : opacity);
+                effectiveRowAlpha(opacity, blurPx, appleStyle, state(line).entranceProgress));
         styleBatcher.queueBlurIfChanged(state(line).rowView, blur, 0.25f);
     }
 
@@ -235,6 +240,16 @@ public final class LyricsLineViewState {
         if (line == null) return;
         AppliedLineRenderState st = state(line);
         if (st.mainView != null) st.mainView.setLineShadow(intensity);
+        if (st.romanView != null) st.romanView.setLineShadow(intensity);
+        if (st.translationView != null) st.translationView.setLineShadow(intensity);
+        if (st.timedRomanRow instanceof GlowFlexbox) {
+            ((GlowFlexbox) st.timedRomanRow).setLineShadowIntensity(intensity);
+        }
+        if (st.dotViews != null) {
+            for (SpicyAnimatedTextView dot : st.dotViews) {
+                if (dot != null) dot.setLineShadow(intensity);
+            }
+        }
         View container = line.words != null && !line.words.isEmpty()
                 ? LyricsSyllableViewState.parentView(line.words.get(0)) : null;
         if (container instanceof GlowFlexbox) ((GlowFlexbox) container).setLineShadowIntensity(intensity);
@@ -273,12 +288,20 @@ public final class LyricsLineViewState {
         float current = view.getScaleX();
         float pivot = view.getPivotX();
         float left = FIT_LOC[0] - pivot * (1f - current);
+        return fitScaleForExtent(left, view.getWidth(), FIT_EXTENT[0], FIT_EXTENT[1],
+                oppositeAligned, scale, screenWidth, marginPx);
+    }
+
+    static float fitScaleForExtent(float left, float viewWidth, float extentLeft, float extentRight,
+                                   boolean oppositeAligned, float scale,
+                                   float screenWidth, float marginPx) {
+        if (scale <= 1f || viewWidth <= 0f || screenWidth <= 0f) return scale;
         float max;
         if (oppositeAligned) {
-            float span = view.getWidth() - FIT_EXTENT[0];
-            max = span <= 0f ? scale : (left + view.getWidth() - marginPx) / span;
+            float span = viewWidth - extentLeft;
+            max = span <= 0f ? scale : (left + viewWidth - marginPx) / span;
         } else {
-            max = FIT_EXTENT[1] <= 0f ? scale : (screenWidth - marginPx - left) / FIT_EXTENT[1];
+            max = extentRight <= 0f ? scale : (screenWidth - marginPx - left) / extentRight;
         }
         return Math.max(1f, Math.min(scale, max));
     }

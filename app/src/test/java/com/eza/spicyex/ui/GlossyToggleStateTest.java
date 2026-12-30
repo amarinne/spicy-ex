@@ -48,4 +48,22 @@ public class GlossyToggleStateTest {
         // Calling syncChecked(false) again is a no-op.
         assertFalse(state.syncChecked(false));
     }
+
+    @Test
+    public void detachMidAnimationSettlesProgressToCheckedState() {
+        GlossyToggle.ToggleState state = new GlossyToggle.ToggleState();
+        state.syncChecked(true);
+        assertEquals(1f, state.progress, 0f);
+
+        assertEquals(GlossyToggle.ToggleState.Action.ANIMATE_AND_NOTIFY,
+                state.setChecked(false, true, true));
+        assertFalse(state.checked);
+        assertTrue(state.animating);
+        assertEquals(1f, state.progress, 0f);
+
+        // Detaching while the off-slide animator has not stepped yet must settle progress to 0f.
+        state.finishAnimation();
+        assertFalse(state.animating);
+        assertEquals(0f, state.progress, 0f);
+    }
 }

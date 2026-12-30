@@ -22,7 +22,8 @@
     <string name="settings_cache_details_lyrics">歌词缓存数据</string>
     <string name="settings_cache_details_ai">AI 缓存数据</string>
     <string name="settings_cache_details_close">关闭</string>
-    <string name="settings_label_lyrics_live_card_tap_mode">点击卡片打开歌词</string>
+    <string name="settings_label_lyrics_now_playing_theater">正在播放剧场</string>
+    <string name="settings_label_lyrics_live_card_tap_mode">点击歌词切换视图</string>
     <string name="settings_label_lyrics_live_card_weight">歌词字重</string>
     <string name="settings_label_lyrics_live_card_text_size">文字大小</string>
     <string name="settings_label_lyrics_live_card_text_size_custom">自定义大小</string>
@@ -340,6 +341,13 @@
     <string name="settings_label_lyric_background_random_effects">随机轮换效果</string>
     <string name="settings_label_lyric_background_adaptive_speed">自适应速度</string>
     <string name="settings_option_random">随机</string>
+    <string name="settings_option_ribbed_glass">长虹玻璃</string>
+    <string name="settings_option_silk">丝绸</string>
+    <string name="settings_layout_editor_background_family_artwork">封面</string>
+    <string name="settings_layout_editor_background_family_fluid">流体</string>
+    <string name="settings_layout_editor_background_family_material">材质</string>
+    <string name="settings_layout_editor_background_family_geometry">几何</string>
+    <string name="settings_layout_editor_background_family_minimal">极简</string>
     <string name="settings_layout_editor_background_effect_title">背景效果</string>
     <string name="settings_layout_editor_background_effect_change">更改</string>
     <string name="settings_layout_editor_background_effect_change_description">选择背景效果</string>

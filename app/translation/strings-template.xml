@@ -76,7 +76,8 @@
     <string name="settings_cache_details_lyrics">Lyric data cached</string>
     <string name="settings_cache_details_ai">AI data cached</string>
     <string name="settings_cache_details_close">Close</string>
-    <string name="settings_label_lyrics_live_card_tap_mode">Tap card to open lyrics</string>
+    <string name="settings_label_lyrics_now_playing_theater">Now playing theater</string>
+    <string name="settings_label_lyrics_live_card_tap_mode">Tap lyrics to switch view</string>
     <string name="settings_label_lyrics_live_card_tap_target">Card tap target</string>
     <string name="settings_label_lyrics_live_card_weight">Lyric weight</string>
     <string name="settings_label_lyrics_live_card_text_size">Text size</string>
@@ -697,6 +698,13 @@
     <string name="settings_option_metaballs">Metaballs</string>
     <string name="settings_option_pulsing_border">Pulsing Border</string>
     <string name="settings_option_grain_gradient">Grain Gradient</string>
+    <string name="settings_option_ribbed_glass">Ribbed Glass</string>
+    <string name="settings_option_silk">Silk</string>
+    <string name="settings_layout_editor_background_family_artwork">Artwork</string>
+    <string name="settings_layout_editor_background_family_fluid">Fluid</string>
+    <string name="settings_layout_editor_background_family_material">Material</string>
+    <string name="settings_layout_editor_background_family_geometry">Geometry</string>
+    <string name="settings_layout_editor_background_family_minimal">Minimal</string>
     <string name="settings_layout_editor_background_effect_title">Background effect</string>
     <string name="settings_layout_editor_background_effect_change">Change</string>
     <string name="settings_layout_editor_background_effect_change_description">Choose background effect</string>

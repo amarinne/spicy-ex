@@ -58,6 +58,9 @@ public final class ProcessedLyricsCache {
     /**
      * Reading-plan/cache identity.
      *
+     * <p>v13 drops Japanese readings cached before long marks were resolved from okurigana and
+     * づ/ぢ were restored, such as 聞いて cached as きくて.
+     *
      * <p>v12 drops Mandarin eza readings cached under revision 2 ({@code eza-2026-11-12.2}).
      * Revision 3 ({@code eza-2026-11-15.3}) normalizes 一/不 at layer 1, keeps a neutral's real
      * tone, applies the tone-4 pass across the whole line, and emits neutral pitch classes 0/6/7
@@ -88,7 +91,7 @@ public final class ProcessedLyricsCache {
      * v3 stored both as {@code line-fallback}, so keeping it would let cached Russian/Greek local
      * readings be billed and overwritten by Sound AI after upgrade.
      */
-    public static final int READING_SCHEMA_VERSION = 12;
+    public static final int READING_SCHEMA_VERSION = 14;
     private static final int RECORD_SCHEMA_VERSION = 1;
     private static final Gson GSON = new Gson();
 

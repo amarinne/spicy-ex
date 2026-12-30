@@ -238,9 +238,32 @@ public final class FuriganaText {
             }
         };
 
+        /** True during drop-shadow passes so ruby keeps the shadow paint color instead of rubyColor. */
+        private static final ThreadLocal<Boolean> SHADOW_PASS = new ThreadLocal<Boolean>() {
+            @Override
+            protected Boolean initialValue() {
+                return Boolean.FALSE;
+            }
+        };
+
         /** Call before drawing a layout so each reading is drawn once in that pass. */
         static void onBeginDraw() {
             DRAW_CYCLE.set(DRAW_CYCLE.get() + 1L);
+        }
+
+        /** Starts a drop-shadow draw cycle where ruby inherits the shadow paint color. */
+        static void onBeginShadowDraw() {
+            DRAW_CYCLE.set(DRAW_CYCLE.get() + 1L);
+            SHADOW_PASS.set(Boolean.TRUE);
+        }
+
+        /** Ends a drop-shadow draw cycle started by {@link #onBeginShadowDraw()}. */
+        static void onEndShadowDraw() {
+            SHADOW_PASS.set(Boolean.FALSE);
+        }
+
+        static boolean isShadowPass() {
+            return Boolean.TRUE.equals(SHADOW_PASS.get());
         }
 
         private boolean consumeToDraw() {
@@ -287,10 +310,11 @@ public final class FuriganaText {
             Typeface oldTypeface = paint.getTypeface();
             Paint.FontMetricsInt readingFm = new Paint.FontMetricsInt();
             Paint.FontMetricsInt baseFm = new Paint.FontMetricsInt();
+            boolean shadowPass = Boolean.TRUE.equals(SHADOW_PASS.get());
             if (drawReading) {
                 paint.setTextSize(readingSize);
                 paint.setTypeface(oldTypeface);
-                paint.setColor(rubyColor);
+                if (!shadowPass) paint.setColor(rubyColor);
                 paint.getFontMetricsInt(readingFm);
             }
             paint.setTextSize(oldSize);
@@ -301,7 +325,7 @@ public final class FuriganaText {
             if (drawReading) {
                 paint.setTextSize(readingSize);
                 paint.setTypeface(oldTypeface);
-                paint.setColor(rubyColor);
+                if (!shadowPass) paint.setColor(rubyColor);
                 float readingWidth = paint.measureText(reading);
                 float readingX = x + (width - readingWidth) / 2f;
                 float readingBaseline = y + baseFm.ascent - gap - readingFm.descent;

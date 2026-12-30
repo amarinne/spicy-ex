@@ -184,6 +184,18 @@ public final class AmbientArtworkPalette {
         return toColor(hsv);
     }
 
+    /**
+     * Deep cover-tinted backdrop for dark-canvas Paper shaders ({@code u_colorBack = #000000}):
+     * preserves the cover's dominant hue at low luminance so glowing foreground elements pop
+     * without washing out behind white lyrics.
+     */
+    public static int deepBackdropColor(int field) {
+        float[] hsv = toHsv(field);
+        hsv[1] = Math.min(0.78f, hsv[1] * 0.85f);
+        hsv[2] = 0.11f;
+        return toColor(hsv);
+    }
+
     /** Curve-based force-dark: bright colours compress hard; already-dark colours keep their shape. */
     public static int forceDark(int color) {
         float[] hsv = toHsv(color);

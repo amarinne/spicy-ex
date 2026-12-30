@@ -370,6 +370,76 @@ public final class LyricsRenderConfig {
         return forLiveCard(true, themeInk == null ? LyricsInk.DARK : themeInk);
     }
 
+    /**
+     * Adapts fullscreen render config for the Now Playing theater surface across all backgrounds
+     * (album-art ambient, 9:16 Canvas video, and 16:9 landscape video): disables per-row distance
+     * blur while keeping the single unified fullscreen brightness, opacity, Apple dim-passed,
+     * translation brightness, and karaoke sweep pipeline.
+     */
+    public LyricsRenderConfig forTheater() {
+        if (!lineBlurEnabled && Math.abs(blurQuality) < 0.001f && ink == null) {
+            return this;
+        }
+        return new LyricsRenderConfig(
+                backgroundStyle,
+                backgroundAdaptiveSpeed,
+                darkening,
+                lineGradientEnabled,
+                motion,
+                wordBounceEnabled,
+                wordBounceScope,
+                wordBounceStyle,
+                appleLift,
+                glowBlurEnabled,
+                false,
+                lineBlurHeavy,
+                0f,
+                interludeNoteIcon,
+                toggleSpinnerEnabled,
+                attachTransliterationToWords,
+                transliterationEnabled,
+                adaptiveSectioningEnabled,
+                lineSpacingMode,
+                lineSpacingMultiplier,
+                lyricWeight,
+                liveCardWeight,
+                lyricsFont,
+                lyricsFontCustomPath,
+                lyricsTextSizeMode,
+                lyricsTextSizeMultiplier,
+                adaptiveTextSizeEnabled,
+                liveCardTextSizeMode,
+                liveCardTextSizeMultiplier,
+                liveCardSecondaryMode,
+                liveCardShowTransliteration,
+                liveCardShowTranslation,
+                liveCardMinimalAnimation,
+                liveCardAnimationMode,
+                liveCardGlowMode,
+                liveCardLineSyncFillMode,
+                liveCardTransitionMode,
+                liveCardOverflowMode,
+                liveCardScrollScope,
+                lineSyncFillMode,
+                japaneseModeConfig,
+                defaultJapaneseReadingMode,
+                chineseModeConfig,
+                defaultChineseMode,
+                koreanModeConfig,
+                defaultKoreanMode,
+                koreanMode,
+                chineseTones,
+                cyrillicModeConfig,
+                defaultCyrillicMode,
+                cyrillicMode,
+                cyrillicKeepSigns,
+                translation,
+                translationBright,
+                syncOffsetMs,
+                null
+        );
+    }
+
     /** Copy with an updated projected-surface ink palette without altering any other config. */
     public LyricsRenderConfig withInk(LyricsInk nextInk) {
         if (java.util.Objects.equals(this.ink, nextInk)) return this;

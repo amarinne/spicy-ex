@@ -55,6 +55,20 @@ public class AmllTtmlParserTest {
     }
 
     @Test
+    public void backingVocalTranslationIsNotSungText() throws Exception {
+        String doc = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>"
+                + "<p begin=\"00:01.000\" end=\"00:04.000\">"
+                + "<span begin=\"00:01.000\" end=\"00:02.000\">Stay</span>"
+                + "<span ttm:role=\"x-bg\" begin=\"00:02.000\" end=\"00:04.000\"> "
+                + "<span begin=\"00:02.000\" end=\"00:03.000\">(with</span> "
+                + "<span begin=\"00:03.000\" end=\"00:04.000\">me)</span>"
+                + "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">\u966a\u6211</span>"
+                + "<span ttm:role=\"x-roman\">roman</span></span></p>"
+                + "</div></body></tt>";
+        assertEquals("Stay (with me)", AmllTtmlParser.parse(doc, "track", 4000).lines.get(0).text);
+    }
+
+    @Test
     public void lineTypeWhenNoWordTimings() throws Exception {
         String doc = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div>"
                 + "<p begin=\"00:01.000\" end=\"00:04.000\">Hello</p>"

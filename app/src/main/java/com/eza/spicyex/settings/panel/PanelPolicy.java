@@ -79,6 +79,7 @@ public final class PanelPolicy {
                 || setting == Settings.BACKGROUND_STYLE
                 || setting == Settings.ANIMATION_STYLE
                 || setting == Settings.LIVE_CARD_ANIMATION
+                || setting == Settings.NOW_PLAYING_THEATER
                 || setting == Settings.LIVE_CARD_TAP_MODE
                 || setting == Settings.LYRICS_TEXT_SIZE
                 || setting == Settings.LINE_SPACING

@@ -61,7 +61,8 @@
     <string name="settings_cache_details_lyrics">キャッシュされたリリックスデータ</string>
     <string name="settings_cache_details_ai">キャッシュされたAIデータ</string>
     <string name="settings_cache_details_close">閉じる</string>
-    <string name="settings_label_lyrics_live_card_tap_mode">カードをタップしてリリックスを開く</string>
+    <string name="settings_label_lyrics_now_playing_theater">再生中シアター</string>
+    <string name="settings_label_lyrics_live_card_tap_mode">歌詞をタップして表示を切り替え</string>
     <string name="settings_label_lyrics_live_card_tap_target">カードタップ対象</string>
     <string name="settings_label_lyrics_live_card_weight">リリックス太さ</string>
     <string name="settings_label_lyrics_live_card_text_size">テキストサイズ</string>
@@ -474,6 +475,13 @@
     <string name="settings_label_lyric_background_random_effects">ランダムに含めるエフェクト</string>
     <string name="settings_label_lyric_background_adaptive_speed">速度を自動調整</string>
     <string name="settings_option_random">ランダム</string>
+    <string name="settings_option_ribbed_glass">リブガラス</string>
+    <string name="settings_option_silk">シルク</string>
+    <string name="settings_layout_editor_background_family_artwork">アートワーク</string>
+    <string name="settings_layout_editor_background_family_fluid">フルイド</string>
+    <string name="settings_layout_editor_background_family_material">マテリアル</string>
+    <string name="settings_layout_editor_background_family_geometry">ジオメトリ</string>
+    <string name="settings_layout_editor_background_family_minimal">ミニマル</string>
     <string name="settings_layout_editor_background_effect_title">背景エフェクト</string>
     <string name="settings_layout_editor_background_effect_change">変更</string>
     <string name="settings_layout_editor_background_effect_change_description">背景エフェクトを選択</string>

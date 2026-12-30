@@ -1,5 +1,8 @@
 package com.eza.spicyex.lyrics.ai;
 
+import com.eza.spicyex.lyrics.session.LayerAuthority;
+import com.eza.spicyex.lyrics.session.LayerProvenance;
+import com.eza.spicyex.lyrics.session.SoundArtifact;
 import com.eza.spicyex.lyrics.session.SoundEntry;
 import com.eza.spicyex.lyrics.reading.ReadingModels.ReadingUnit;
 import com.eza.spicyex.lyrics.language.ReadingPlanFactory;
@@ -49,6 +52,24 @@ public final class AiSoundOverlay {
         }
         // Compatibility for old structured caches that predate serialized ReadingUnits.
         return !entry.renderPlan.timedReadingUnits.isEmpty();
+    }
+
+    /**
+     * The engines' own readings from a composed artifact, or null when none remain. AI entries are
+     * bare text (see {@link #entriesOf}), so any structure marks a row the engines produced.
+     */
+    public static SoundArtifact withoutOverlay(SoundArtifact composed) {
+        if (composed == null) return null;
+        List<SoundEntry> kept = new ArrayList<>();
+        for (String rowId : composed.rowIds()) {
+            SoundEntry entry = composed.sound(rowId);
+            if (entry != null && (entry.renderPlan != null || entry.japaneseReading != null
+                    || !entry.spanReadings.isEmpty())) kept.add(entry);
+        }
+        if (kept.isEmpty()) return null;
+        return new SoundArtifact(composed.canonicalDigest, composed.configId,
+                new LayerProvenance(LayerAuthority.DETERMINISTIC, "local-romanizer",
+                        composed.configId, composed.provenance.producedAtMs), kept, true);
     }
 
     private static boolean isWholeLineFallback(SoundEntry entry) {

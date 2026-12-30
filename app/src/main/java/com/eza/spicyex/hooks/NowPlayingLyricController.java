@@ -4,12 +4,19 @@ import com.eza.spicyex.lyrics.LyricUtils;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Choreographer;
+import android.view.View;
+import android.view.animation.PathInterpolator;
 
+import com.eza.spicyex.lyrics.cache.SpotifyArtworkCache;
+import com.eza.spicyex.lyrics.render.NowPlayingTheaterView;
 import com.eza.spicyex.settings.SpotifyPlusConfig;
+import com.eza.spicyex.settings.values.LiveCardTapMode;
+import com.eza.spicyex.ui.Motion;
 import com.eza.spicyex.Settings;
 import com.eza.spicyex.SpotifyTrack;
 import com.eza.spicyex.lyrics.AppliedLine;
@@ -54,20 +61,94 @@ final class NowPlayingLyricController {
     private static final long CANVAS_TRANSFER_SETTLE_MS = 400L;
     /** No rendered position in the current frame pass. */
     static final long NO_POSITION_MS = Long.MIN_VALUE;
+
+    static long frameTimeMs(long frameTimeNanos) {
+        return frameTimeNanos / 1_000_000L;
+    }
+
+    static long monotonicNowMs() {
+        return frameTimeMs(System.nanoTime());
+    }
+
+    static boolean isCanvasTransferSettled(long armedAtMs, long nowMs) {
+        return nowMs - armedAtMs >= CANVAS_TRANSFER_SETTLE_MS;
+    }
+
+    static boolean shouldRunTheaterMediaCheck(boolean dirty, int settleChecksRemaining,
+                                              long lastCheckMs, long nowMs,
+                                              long retryIntervalMs) {
+        if (dirty) return true;
+        return settleChecksRemaining > 0 && nowMs - lastCheckMs >= retryIntervalMs;
+    }
+    static final class TheaterGeometry {
+        static final TheaterGeometry UNAVAILABLE =
+                new TheaterGeometry(false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        final boolean ready;
+        final int overlayHeight;
+        final int theaterHeightPx;
+        final int topInsetPx;
+        final int bottomInsetPx;
+        final int safeHeightPx;
+        final int bleedLeftPx;
+        final int bleedTopPx;
+        final int bleedRightPx;
+        final int bleedBottomPx;
+
+        TheaterGeometry(boolean ready, int overlayHeight, int theaterHeightPx,
+                        int topInsetPx, int bottomInsetPx, int safeHeightPx,
+                        int bleedLeftPx, int bleedTopPx, int bleedRightPx, int bleedBottomPx) {
+            this.ready = ready;
+            this.overlayHeight = overlayHeight;
+            this.theaterHeightPx = theaterHeightPx;
+            this.topInsetPx = topInsetPx;
+            this.bottomInsetPx = bottomInsetPx;
+            this.safeHeightPx = safeHeightPx;
+            this.bleedLeftPx = bleedLeftPx;
+            this.bleedTopPx = bleedTopPx;
+            this.bleedRightPx = bleedRightPx;
+            this.bleedBottomPx = bleedBottomPx;
+        }
+    }
+
     interface ArtworkTargetHost {
         NowPlayingArtworkTargetResolver.Resolution resolve(boolean applyBounds);
+        default NowPlayingArtworkTargetResolver.TheaterResolution resolveTheaterMedia() {
+            return new NowPlayingArtworkTargetResolver.TheaterResolution(
+                    NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE, null);
+        }
+        default TheaterGeometry theaterGeometry() {
+            return TheaterGeometry.UNAVAILABLE;
+        }
+        void setTheaterCoverHidden(boolean hidden);
+        default void setTheaterVideoLayoutConverted(boolean converted,
+                                                    boolean restoreSmallArtHidden,
+                                                    boolean animate) {
+            setTheaterCoverHidden(converted);
+        }
+        default void setTheaterSmallArtFallback(Bitmap bitmap) {
+        }
+        default void setTheaterFullBleedClipEnabled(boolean enabled) {
+        }
         void invalidate();
         void setInvalidationListener(TargetInvalidationListener listener);
+        default void setTheaterInvalidationListener(TheaterInvalidationListener listener) {
+        }
     }
 
     interface TargetInvalidationListener {
         void onTargetInvalidated(NowPlayingArtworkTargetResolver.Kind kind);
     }
 
+    interface TheaterInvalidationListener {
+        void onTheaterMediaInvalidated(boolean videoAppeared);
+        void onTheaterGeometryChanged();
+    }
+
     private final NativeSpicyLyricsHook hook;
     private final Activity activity;
     private final LiveLyricCardView card;
     private final ArtworkLyricsOverlayView artworkOverlay;
+    private final NowPlayingTheaterView theaterView;
     private final ArtworkTargetHost artworkTargetHost;
     private final LyricsShellLifecycle artworkBackLifecycle;
     private final SpotifyPlusConfig config;
@@ -79,10 +160,35 @@ final class NowPlayingLyricController {
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener =
             (prefs, key) -> schedulePreferenceRefresh();
 
+    private static final String PREF_THEATER_EXPANDED = "lyrics_now_playing_theater_expanded";
+    static final long THEATER_MEDIA_NONE_RETRY_MS = 32L;
+    static final long THEATER_MEDIA_SETTLE_RETRY_MS = 250L;
+    static final int THEATER_MEDIA_START_SETTLE_CHECKS = 16;
+    static final int THEATER_MEDIA_RESOLVED_SETTLE_CHECKS = 3;
+    private static final PathInterpolator CARD_TRANSITION_INTERPOLATOR =
+            new PathInterpolator(0.20f, 0f, 0f, 1f);
+
     // Inherited from the same shared Spotify-side prefs the fullscreen screen reads — no separate
     // per-component config. Refreshed on each fetch so panel/chip toggles take effect on next track.
     private LyricsRenderConfig renderConfig;
     private ChineseCharacterForm characterForm = ChineseCharacterForm.ORIGINAL;
+    private boolean theaterEnabled = true;
+    private boolean theaterExpanded = true;
+    private boolean pendingModeEnterAnimate;
+    private boolean videoLayoutConvertedActive;
+    private boolean cardFrozenForTheater;
+    private boolean theaterMediaDirty = true;
+    private int theaterMediaSettleChecksRemaining;
+    private long lastTheaterMediaCheckMs;
+    private NowPlayingArtworkTargetResolver.TheaterResolution cachedTheaterMedia =
+            new NowPlayingArtworkTargetResolver.TheaterResolution(
+                    NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE, null);
+    private String theaterMediaArtTrackId = "";
+    private Bitmap theaterMiniCoverBitmap;
+    private long lastTheaterArtRetryMs;
+    private int theaterArtRetryCount;
+    private static final long THEATER_ART_RETRY_INTERVAL_MS = 1000L;
+    private static final int THEATER_ART_MAX_RETRIES = 4;
 
     private LyricsDocument cardDocument;
     private LyricsDocument artworkDocument;
@@ -108,6 +214,8 @@ final class NowPlayingLyricController {
     private boolean frameLoopContinuous;
     /** Playback state read once per frame pass; reused by the demand decision. */
     private boolean framePlaying;
+    /** Whether the last frame pass observed a usable current track. */
+    private boolean frameHadTrack;
     /** Position rendered by the current frame pass, or {@link #NO_POSITION_MS} before it. */
     private long framePositionMs = NO_POSITION_MS;
     /** Mounted document {@link #sungEndMs} was derived from, and that end. */
@@ -168,6 +276,13 @@ final class NowPlayingLyricController {
         artworkDocument = null;
         card.clear();
         artworkOverlay.clearDocument();
+        if (theaterView != null
+                && theaterView.getPresentation() == NowPlayingTheaterView.Presentation.COVER_THEATER
+                && theaterEnabled && theaterExpanded) {
+            theaterView.clearLyricsOnly();
+        } else {
+            deactivateTheater(true, false);
+        }
         lastIdx = Integer.MIN_VALUE;
         clearMiniProjection();
         placeholderShown = false;
@@ -181,7 +296,7 @@ final class NowPlayingLyricController {
             framePosted = false;
             if (!running) return;
             try {
-                onFrame(frameTimeNanos / 1_000_000L);
+                onFrame(frameTimeMs(frameTimeNanos));
             } catch (Throwable t) {
                 if (!frameErrorLogged) {
                     frameErrorLogged = true;
@@ -212,44 +327,91 @@ final class NowPlayingLyricController {
             Activity activity,
             LiveLyricCardView card,
             ArtworkLyricsOverlayView artworkOverlay,
+            NowPlayingTheaterView theaterView,
             ArtworkTargetHost artworkTargetHost
     ) {
         this.hook = hook;
         this.activity = activity;
         this.card = card;
         this.artworkOverlay = artworkOverlay;
+        this.theaterView = theaterView;
         this.artworkTargetHost = artworkTargetHost;
         this.artworkTargetHost.setInvalidationListener(this::onArtworkTargetInvalidated);
+        this.artworkTargetHost.setTheaterInvalidationListener(new TheaterInvalidationListener() {
+            @Override public void onTheaterMediaInvalidated(boolean videoAppeared) {
+                handleTheaterMediaInvalidated(videoAppeared);
+            }
+
+            @Override public void onTheaterGeometryChanged() {
+                theaterMediaDirty = true;
+                requestFrame();
+            }
+        });
         this.artworkBackLifecycle = new LyricsShellLifecycle(activity, this::closeArtwork);
         this.config = SpotifyPlusConfig.from(activity);
         this.preferences = activity.getSharedPreferences(SpotifyPlusConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        this.theaterExpanded = this.preferences.getBoolean(PREF_THEATER_EXPANDED, true);
         refreshConfig();
         this.card.setOnClickListener(v -> handleCardTap());
         this.artworkOverlay.setActions(this::closeArtwork, this::expandArtwork);
         this.artworkOverlay.setSegmentRomanizer(this::segmentArtworkRomanizedText);
+        if (this.theaterView != null) {
+            this.theaterView.attachAmbientController(activity, NativeRuntime.HTTP, config);
+            this.theaterView.setSegmentRomanizer(this::segmentArtworkRomanizedText);
+            this.theaterView.setActions(() -> toggleTheaterMode(true));
+        }
     }
 
     private boolean refreshConfig() {
         LyricsRenderConfig next = LyricsRenderConfig.read(activity, config);
         ChineseCharacterForm nextCharacterForm = currentCharacterForm();
+        boolean nextTheaterEnabled = config.get(Settings.NOW_PLAYING_THEATER);
+        LiveCardTapMode nextTapMode = config.get(Settings.LIVE_CARD_TAP_MODE, LiveCardTapMode.class);
         boolean characterFormChanged = characterForm != nextCharacterForm;
+        boolean theaterEnabledChanged = theaterEnabled != nextTheaterEnabled;
         characterForm = nextCharacterForm;
+        theaterEnabled = nextTheaterEnabled;
+        if (theaterView != null) {
+            theaterView.setTapMode(nextTapMode);
+        }
         // F11: one shared definition of "what changed". The hand-rolled comparison drifted
         // and missed live-card size, Apple, blur, and bounce-scope fields, leaving mounted
         // content stale until an unrelated change.
         boolean changed = renderConfig == null || renderConfig.diff(next).hasChanges;
+        boolean motionChanged = renderConfig == null
+                || renderConfig.motion == null || next.motion == null
+                || renderConfig.motion.focusPosition != next.motion.focusPosition
+                || renderConfig.motion.focusCustomPercent != next.motion.focusCustomPercent
+                || renderConfig.motion.lineSlideAnimation != next.motion.lineSlideAnimation
+                || renderConfig.motion.appleCascadeSpeed != next.motion.appleCascadeSpeed
+                || renderConfig.motion.appleSpringStrength != next.motion.appleSpringStrength;
         renderConfig = next;
         if (changed) {
             card.applyConfig(renderConfig);
             artworkOverlay.applyConfig(renderConfig);
+            if (theaterView != null) theaterView.applyConfig(renderConfig);
+        } else if (motionChanged && theaterView != null) {
+            theaterView.applyMotionConfig(renderConfig.motion);
         }
         if (characterFormChanged) {
             if (applyCharacterForm(cardDocument, characterForm)) card.invalidateMountedContent();
-            if (applyCharacterForm(artworkDocument, characterForm)) artworkOverlay.invalidateMountedContent();
+            if (applyCharacterForm(artworkDocument, characterForm)) {
+                artworkOverlay.invalidateMountedContent();
+                if (theaterView != null) theaterView.invalidateMountedContent();
+            }
             lastIdx = Integer.MIN_VALUE;
             clearMiniProjection();
         }
-        return changed || characterFormChanged;
+        if (theaterEnabledChanged) {
+            if (!theaterEnabled) {
+                theaterMediaSettleChecksRemaining = 0;
+                deactivateTheater(false, false);
+            } else {
+                theaterMediaDirty = true;
+                theaterMediaSettleChecksRemaining = theaterView != null ? THEATER_MEDIA_START_SETTLE_CHECKS : 0;
+            }
+        }
+        return changed || motionChanged || characterFormChanged || theaterEnabledChanged;
     }
 
     private ChineseCharacterForm currentCharacterForm() {
@@ -258,6 +420,33 @@ final class NowPlayingLyricController {
 
     static boolean applyCharacterForm(LyricsDocument document, ChineseCharacterForm form) {
         return LyricTimeline.setChineseCharacterForm(document, form);
+    }
+
+    static boolean shouldAnimateTheaterEntryOnStart(boolean theaterEnabled, boolean theaterExpanded,
+                                                    boolean hasTheaterView) {
+        return theaterEnabled && theaterExpanded && hasTheaterView;
+    }
+
+    static long theaterMediaRetryIntervalMs(NowPlayingArtworkTargetResolver.TheaterMediaKind kind) {
+        return kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE
+                ? THEATER_MEDIA_NONE_RETRY_MS
+                : THEATER_MEDIA_SETTLE_RETRY_MS;
+    }
+
+    static boolean shouldSuppressLiveCardWhileTheaterSettling(
+            boolean theaterEnabled,
+            boolean theaterExpanded,
+            boolean hasTheaterView,
+            boolean theaterGeometryReady,
+            NowPlayingArtworkTargetResolver.TheaterMediaKind mediaKind,
+            boolean mediaDirty,
+            int settleChecksRemaining
+    ) {
+        if (!theaterEnabled || !theaterExpanded || !hasTheaterView) return false;
+        boolean stillSettling = mediaDirty || settleChecksRemaining > 0;
+        if (!stillSettling) return false;
+        return !theaterGeometryReady
+                || mediaKind == NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE;
     }
 
     void start() {
@@ -274,6 +463,11 @@ final class NowPlayingLyricController {
         throttledTrackInitialized = false;
         authoritativeReplayRequired = true;
         synchronizeTrackBeforeSubscription();
+        if (shouldAnimateTheaterEntryOnStart(theaterEnabled, theaterExpanded, theaterView != null)) {
+            pendingModeEnterAnimate = true;
+            theaterMediaDirty = true;
+            theaterMediaSettleChecksRemaining = THEATER_MEDIA_START_SETTLE_CHECKS;
+        }
         registerPreferenceListener();
         sessionSubscription = hook.subscribeLyricsSession(sessionListener);
         frameLoopContinuous = false;
@@ -299,13 +493,22 @@ final class NowPlayingLyricController {
     /** Keeps the loop open while the pass has work, and parks it on the idle probe when it does not. */
     private void updateFrameDemand() {
         if (!running) return;
-        boolean cardShown = card.isShown();
+        boolean cardShown = !cardFrozenForTheater && card.isShown();
         boolean artworkShown = artworkOverlay.isShown();
+        boolean theaterShown = theaterView != null && theaterView.isVisiblyOnScreen();
+        boolean theaterSettling = frameHadTrack && theaterEnabled && theaterView != null
+                && theaterMediaSettleChecksRemaining > 0;
+        boolean theaterAnimating = frameHadTrack && theaterView != null
+                && (theaterShown || theaterView.isExitingMode())
+                && theaterView.hasPendingAnimation();
         boolean open = frameDemandOpen(
-                pendingCanvasTransfer || (artworkShown && artworkTargetRefreshesRemaining > 0),
+                pendingCanvasTransfer
+                        || (artworkShown && artworkTargetRefreshesRemaining > 0)
+                        || theaterSettling
+                        || theaterAnimating,
                 framePlaying,
-                cardShown || artworkShown,
-                timedSurfaceLive(cardShown, artworkShown),
+                cardShown || artworkShown || theaterShown,
+                timedSurfaceLive(cardShown, artworkShown, theaterShown),
                 framePositionMs,
                 sungEndMs());
         if (!open) {
@@ -364,9 +567,10 @@ final class NowPlayingLyricController {
         return positionMs < sungEndMs + ResponseCreditOutro.HOLD_MS;
     }
 
-    private boolean timedSurfaceLive(boolean cardShown, boolean artworkShown) {
+    private boolean timedSurfaceLive(boolean cardShown, boolean artworkShown, boolean theaterShown) {
         if (cardShown && cardDocument != null && !isUnsyncedDocument(cardDocument)) return true;
-        return artworkShown && artworkDocument != null;
+        if (artworkShown && artworkDocument != null) return true;
+        return theaterShown && artworkDocument != null && !isUnsyncedDocument(artworkDocument);
     }
 
     /**
@@ -393,6 +597,11 @@ final class NowPlayingLyricController {
         artworkDocument = null;
         card.clear();
         artworkOverlay.clearDocument();
+        deactivateTheater(true, false);
+        theaterMediaDirty = true;
+        theaterMediaSettleChecksRemaining = theaterEnabled && theaterView != null
+                ? THEATER_MEDIA_START_SETTLE_CHECKS : 0;
+        clearTheaterMediaArt();
         artworkTargetHost.invalidate();
         lastIdx = Integer.MIN_VALUE;
         clearMiniProjection();
@@ -410,6 +619,11 @@ final class NowPlayingLyricController {
         sessionSubscription = null;
         artworkBackLifecycle.stop();
         artworkOverlay.hideOverlay();
+        clearTheaterMediaArt();
+        deactivateTheater(true, false);
+        cachedTheaterMedia = new NowPlayingArtworkTargetResolver.TheaterResolution(
+                NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE, null);
+        theaterMediaSettleChecksRemaining = 0;
         clearPendingCanvasTransfer();
         unregisterPreferenceListener();
         frameLoopContinuous = false;
@@ -429,9 +643,11 @@ final class NowPlayingLyricController {
                 : Math.max(1f / 120f, Math.min(1f / 15f, (nowMs - lastFrameMs) / 1000f));
         lastFrameMs = nowMs;
         framePositionMs = NO_POSITION_MS;
+        frameHadTrack = false;
         framePlaying = hook.isPlayerActuallyPlaying();
         SpotifyTrack track = currentTrackThrottled(nowMs);
         if (track == null) return;
+        frameHadTrack = true;
         String id = LyricUtils.trackIdFromUri(track.uri);
 
         evaluatePendingCanvasTransfer(id, nowMs);
@@ -447,6 +663,20 @@ final class NowPlayingLyricController {
             projectionRevision.incrementAndGet();
             artworkTargetHost.invalidate();
             artworkTargetRefreshesRemaining = artworkWasVisible ? 3 : 0;
+            boolean keepCoverTheaterAlive = theaterEnabled && theaterExpanded && theaterView != null
+                    && !theaterView.isExitingMode()
+                    && theaterView.getPresentation() == NowPlayingTheaterView.Presentation.COVER_THEATER;
+            if (keepCoverTheaterAlive) {
+                // Keep full-bleed ambient bg & stock video-bg layout conversion alive across
+                // cover-to-cover track changes so the next song never flashes static big cover art.
+                theaterView.clearLyricsOnly();
+            } else {
+                deactivateTheater(true, false);
+            }
+            theaterMediaDirty = true;
+            theaterMediaSettleChecksRemaining = theaterEnabled && theaterView != null
+                    ? THEATER_MEDIA_START_SETTLE_CHECKS : 0;
+            clearTheaterMediaArt();
             card.clearAnimated();
             lastIdx = Integer.MIN_VALUE;
             clearMiniProjection();
@@ -461,6 +691,7 @@ final class NowPlayingLyricController {
         }
 
         updateArtworkTarget(nowMs);
+        refreshTheaterMediaIfNeeded(nowMs);
 
         // Track-change / fetch check is throttled — only the gradient needs per-frame work.
         if (nowMs - lastTrackCheckMs > 400) {
@@ -470,13 +701,38 @@ final class NowPlayingLyricController {
                 fetch(track, id);
             }
         }
-        // No lyrics for this track → show a ♪ placeholder (set once).
+        // No lyrics for this track → expanded COVER tracks still keep stock video-bg conversion;
+        // 1-line mode / non-cover tracks show a ♪ placeholder (set once).
         if (id.equals(failedId)) {
+            NowPlayingArtworkTargetResolver.ActiveSurface noLyricsSurface =
+                    routeActiveSurface(track, id, false);
+            if (noLyricsSurface == NowPlayingArtworkTargetResolver.ActiveSurface.THEATER) {
+                if (theaterView != null) theaterView.clearLyricsOnly();
+                return;
+            }
+            if (shouldSuppressLiveCardWhileTheaterSettling(
+                    theaterEnabled, theaterExpanded, theaterView != null,
+                    artworkTargetHost.theaterGeometry().ready,
+                    cachedTheaterMedia.kind, theaterMediaDirty, theaterMediaSettleChecksRemaining)) {
+                return;
+            }
             loadingShimmerShown = false;
             if (!placeholderShown) { card.setInterlude(true); placeholderShown = true; }
             return;
         }
         if (cardDocument == null || !id.equals(loadedId)) {
+            NowPlayingArtworkTargetResolver.ActiveSurface loadingSurface =
+                    routeActiveSurface(track, id, false);
+            if (loadingSurface == NowPlayingArtworkTargetResolver.ActiveSurface.THEATER) {
+                if (theaterView != null) theaterView.clearLyricsOnly();
+                return;
+            }
+            if (shouldSuppressLiveCardWhileTheaterSettling(
+                    theaterEnabled, theaterExpanded, theaterView != null,
+                    artworkTargetHost.theaterGeometry().ready,
+                    cachedTheaterMedia.kind, theaterMediaDirty, theaterMediaSettleChecksRemaining)) {
+                return;
+            }
             if (id.equals(loadingId) && !loadingShimmerShown
                     && loadingStartedAtMs > 0L && nowMs - loadingStartedAtMs >= LOADING_SHIMMER_DELAY_MS) {
                 card.setLoadingShimmer();
@@ -488,7 +744,33 @@ final class NowPlayingLyricController {
         long pos = renderConfig.adjustedPositionMs(
                 hook.readBestMeasuredProgressMs(track, framePlaying));
         framePositionMs = pos;
-        if (artworkDocument != null) artworkOverlay.renderFrame(pos, deltaSeconds);
+
+        boolean syncedReady = !isUnsyncedDocument(cardDocument)
+                && cardDocument.appliedLines != null && !cardDocument.appliedLines.isEmpty();
+        NowPlayingArtworkTargetResolver.ActiveSurface activeSurface =
+                routeActiveSurface(track, id, syncedReady);
+
+        if (activeSurface == NowPlayingArtworkTargetResolver.ActiveSurface.ARTWORK) {
+            if (artworkDocument != null) artworkOverlay.renderFrame(pos, deltaSeconds);
+        } else if (activeSurface == NowPlayingArtworkTargetResolver.ActiveSurface.THEATER) {
+            if (theaterView != null) {
+                if (!syncedReady) {
+                    theaterView.clearLyricsOnly();
+                } else if (theaterView.isShowingLyrics()) {
+                    theaterView.renderFrame(pos, deltaSeconds);
+                }
+            }
+            return;
+        }
+        if (shouldSuppressLiveCardWhileTheaterSettling(
+                theaterEnabled, theaterExpanded, theaterView != null,
+                artworkTargetHost.theaterGeometry().ready,
+                cachedTheaterMedia.kind, theaterMediaDirty, theaterMediaSettleChecksRemaining)) {
+            // Avoid a fleeting 1-line card/note flash while Theater waits for NowPlayingActivity's
+            // carousel cover/video layout to bind on entry.
+            return;
+        }
+
         if (card.renderCreditOutro(cardDocument, pos)) {
             lastIdx = Integer.MIN_VALUE;
             return;
@@ -583,19 +865,85 @@ final class NowPlayingLyricController {
     private void handleCardTap() {
         refreshConfig();
         requestFrame();
-        String mode = config.get(com.eza.spicyex.Settings.LIVE_CARD_TAP_MODE);
-        if ("Off".equals(mode)) return;
+        LiveCardTapMode mode = config.get(Settings.LIVE_CARD_TAP_MODE, LiveCardTapMode.class);
+        if (mode == LiveCardTapMode.OFF) return;
         long now = SystemClock.uptimeMillis();
-        if ("Single tap".equals(mode)) {
-            openConfiguredTapTarget();
+        if (mode == LiveCardTapMode.SINGLE_TAP) {
+            onCardTapConfirmed();
             return;
         }
         if (now - lastCardTapMs <= 340L) {
             lastCardTapMs = 0L;
-            openConfiguredTapTarget();
+            onCardTapConfirmed();
         } else {
             lastCardTapMs = now;
         }
+    }
+
+    private void onCardTapConfirmed() {
+        if (canToggleIntoTheater()) {
+            toggleTheaterMode(true);
+            return;
+        }
+        openConfiguredTapTarget();
+    }
+
+    private boolean canToggleIntoTheater() {
+        if (!theaterEnabled || theaterView == null || artworkOverlay.isOverlayVisible()) return false;
+        TheaterGeometry geo = artworkTargetHost.theaterGeometry();
+        if (!geo.ready || geo.safeHeightPx < dp(140)) return false;
+        if (theaterMediaDirty
+                || cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE) {
+            theaterMediaDirty = true;
+            refreshTheaterMediaIfNeeded(monotonicNowMs());
+        }
+        if (cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.COVER) {
+            return true;
+        }
+        boolean syncedReady = cardDocument != null && artworkDocument != null
+                && !isUnsyncedDocument(cardDocument)
+                && cardDocument.appliedLines != null && !cardDocument.appliedLines.isEmpty();
+        if (cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.CANVAS_PORTRAIT) {
+            return syncedReady;
+        }
+        if (cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.VIDEO_LANDSCAPE
+                && cachedTheaterMedia.target != null && syncedReady) {
+            int localVideoBottom = cachedTheaterMedia.target.fullBottom - geo.bleedTopPx;
+            int belowVideoTopPx = Math.max(geo.topInsetPx, localVideoBottom + dp(8));
+            int localFooterTop = geo.theaterHeightPx - geo.bottomInsetPx;
+            return (localFooterTop - belowVideoTopPx) >= dp(90);
+        }
+        return false;
+    }
+
+    private void toggleTheaterMode(boolean animate) {
+        if (!theaterEnabled || theaterView == null) return;
+        boolean nextExpanded = !theaterExpanded;
+        theaterExpanded = nextExpanded;
+        preferences.edit().putBoolean(PREF_THEATER_EXPANDED, nextExpanded).apply();
+        if (nextExpanded) {
+            pendingModeEnterAnimate = animate;
+            requestFrame();
+            return;
+        }
+        pendingModeEnterAnimate = false;
+        boolean restoreSmallArt = videoLayoutConvertedActive
+                || cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.COVER;
+        videoLayoutConvertedActive = false;
+        artworkTargetHost.setTheaterVideoLayoutConverted(false, restoreSmallArt, animate);
+        setCardFrozenForTheater(false, animate);
+        if (animate && theaterView.isActiveOnScreen()) {
+            theaterView.animateExitAndHide(() -> {
+                if (!theaterExpanded) {
+                    artworkTargetHost.setTheaterFullBleedClipEnabled(false);
+                }
+                requestFrame();
+            });
+        } else {
+            artworkTargetHost.setTheaterFullBleedClipEnabled(false);
+            theaterView.hideAndClear();
+        }
+        requestFrame();
     }
 
     private void openConfiguredTapTarget() {
@@ -605,6 +953,8 @@ final class NowPlayingLyricController {
                 NowPlayingArtworkTargetResolver.openAction(target, resolution);
         if (action == NowPlayingArtworkTargetResolver.OpenAction.ARTWORK) {
             clearPendingCanvasTransfer();
+            // Strict mutual exclusion: clear Theater before Artwork mounts the shared document.
+            deactivateTheater(true, false);
             lastStableArtworkTarget = NowPlayingArtworkTargetResolver.Kind.COVER;
             artworkUnavailableGraceArmed = false;
             artworkUnavailableRetriesRemaining = 0;
@@ -615,6 +965,276 @@ final class NowPlayingLyricController {
         } else {
             hook.launchNativeLyricsFullscreen(activity);
         }
+    }
+
+    private void handleTheaterMediaInvalidated(boolean videoAppeared) {
+        theaterMediaDirty = true;
+        if (videoAppeared && theaterView != null) {
+            // Do not paint even a single Canvas or cover frame over changed/landscape/new video
+            // geometry, and never hide Spotify's own small artwork when transitioning onto a video
+            // track. Same-bounds portrait Canvas handoffs emit videoAppeared=false from the host.
+            videoLayoutConvertedActive = false;
+            artworkTargetHost.setTheaterVideoLayoutConverted(false, false, false);
+            artworkTargetHost.setTheaterFullBleedClipEnabled(false);
+            theaterView.hideAndClear();
+        }
+        requestFrame();
+    }
+
+    private void refreshTheaterMediaIfNeeded(long nowMs) {
+        if (theaterView == null || !theaterEnabled) {
+            theaterMediaSettleChecksRemaining = 0;
+            return;
+        }
+        long retryIntervalMs = theaterMediaRetryIntervalMs(cachedTheaterMedia.kind);
+        if (!shouldRunTheaterMediaCheck(theaterMediaDirty, theaterMediaSettleChecksRemaining,
+                lastTheaterMediaCheckMs, nowMs, retryIntervalMs)) {
+            return;
+        }
+        if (!theaterMediaDirty) {
+            theaterMediaSettleChecksRemaining--;
+            artworkTargetHost.invalidate();
+        }
+        theaterMediaDirty = false;
+        lastTheaterMediaCheckMs = nowMs;
+        cachedTheaterMedia = artworkTargetHost.resolveTheaterMedia();
+        if (cachedTheaterMedia.kind != NowPlayingArtworkTargetResolver.TheaterMediaKind.NONE
+                && theaterMediaSettleChecksRemaining > THEATER_MEDIA_RESOLVED_SETTLE_CHECKS) {
+            theaterMediaSettleChecksRemaining = THEATER_MEDIA_RESOLVED_SETTLE_CHECKS;
+        }
+    }
+
+    private NowPlayingArtworkTargetResolver.ActiveSurface routeActiveSurface(
+            SpotifyTrack track,
+            String trackId,
+            boolean syncedReady
+    ) {
+        TheaterGeometry geo = artworkTargetHost.theaterGeometry();
+        int minSafePx = dp(140);
+        int minBelowVideoPx = dp(90);
+        int belowVideoTopPx = 0;
+        int belowVideoHeightPx = 0;
+        if (cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.VIDEO_LANDSCAPE
+                && cachedTheaterMedia.target != null && geo.ready) {
+            int localVideoBottom = cachedTheaterMedia.target.fullBottom - geo.bleedTopPx;
+            belowVideoTopPx = Math.max(geo.topInsetPx, localVideoBottom + dp(8));
+            int localFooterTop = geo.theaterHeightPx - geo.bottomInsetPx;
+            belowVideoHeightPx = Math.max(0, localFooterTop - belowVideoTopPx);
+        }
+        NowPlayingArtworkTargetResolver.ActiveSurface surface =
+                NowPlayingArtworkTargetResolver.selectActiveSurface(
+                        artworkOverlay.isOverlayVisible(),
+                        theaterEnabled,
+                        theaterExpanded,
+                        theaterView != null && geo.ready,
+                        geo.safeHeightPx >= minSafePx,
+                        syncedReady && artworkDocument != null,
+                        cachedTheaterMedia.kind,
+                        belowVideoHeightPx,
+                        minBelowVideoPx);
+        if (surface != NowPlayingArtworkTargetResolver.ActiveSurface.THEATER) {
+            if (surface == NowPlayingArtworkTargetResolver.ActiveSurface.ARTWORK) {
+                deactivateTheater(true, false);
+            } else if (theaterView == null || !theaterView.isExitingMode()) {
+                deactivateTheater(false, false);
+            }
+            return surface;
+        }
+
+        // Strict mutual exclusion: Theater runs only while Artwork is hidden and cleared.
+        artworkOverlay.hideOverlay();
+        boolean animateEnter = pendingModeEnterAnimate;
+        pendingModeEnterAnimate = false;
+
+        theaterView.applyBleedPadding(geo.bleedLeftPx, geo.bleedTopPx, geo.bleedRightPx, geo.bleedBottomPx);
+        theaterView.applySafeInsets(geo.topInsetPx, geo.bottomInsetPx, belowVideoTopPx);
+        NowPlayingTheaterView.Presentation presentation = selectTheaterPresentation(
+                cachedTheaterMedia.kind);
+        if (syncedReady && artworkDocument != null
+                && (theaterView.getPresentation() == NowPlayingTheaterView.Presentation.HIDDEN
+                        || theaterView.isExitingMode())) {
+            theaterView.setDocument(artworkDocument, renderConfig);
+        }
+        boolean convertCoverToVideoLayout =
+                presentation == NowPlayingTheaterView.Presentation.COVER_THEATER;
+        if (convertCoverToVideoLayout) {
+            updateTheaterTrackArt(track, trackId);
+            theaterView.updateAmbientTrack(track, syncedReady ? artworkDocument : null);
+            theaterView.setAmbientPlaying(framePlaying);
+        } else if (videoLayoutConvertedActive) {
+            videoLayoutConvertedActive = false;
+            artworkTargetHost.setTheaterVideoLayoutConverted(false, false, false);
+        }
+        boolean usesFullBleed = presentation == NowPlayingTheaterView.Presentation.COVER_THEATER
+                || presentation == NowPlayingTheaterView.Presentation.CANVAS_FULL
+                || presentation == NowPlayingTheaterView.Presentation.BELOW_VIDEO;
+        artworkTargetHost.setTheaterFullBleedClipEnabled(usesFullBleed);
+
+        if (animateEnter) {
+            final boolean shouldConvertCover = convertCoverToVideoLayout;
+            theaterView.setPresentation(presentation, true, () -> {
+                if (!running || !theaterEnabled || !theaterExpanded) return;
+                if (shouldConvertCover) {
+                    videoLayoutConvertedActive = true;
+                    artworkTargetHost.setTheaterVideoLayoutConverted(true, false, true);
+                }
+                setCardFrozenForTheater(true, true);
+                requestFrame();
+            });
+        } else {
+            theaterView.setPresentation(presentation, false);
+            if (!theaterView.isPendingModeEnter()) {
+                if (convertCoverToVideoLayout) {
+                    videoLayoutConvertedActive = true;
+                    // Always route through the host binding's authoritative, idempotent boundary so
+                    // steady frames preserve in-flight cover animations while same-turn detach/reattach
+                    // recovers conversion without controller-side shadow state going stale.
+                    artworkTargetHost.setTheaterVideoLayoutConverted(true, false, false);
+                }
+                setCardFrozenForTheater(true, false);
+            }
+        }
+        return surface;
+    }
+
+    private static NowPlayingTheaterView.Presentation selectTheaterPresentation(
+            NowPlayingArtworkTargetResolver.TheaterMediaKind mediaKind
+    ) {
+        if (mediaKind == NowPlayingArtworkTargetResolver.TheaterMediaKind.COVER) {
+            return NowPlayingTheaterView.Presentation.COVER_THEATER;
+        }
+        if (mediaKind == NowPlayingArtworkTargetResolver.TheaterMediaKind.CANVAS_PORTRAIT) {
+            return NowPlayingTheaterView.Presentation.CANVAS_FULL;
+        }
+        if (mediaKind == NowPlayingArtworkTargetResolver.TheaterMediaKind.VIDEO_LANDSCAPE) {
+            return NowPlayingTheaterView.Presentation.BELOW_VIDEO;
+        }
+        return NowPlayingTheaterView.Presentation.HIDDEN;
+    }
+
+    private void deactivateTheater(boolean clearDocument, boolean animate) {
+        if (theaterView != null) {
+            boolean alreadyInactive = theaterView.getPresentation() == NowPlayingTheaterView.Presentation.HIDDEN
+                    && theaterView.getVisibility() != View.VISIBLE
+                    && !cardFrozenForTheater
+                    && !videoLayoutConvertedActive;
+            if (!alreadyInactive || clearDocument) {
+                boolean restoreSmallArt = videoLayoutConvertedActive
+                        && cachedTheaterMedia.kind == NowPlayingArtworkTargetResolver.TheaterMediaKind.COVER;
+                videoLayoutConvertedActive = false;
+                artworkTargetHost.setTheaterVideoLayoutConverted(false, restoreSmallArt, animate);
+                artworkTargetHost.setTheaterFullBleedClipEnabled(false);
+                if (clearDocument) theaterView.clearDocument();
+                theaterView.hideAndClear();
+            }
+        }
+        setCardFrozenForTheater(false, animate);
+    }
+
+    private void setCardFrozenForTheater(boolean frozen, boolean animate) {
+        if (cardFrozenForTheater == frozen) return;
+        cardFrozenForTheater = frozen;
+        card.animate().cancel();
+        card.setFrozenForTheater(frozen);
+        if (frozen) {
+            // Keep the footer card View.VISIBLE at alpha=0 (never INVISIBLE/GONE) so Spotify's
+            // animateLayoutChanges LayoutTransition never starts a 300 ms DISAPPEARING fade or
+            // flashes the card back at alpha=1 inside mDisappearingChildren.
+            if (animate && Motion.animationsEnabled() && card.isAttachedToWindow()
+                    && card.getVisibility() == View.VISIBLE && card.getAlpha() > 0.01f) {
+                card.animate()
+                        .alpha(0f)
+                        .translationY(-dp(14))
+                        .setStartDelay(0L)
+                        .setDuration(Motion.dur(140))
+                        .setInterpolator(CARD_TRANSITION_INTERPOLATOR)
+                        .withLayer()
+                        .withEndAction(() -> {
+                            if (cardFrozenForTheater) {
+                                card.setAlpha(0f);
+                                card.setTranslationY(0f);
+                                if (loadingShimmerShown) {
+                                    card.clear();
+                                    loadingShimmerShown = false;
+                                }
+                            }
+                        })
+                        .start();
+            } else {
+                card.setAlpha(0f);
+                card.setTranslationY(0f);
+                if (loadingShimmerShown) {
+                    card.clear();
+                    loadingShimmerShown = false;
+                }
+            }
+        } else {
+            lastIdx = Integer.MIN_VALUE;
+            placeholderShown = false;
+            loadingShimmerShown = false;
+            card.invalidateMountedContent();
+            if (card.getVisibility() != View.VISIBLE) {
+                card.setVisibility(View.VISIBLE);
+            }
+            if (animate && Motion.animationsEnabled() && card.isAttachedToWindow()) {
+                card.setAlpha(0f);
+                card.setTranslationY(-dp(10));
+                card.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setStartDelay(Motion.dur(200))
+                        .setDuration(Motion.dur(320))
+                        .setInterpolator(CARD_TRANSITION_INTERPOLATOR)
+                        .withLayer()
+                        .start();
+            } else {
+                card.setAlpha(1f);
+                card.setTranslationY(0f);
+            }
+        }
+    }
+
+    private void updateTheaterTrackArt(SpotifyTrack track, String trackId) {
+        if (theaterView == null || track == null || trackId.isEmpty()) return;
+        boolean alreadyLoadedTrack = trackId.equals(theaterMediaArtTrackId);
+        if (alreadyLoadedTrack && theaterMiniCoverBitmap != null) {
+            if (!theaterMiniCoverBitmap.isRecycled()) {
+                artworkTargetHost.setTheaterSmallArtFallback(theaterMiniCoverBitmap);
+            }
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (alreadyLoadedTrack) {
+            if (theaterArtRetryCount >= THEATER_ART_MAX_RETRIES
+                    || now - lastTheaterArtRetryMs < THEATER_ART_RETRY_INTERVAL_MS) {
+                return;
+            }
+            theaterArtRetryCount++;
+        } else {
+            clearTheaterMediaArt();
+            theaterMediaArtTrackId = trackId;
+        }
+        lastTheaterArtRetryMs = now;
+        Bitmap snap = SpotifyArtworkCache.snapshot(track.imageId, track.uri);
+        if (snap != null && !snap.isRecycled()) {
+            theaterMiniCoverBitmap = snap;
+            artworkTargetHost.setTheaterSmallArtFallback(snap);
+        }
+    }
+
+    private void clearTheaterMediaArt() {
+        artworkTargetHost.setTheaterSmallArtFallback(null);
+        if (theaterMiniCoverBitmap != null) {
+            if (!theaterMiniCoverBitmap.isRecycled()) theaterMiniCoverBitmap.recycle();
+            theaterMiniCoverBitmap = null;
+        }
+        theaterMediaArtTrackId = "";
+        lastTheaterArtRetryMs = 0L;
+        theaterArtRetryCount = 0;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
     }
 
     private void closeArtwork() {
@@ -691,7 +1311,7 @@ final class NowPlayingLyricController {
         if (pendingCanvasTransfer) return;
         pendingCanvasTransfer = true;
         pendingCanvasTrackId = currentId;
-        pendingCanvasAtMs = SystemClock.uptimeMillis();
+        pendingCanvasAtMs = monotonicNowMs();
         requestFrame();
     }
 
@@ -699,7 +1319,7 @@ final class NowPlayingLyricController {
         if (!pendingCanvasTransfer) return;
         boolean trackChanged = !pendingCanvasTrackId.equals(nextTrackId);
         NowPlayingArtworkTargetResolver.Kind target = NowPlayingArtworkTargetResolver.Kind.NONE;
-        if (!trackChanged && nowMs - pendingCanvasAtMs >= CANVAS_TRANSFER_SETTLE_MS) {
+        if (!trackChanged && isCanvasTransferSettled(pendingCanvasAtMs, nowMs)) {
             target = artworkTargetHost.resolve(false).kind;
         }
         NowPlayingArtworkTargetResolver.PendingCanvasAction action =
@@ -751,7 +1371,7 @@ final class NowPlayingLyricController {
     private void fetch(SpotifyTrack track, final String id) {
         if (lyricRequest != null) lyricRequest.close();
         loadingId = id;
-        loadingStartedAtMs = System.nanoTime() / 1_000_000L;
+        loadingStartedAtMs = monotonicNowMs();
         loadingShimmerShown = false;
         final int gen = ++fetchGen;
         try {
@@ -778,7 +1398,7 @@ final class NowPlayingLyricController {
                             card.clearAnimated();
                             loadingShimmerShown = false;
                         }
-                        nextFetchAllowedMs = System.nanoTime() / 1_000_000L + 5000L;
+                        nextFetchAllowedMs = monotonicNowMs() + 5000L;
                     }
                 });
             }
@@ -786,7 +1406,7 @@ final class NowPlayingLyricController {
         } catch (Throwable t) {
             // A synchronous fetch failure must not leave loadingId stuck (blocks all retries).
             loadingId = "";
-            nextFetchAllowedMs = System.nanoTime() / 1_000_000L + 5000L;
+            nextFetchAllowedMs = monotonicNowMs() + 5000L;
         }
     }
 
@@ -862,7 +1482,7 @@ final class NowPlayingLyricController {
                 handler.post(() -> {
                     if (!running || projectionRevision.get() != revision) return;
                     loadingId = "";
-                    nextFetchAllowedMs = System.nanoTime() / 1_000_000L + 5000L;
+                    nextFetchAllowedMs = monotonicNowMs() + 5000L;
                 });
             }
         });
@@ -915,6 +1535,7 @@ final class NowPlayingLyricController {
             if (cardChanged || cardRowsChanged) card.invalidateMountedContent();
             if (artworkChanged || artworkRowsChanged) {
                 artworkOverlay.invalidateMountedContent();
+                if (theaterView != null) theaterView.refreshSecondaryRows();
             }
             lastIdx = Integer.MIN_VALUE;
             clearMiniProjection();
@@ -954,7 +1575,11 @@ final class NowPlayingLyricController {
         cardDocument = nextCardDocument;
         artworkDocument = nextArtworkDocument;
         if (authoritativeReplay) authoritativeReplayRequired = false;
-        artworkOverlay.setDocument(artworkDocument, renderConfig);
+        if (artworkOverlay.isOverlayVisible()) {
+            artworkOverlay.setDocument(artworkDocument, renderConfig);
+        } else if (theaterView != null && !isUnsyncedDocument(artworkDocument)) {
+            theaterView.setDocument(artworkDocument, renderConfig);
+        }
         loadedId = id;
         lastIdx = Integer.MIN_VALUE;
         clearMiniProjection();
